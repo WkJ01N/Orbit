@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -173,7 +171,7 @@ class _WeekPickerPanelState extends State<_WeekPickerPanel> {
       _month.month,
       startWeekday: widget.firstWeekday,
     );
-    final rowExtent = _WeekPickerItem.extent(context);
+    const rowExtent = _WeekPickerItem.height + _WeekPickerItem.gap;
     final list = ListView.builder(
       key: ValueKey(_month),
       primary: false,
@@ -335,34 +333,8 @@ class _WeekPickerItem extends StatelessWidget {
   static const _shape = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(12)),
   );
+  static const height = 46.0;
   static const gap = 4.0;
-  static const _padding = EdgeInsets.symmetric(horizontal: 12, vertical: 8);
-  static const _labelHeight = 1.35;
-  static const _metadataHeight = 1.25;
-  static const _metadataGap = 2.0;
-  static const _badgePadding = EdgeInsets.symmetric(horizontal: 8, vertical: 2);
-  static const _metadataRunSpacing = 4.0;
-
-  static double extent(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final scaler = MediaQuery.textScalerOf(context);
-    final label = scaler.scale(text.bodyMedium?.fontSize ?? 14) * _labelHeight;
-    final metadata =
-        math.max(
-          scaler.scale(text.bodySmall?.fontSize ?? 12),
-          scaler.scale(text.labelSmall?.fontSize ?? 11),
-        ) *
-        _metadataHeight;
-    // Both badges can occupy their own lines at large text sizes.
-    return (gap +
-            _padding.vertical +
-            label +
-            _metadataGap +
-            2 * metadata +
-            _badgePadding.vertical +
-            _metadataRunSpacing)
-        .ceilToDouble();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -384,75 +356,77 @@ class _WeekPickerItem extends StatelessWidget {
           customBorder: _shape,
           onTap: onTap,
           child: Padding(
-            padding: _padding,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: foreground,
-                          fontWeight: hasSessions ? FontWeight.w600 : null,
-                          height: _labelHeight,
-                        ),
-                      ),
-                      if (isCurrent || hasSessions)
-                        Padding(
-                          padding: const EdgeInsets.only(top: _metadataGap),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: _metadataRunSpacing,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (isCurrent)
-                                DecoratedBox(
-                                  decoration: ShapeDecoration(
-                                    color: scheme.secondaryContainer,
-                                    shape: const StadiumBorder(),
-                                  ),
-                                  child: Padding(
-                                    padding: _badgePadding,
-                                    child: Text(
-                                      strings.gridThisWeek,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: scheme.onSecondaryContainer,
-                                            height: _metadataHeight,
-                                          ),
-                                    ),
-                                  ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            label,
+                            maxLines: 1,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: foreground,
+                              fontWeight: hasSessions ? FontWeight.w600 : null,
+                            ),
+                          ),
+                          if (isCurrent) ...[
+                            const SizedBox(width: 6),
+                            DecoratedBox(
+                              decoration: ShapeDecoration(
+                                color: scheme.secondaryContainer,
+                                shape: const StadiumBorder(),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
                                 ),
-                              if (hasSessions)
-                                Text(
-                                  strings.sessionCount(count),
+                                child: Text(
+                                  strings.gridThisWeek,
                                   maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: isSelected
-                                        ? foreground
-                                        : scheme.onSurfaceVariant,
-                                    height: _metadataHeight,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: scheme.onSecondaryContainer,
                                   ),
                                 ),
-                            ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (hasSessions) ...[
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth * .28,
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          strings.sessionCount(count),
+                          maxLines: 1,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: isSelected
+                                ? foreground
+                                : scheme.onSurfaceVariant,
                           ),
                         ),
-                    ],
-                  ),
-                ),
-                if (isSelected) ...[
-                  const SizedBox(width: 8),
-                  Icon(Icons.check, size: 18, color: foreground),
+                      ),
+                    ),
+                  ],
+                  if (isSelected) ...[
+                    const SizedBox(width: 8),
+                    Icon(Icons.check, size: 18, color: scheme.primary),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

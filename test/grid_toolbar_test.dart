@@ -109,7 +109,7 @@ Color? _todayColor(WidgetTester tester) =>
     (_todayButton(tester).icon as Icon).color;
 
 void main() {
-  testWidgets('date is centered on the app bar surface with compact actions', (
+  testWidgets('date is left aligned with three compact actions on the right', (
     tester,
   ) async {
     final theme = AppTheme.light();
@@ -139,16 +139,25 @@ void main() {
           .type,
       MaterialType.transparency,
     );
-    final center = tester.getCenter(_picker).dx;
-    final previous = tester.getCenter(find.byKey(_previous)).dx;
-    final next = tester.getCenter(find.byKey(_next)).dx;
-    expect(center, closeTo(bar.center.dx, .001));
-    expect(center - previous, closeTo(next - center, .001));
+    final date = tester.getRect(
+      find.descendant(of: _picker, matching: find.byType(Text)),
+    );
+    final previous = tester.getRect(find.byKey(_previous));
+    final today = tester.getRect(find.byKey(_return));
+    final next = tester.getRect(find.byKey(_next));
+    expect(date.left - bar.left, closeTo(16, .001));
+    expect(tester.getRect(_picker).right, lessThanOrEqualTo(previous.left));
+    expect(previous.right, today.left);
+    expect(today.right, next.left);
+    expect(bar.right - next.right, 8);
+    expect(_todayButton(tester).icon, isA<Icon>());
+    expect((_todayButton(tester).icon as Icon).icon, Icons.today_outlined);
     for (final key in [_previous, _next, _return]) {
       final button = tester.getRect(find.byKey(key));
       expect(button.size, const Size.square(38));
       expect(button.top - bar.top, 5);
       expect(bar.bottom - button.bottom, 5);
+      expect(tester.widget<IconButton>(find.byKey(key)).splashRadius, 17);
     }
     final returnBounds = tester.getRect(find.byKey(_return));
     final dim = colors.onSurfaceVariant.withValues(alpha: .35);

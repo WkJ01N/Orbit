@@ -50,6 +50,7 @@ class AdjacentPagePager extends StatefulWidget {
     this.canSwipePrevious,
     this.canSwipeNext,
     this.onInteractionStart,
+    this.onSwipeNavigationStart,
     this.reduceMotion = false,
   });
 
@@ -63,6 +64,11 @@ class AdjacentPagePager extends StatefulWidget {
   final SwipeAvailability? canSwipePrevious;
   final SwipeAvailability? canSwipeNext;
   final VoidCallback? onInteractionStart;
+
+  /// Called when a released drag starts navigating to an adjacent page.
+  /// The settlement future completes even when navigation is interrupted.
+  final void Function(int direction, Future<void> settled)?
+  onSwipeNavigationStart;
   final bool reduceMotion;
 
   @override
@@ -175,7 +181,9 @@ class AdjacentPagePagerState extends State<AdjacentPagePager>
               ? (_position.value < 0 ? 1 : -1)
               : 0);
     if (direction > 0 && _canGoNext || direction < 0 && _canGoPrevious) {
-      await _animate(direction, velocity: velocity);
+      final settled = _animate(direction, velocity: velocity);
+      widget.onSwipeNavigationStart?.call(direction, settled);
+      await settled;
     } else {
       await _animate(0, velocity: velocity);
     }

@@ -5,8 +5,10 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
+import 'package:orbit/data/repositories/schedule_repository.dart';
 import 'package:orbit/features/grid/grid_page.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
+import 'package:orbit/features/search/session_search_page.dart';
 import 'package:orbit/features/session/session_edit_sheet.dart';
 import 'package:orbit/features/session/batch_session_edit_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -34,6 +36,19 @@ CourseSession _session({required DateTime date, required int weekday}) {
   );
 }
 
+class _SearchRepository implements ScheduleRepository {
+  _SearchRepository(this.session);
+
+  final CourseSession session;
+
+  @override
+  Future<List<CourseSession>> searchSessions(String query) async =>
+      query == session.courseCode ? [session] : [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Future<void> _pumpGridPage(WidgetTester tester, {required double width}) async {
   SharedPreferences.setMockInitialValues({});
   final weekStart = weekStartFor(DateTime(2026, 6, 1));
@@ -47,6 +62,9 @@ Future<void> _pumpGridPage(WidgetTester tester, {required double width}) async {
       overrides: [
         deadlinesProvider.overrideWith((ref) async => []),
         sessionsProvider.overrideWith((ref) async => [session]),
+        scheduleRepositoryProvider.overrideWithValue(
+          _SearchRepository(session),
+        ),
         selectedWeekStartProvider.overrideWith((ref) => weekStart),
       ],
       child: MaterialApp(
@@ -69,38 +87,71 @@ Future<void> _pumpGridPage(WidgetTester tester, {required double width}) async {
 void _expectAppBarControlsDoNotOverlap(WidgetTester tester) {
   final add = find.byKey(const Key('grid-add-session'));
   expect(add, findsOneWidget);
-  expect(find.byIcon(Icons.search), findsOneWidget);
+  expect(find.byIcon(Icons.search), findsNothing);
+  final menu = find.byKey(const Key('grid-more-actions'));
+  expect(menu, findsOneWidget);
   final nextWeek = find.byKey(const Key('grid-next-period'));
   expect(nextWeek, findsOneWidget);
   expect(find.byType(FloatingActionButton), findsNothing);
 
   final addRect = tester.getRect(add);
   final nextWeekRect = tester.getRect(nextWeek);
-  final searchRect = tester.getRect(find.byIcon(Icons.search));
+  final menuRect = tester.getRect(menu);
+  final appBar = find.byType(AppBar);
+  final l10n = AppLocalizations.of(tester.element(appBar))!;
+  final title = tester.getRect(find.text(l10n.gridTitle));
+  final toolbar = tester.widget<Container>(
+    find.byKey(const Key('grid-date-toolbar')),
+  );
+  expect(tester.widget<AppBar>(appBar).backgroundColor, toolbar.color);
+  expect(title.center.dx, closeTo(tester.getCenter(appBar).dx, .01));
+  expect(title.left, greaterThanOrEqualTo(addRect.right));
+  expect(title.right, lessThanOrEqualTo(menuRect.left));
 
   expect(addRect.width, greaterThanOrEqualTo(48));
   expect(addRect.right, lessThan(nextWeekRect.left));
-  expect(addRect.overlaps(searchRect), isFalse);
+  expect(addRect.overlaps(menuRect), isFalse);
   final addIcon = tester.widget<Icon>(
     find.descendant(of: add, matching: find.byIcon(Icons.add)),
   );
   expect(addIcon.size, 21);
-  expect(
-    nextWeekRect.overlaps(searchRect),
-    isFalse,
-    reason: 'Date navigation should not overlap the search button',
-  );
+  expect(nextWeekRect.overlaps(menuRect), isFalse);
 }
 
 void main() {
-  testWidgets('360dp 窄屏 AppBar 换周与搜索按钮不重叠', (WidgetTester tester) async {
+  testWidgets('360dp 窄屏 AppBar 保持标题居中与操作分离', (tester) async {
     await _pumpGridPage(tester, width: 360);
     _expectAppBarControlsDoNotOverlap(tester);
   });
 
-  testWidgets('320dp 极窄屏 AppBar 换周与搜索按钮不重叠', (WidgetTester tester) async {
+  testWidgets('320dp 极窄屏 AppBar 保持标题居中与操作分离', (tester) async {
     await _pumpGridPage(tester, width: 320);
     _expectAppBarControlsDoNotOverlap(tester);
+  });
+
+  testWidgets('从三点菜单首项打开课程搜索并找到课程', (tester) async {
+    await _pumpGridPage(tester, width: 320);
+    final l10n = AppLocalizations.of(tester.element(find.byType(AppBar)))!;
+    expect(find.byIcon(Icons.search), findsNothing);
+    await tester.tap(find.byKey(const Key('grid-more-actions')));
+    await tester.pumpAndSettle();
+    final search = find.text(l10n.searchSessions);
+    final delete = find.text(l10n.gridBatchDelete);
+    expect(search, findsOneWidget);
+    expect(delete, findsOneWidget);
+    expect(
+      tester.getTopLeft(search).dy,
+      lessThan(tester.getTopLeft(delete).dy),
+    );
+
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionSearchPage), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'PHYS102');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final session = _session(date: DateTime(2026, 6, 2), weekday: 2);
+    expect(find.text(session.displayName), findsOneWidget);
   });
 
   testWidgets('课表左上角加号可选择单节或批量添加', (tester) async {

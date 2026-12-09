@@ -70,108 +70,81 @@ class _ScheduleToolbar extends ConsumerWidget {
             BackgroundRegionId.week,
             colors.surface,
           ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: LaunchReveal(
-                  startMs: 425,
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 1,
-                    child: ColoredBox(
-                      color: colors.outlineVariant.withValues(alpha: 0.5),
-                    ),
-                  ),
-                ),
-              ),
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
-                      children: [
-                        // Balance the trailing Today control without adding
-                        // another focus stop or moving the centered label.
-                        const SizedBox(width: _buttonSize),
-                        LaunchReveal(
-                          startMs: 400,
-                          child: _button(
-                            key: const Key('grid-previous-period'),
-                            icon: Icons.chevron_left_rounded,
-                            tooltip: l10n.gridPrevWeek,
-                            onPressed: onPrevious,
-                          ),
-                        ),
-                        Expanded(
-                          child: LaunchReveal(
-                            startMs: 420,
-                            child: Center(
-                              child: Semantics(
-                                label: isCurrentPeriod
-                                    ? l10n.gridThisWeek
-                                    : null,
-                                child: GridWeekPicker(
-                                  weekStart: weekStart,
-                                  labelOverride: range,
-                                  onChanged: onSelectWeek,
-                                  labelBuilder: (context, label) => Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _ScheduleDateLabel(
-                                        firstDate: first,
-                                        label: label,
-                                        current: isCurrentPeriod,
-                                        reduceMotion: reduceMotion,
-                                      ),
-                                      Icon(
-                                        Icons.arrow_drop_down,
-                                        size: 20,
-                                        color: colors.onSurfaceVariant,
-                                      ),
-                                    ],
-                                  ),
-                                ),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(start: 6, end: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: LaunchReveal(
+                      startMs: 400,
+                      child: Semantics(
+                        label: isCurrentPeriod ? l10n.gridThisWeek : null,
+                        child: GridWeekPicker(
+                          weekStart: weekStart,
+                          labelOverride: range,
+                          onChanged: onSelectWeek,
+                          labelBuilder: (context, label) => Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _ScheduleDateLabel(
+                                firstDate: first,
+                                label: label,
+                                current: isCurrentPeriod,
+                                reduceMotion: reduceMotion,
                               ),
-                            ),
+                              Icon(
+                                Icons.arrow_drop_down,
+                                size: 20,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ],
                           ),
                         ),
-                        LaunchReveal(
-                          startMs: 440,
-                          child: _button(
-                            key: const Key('grid-next-period'),
-                            icon: Icons.chevron_right_rounded,
-                            tooltip: l10n.gridNextWeek,
-                            onPressed: onNext,
-                          ),
-                        ),
-                        LaunchReveal(
-                          startMs: 460,
-                          child: TweenAnimationBuilder<Color?>(
-                            tween: ColorTween(end: returnColor),
-                            duration: reduceMotion
-                                ? Duration.zero
-                                : const Duration(milliseconds: 160),
-                            curve: Curves.easeOutCubic,
-                            builder: (context, color, _) => _button(
-                              key: const Key('grid-today-period'),
-                              icon: Icons.today_outlined,
-                              color: color,
-                              tooltip: isCurrentPeriod
-                                  ? l10n.gridThisWeek
-                                  : l10n.gridBackToThisWeek,
-                              onPressed: isCurrentPeriod ? null : onToday,
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+                LaunchReveal(
+                  startMs: 420,
+                  child: _button(
+                    key: const Key('grid-previous-period'),
+                    icon: Icons.chevron_left_rounded,
+                    tooltip: l10n.gridPrevWeek,
+                    onPressed: onPrevious,
+                  ),
+                ),
+                LaunchReveal(
+                  startMs: 440,
+                  child: TweenAnimationBuilder<Color?>(
+                    tween: ColorTween(end: returnColor),
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 160),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, color, _) => _button(
+                      key: const Key('grid-today-period'),
+                      icon: Icons.today_outlined,
+                      color: color,
+                      tooltip: isCurrentPeriod
+                          ? l10n.gridThisWeek
+                          : l10n.gridBackToThisWeek,
+                      onPressed: isCurrentPeriod ? null : onToday,
+                    ),
+                  ),
+                ),
+                LaunchReveal(
+                  startMs: 460,
+                  child: _button(
+                    key: const Key('grid-next-period'),
+                    icon: Icons.chevron_right_rounded,
+                    tooltip: l10n.gridNextWeek,
+                    onPressed: onNext,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -247,7 +220,7 @@ class _ScheduleDateLabelState extends State<_ScheduleDateLabel> {
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeOutCubic,
       layoutBuilder: (current, previous) => Stack(
-        alignment: Alignment.center,
+        alignment: AlignmentDirectional.centerStart,
         children: [
           for (final child in previous) ExcludeSemantics(child: child),
           ?current,

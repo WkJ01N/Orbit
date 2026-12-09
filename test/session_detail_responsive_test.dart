@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/features/reminder/strong_badge.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
@@ -35,16 +36,23 @@ void main() {
     double scale, {
     Brightness brightness = Brightness.light,
     CourseSession? detail,
+    Locale locale = const Locale('en'),
+    bool strong = false,
   }) async {
     await tester.binding.setSurfaceSize(Size(width, 740));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
+        overrides: [
+          strongCourseIdsProvider.overrideWith(
+            (_) async => {if (strong) (detail ?? session).id},
+          ),
+        ],
         child: MaterialApp(
           theme: brightness == Brightness.light
               ? AppTheme.light()
               : AppTheme.dark(),
-          locale: const Locale('en'),
+          locale: locale,
           localizationsDelegates: const [
             AppLocalizations.delegate,
             GlobalMaterialLocalizations.delegate,
@@ -79,6 +87,34 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  void expectOpticalAlignment(
+    WidgetTester tester,
+    Finder icon,
+    String value, {
+    bool? wraps,
+  }) {
+    final text = find.text(value);
+    final paragraph = tester.renderObject<RenderParagraph>(text);
+    final painter = TextPainter(
+      text: paragraph.text,
+      textDirection: paragraph.textDirection,
+      textScaler: paragraph.textScaler,
+      textHeightBehavior: paragraph.textHeightBehavior,
+    )..layout(maxWidth: paragraph.constraints.maxWidth);
+    final lines = painter.computeLineMetrics();
+    painter.dispose();
+    final baseline = lines.first.baseline;
+    final fontSize = paragraph.textScaler.scale(
+      paragraph.text.style!.fontSize!,
+    );
+    expect(
+      tester.getCenter(icon).dy,
+      closeTo(tester.getTopLeft(text).dy + baseline - fontSize * .35, .65),
+    );
+
+    if (wraps != null) expect(lines.length > 1, wraps);
+  }
+
   testWidgets('English detail actions show complete short labels at 320px', (
     tester,
   ) async {
@@ -91,32 +127,71 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('detail icons align to the first line at 320dp and 1.8× text', (
+  testWidgets(
+    'detail icons align to the first line ink at 320dp and 1.8× text',
+    (tester) async {
+      const room = 'C506';
+      await open(tester, 320, 1.8, detail: session.copyWith(room: room));
+
+      expectOpticalAlignment(
+        tester,
+        find.byIcon(Icons.calendar_today_outlined),
+        '2026-10-01',
+      );
+      expectOpticalAlignment(
+        tester,
+        find.byIcon(Icons.schedule_outlined),
+        '09:00 – 10:00',
+      );
+      expectOpticalAlignment(
+        tester,
+        find.byIcon(Icons.room_outlined),
+        room,
+        wraps: false,
+      );
+      expectOpticalAlignment(
+        tester,
+        find.byIcon(Icons.notes_rounded),
+        session.note!,
+        wraps: true,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('strong reminder shares the detail icon and text columns', (
     tester,
   ) async {
-    const room = 'A1';
-    await open(tester, 320, 1.8, detail: session.copyWith(room: room));
-
-    void expectAligned(IconData icon, String value, {required bool wraps}) {
-      final text = find.text(value);
-      final paragraph = tester.renderObject<RenderParagraph>(text);
-      final painter = TextPainter(
-        text: paragraph.text,
-        textDirection: paragraph.textDirection,
-        textScaler: paragraph.textScaler,
-        textHeightBehavior: paragraph.textHeightBehavior,
-      )..layout(maxWidth: paragraph.constraints.maxWidth);
-      final lines = painter.computeLineMetrics();
-      painter.dispose();
-      expect(lines.length > 1, wraps);
-      expect(
-        tester.getCenter(find.byIcon(icon)).dy,
-        closeTo(tester.getTopLeft(text).dy + lines.first.height / 2, .75),
-      );
-    }
-
-    expectAligned(Icons.room_outlined, room, wraps: false);
-    expectAligned(Icons.notes_rounded, session.note!, wraps: true);
+    const teachers = ['陈老师'];
+    const faculty = '工程学院';
+    await open(
+      tester,
+      320,
+      1.8,
+      detail: session.copyWith(teachers: teachers, faculty: faculty),
+      locale: const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+      strong: true,
+    );
+    final dateIcon = find.byIcon(Icons.calendar_today_outlined);
+    final bell = find.byIcon(Icons.notifications_active_outlined);
+    final strongLabel = find.text('强提醒');
+    expect(tester.getSize(bell), const Size.square(18));
+    expect(tester.getTopLeft(bell).dx, tester.getTopLeft(dateIcon).dx);
+    expect(
+      tester.getTopLeft(strongLabel).dx,
+      tester.getTopLeft(find.text('2026-10-01')).dx,
+    );
+    expectOpticalAlignment(tester, bell, '强提醒');
+    expectOpticalAlignment(
+      tester,
+      find.byIcon(Icons.person_outline_rounded),
+      teachers.single,
+    );
+    expectOpticalAlignment(
+      tester,
+      find.byIcon(Icons.school_outlined).last,
+      faculty,
+    );
     expect(tester.takeException(), isNull);
   });
 

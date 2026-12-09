@@ -212,9 +212,11 @@ Future<void> _tapChip(WidgetTester tester, String id) async {
 }
 
 Future<void> _mode(WidgetTester tester, String key) async {
-  await tester.tap(find.byIcon(Icons.more_vert));
+  final menu = find.byKey(const Key('grid-more-actions'));
+  final l10n = AppLocalizations.of(tester.element(menu))!;
+  await tester.tap(menu);
   await tester.pumpAndSettle();
-  await tester.tap(find.byType(PopupMenuItem<String>));
+  await tester.tap(find.text(l10n.gridBatchDelete));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(Key(key)));
   await tester.pumpAndSettle();

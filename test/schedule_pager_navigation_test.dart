@@ -3,10 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/widgets/adjacent_page_pager.dart';
+import 'package:orbit/features/grid/grid_week_picker.dart';
 import 'package:orbit/features/grid/grid_week_view.dart';
+import 'package:orbit/features/grid/week_calendar_utils.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/course_session.dart';
@@ -134,6 +137,17 @@ Finder _currentScrollable({bool skipOffstage = true}) => find.descendant(
   skipOffstage: skipOffstage,
 );
 
+void _expectToolbarWeek(WidgetTester tester, DateTime anchor) {
+  final week = weekStartFor(anchor);
+  final picker = tester.widget<GridWeekPicker>(find.byType(GridWeekPicker));
+  final format = DateFormat.MMMd(defaultLocale.toString());
+  expect(picker.weekStart, week);
+  expect(
+    picker.labelOverride,
+    '${format.format(week)} - ${format.format(weekEndDate(week))}',
+  );
+}
+
 void main() {
   const next = Key('grid-next-period');
   const previous = Key('grid-previous-period');
@@ -172,6 +186,9 @@ void main() {
     expect(currentLineRect.width, closeTo(dayRects.first.width, 0.1));
 
     await tester.drag(find.byType(AdjacentPagePager), const Offset(-240, 0));
+    await tester.pump();
+    expect(container.read(selectedScheduleDateProvider), monday);
+    _expectToolbarWeek(tester, monday.add(const Duration(days: 7)));
     await tester.pumpAndSettle();
     expect(
       container.read(selectedScheduleDateProvider),
@@ -189,6 +206,12 @@ void main() {
     expect(before, greaterThan(0));
 
     await tester.tap(find.byKey(next));
+    await tester.pump();
+    expect(
+      container.read(selectedScheduleDateProvider),
+      monday.add(const Duration(days: 7)),
+    );
+    _expectToolbarWeek(tester, monday.add(const Duration(days: 14)));
     await tester.pumpAndSettle();
     expect(
       container.read(selectedScheduleDateProvider),
@@ -201,6 +224,8 @@ void main() {
     expect(after, closeTo(before, 0.1));
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    _expectToolbarWeek(tester, monday.add(const Duration(days: 21)));
     await tester.pumpAndSettle();
     expect(
       container.read(selectedScheduleDateProvider),
@@ -217,31 +242,77 @@ void main() {
       ]);
       final nextButton = find.byKey(next);
       final previousButton = find.byKey(previous);
-      await tester.tap(nextButton);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 40));
-      await tester.tap(nextButton);
-      expect(
-        container.read(selectedScheduleDateProvider),
-        monday.add(const Duration(days: 7)),
-      );
-      for (final button in [
-        nextButton,
-        nextButton,
-        nextButton,
-        previousButton,
+      final dates = [
+        for (var offset = 0; offset < 6; offset++)
+          monday.add(Duration(days: offset * 7)),
+      ];
+      for (final (button, week) in [
+        (nextButton, 1),
+        (nextButton, 2),
+        (nextButton, 3),
+        (nextButton, 4),
+        (nextButton, 5),
+        (previousButton, 4),
       ]) {
         await tester.tap(button);
-        await tester.pump(const Duration(milliseconds: 16));
+        await tester.pump();
+        _expectToolbarWeek(tester, dates[week]);
       }
       await tester.pumpAndSettle();
-      expect(
-        container.read(selectedScheduleDateProvider),
-        monday.add(const Duration(days: 28)),
-      );
+      expect(container.read(selectedScheduleDateProvider), dates[4]);
+      _expectToolbarWeek(tester, dates[4]);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('an interrupted page spring restores the committed week', (
+    tester,
+  ) async {
+    final monday = DateTime(2026, 8, 24);
+    final upcoming = monday.add(const Duration(days: 7));
+    final container = await _pumpGrid(tester, monday, [
+      _session(monday, 'Current'),
+      _session(upcoming, 'Upcoming'),
+    ]);
+    final home = find.byKey(today);
+    expect(tester.widget<IconButton>(home).onPressed, isNull);
+    await tester.tap(find.byKey(next));
+    await tester.pump();
+    _expectToolbarWeek(tester, upcoming);
+    expect(tester.widget<IconButton>(home).onPressed, isNotNull);
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(AdjacentPagePager)),
+    );
+    await gesture.moveBy(const Offset(-42, 0));
+    await tester.pump();
+    _expectToolbarWeek(tester, monday);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(container.read(selectedScheduleDateProvider), monday);
+    _expectToolbarWeek(tester, monday);
+    expect(tester.widget<IconButton>(home).onPressed, isNull);
+  });
+
+  testWidgets('an external date change replaces the in-flight date preview', (
+    tester,
+  ) async {
+    final monday = DateTime(2026, 8, 24);
+    final upcoming = monday.add(const Duration(days: 7));
+    final external = monday.subtract(const Duration(days: 14));
+    final container = await _pumpGrid(tester, monday, [
+      _session(monday, 'Current'),
+    ]);
+    await tester.tap(find.byKey(next));
+    await tester.pump();
+    _expectToolbarWeek(tester, upcoming);
+    container.read(selectedScheduleDateProvider.notifier).state = external;
+    await tester.pump();
+    _expectToolbarWeek(tester, external);
+    await tester.pumpAndSettle();
+    expect(container.read(selectedScheduleDateProvider), external);
+    _expectToolbarWeek(tester, external);
+  });
 
   testWidgets('populated and empty weeks retain the timeline scroll position', (
     tester,
@@ -317,6 +388,7 @@ void main() {
     final preview = find.byKey(jumpPage);
     await tester.tap(find.text(l10n.scheduleJumpToNearestCourse).hitTestable());
     await tester.pump();
+    _expectToolbarWeek(tester, target);
     await tester.pump(const Duration(milliseconds: 72));
     expect(container.read(selectedScheduleDateProvider), start);
     expect(
@@ -369,6 +441,8 @@ void main() {
 
       await tester.tap(find.byKey(today));
       await tester.pump();
+      _expectToolbarWeek(tester, target);
+      expect(tester.widget<IconButton>(find.byKey(today)).onPressed, isNull);
       await tester.pump(const Duration(milliseconds: 72));
       final preview = find.byKey(jumpPage);
       expect(container.read(selectedScheduleDateProvider), start);
@@ -399,6 +473,7 @@ void main() {
     ], now: target);
     await tester.tap(find.byKey(today));
     await tester.pump();
+    _expectToolbarWeek(tester, target);
     await tester.pump(const Duration(milliseconds: 72));
     expect(container.read(selectedScheduleDateProvider), start);
     expect(find.byKey(jumpPage), findsNothing);
@@ -449,6 +524,7 @@ void main() {
       await tester.tap(find.byKey(today));
       expect(container.read(selectedScheduleDateProvider), committed);
       await tester.pump();
+      _expectToolbarWeek(tester, target);
       await tester.pump(const Duration(milliseconds: 80));
       final preview = rebaseBeforeToday
           ? jumpPage

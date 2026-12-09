@@ -70,7 +70,10 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
   final _previousScrollController = ScrollController();
   final _nextScrollController = ScrollController();
   final _pagerController = AdjacentPagePagerController();
+  final _previewAnchor = ValueNotifier<DateTime?>(null);
   final _focusNode = FocusNode();
+  Object? _previewRequest;
+  bool _committingAnchor = false;
   bool _initialScrollHandled = false;
   String? _selectedSessionId;
   DateTime? _defaultAnchor;
@@ -116,8 +119,30 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
     _scrollController.dispose();
     _previousScrollController.dispose();
     _nextScrollController.dispose();
+    _previewAnchor.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  Future<void> _previewNavigation(
+    DateTime target,
+    Future<void> Function() navigate,
+  ) async {
+    final request = Object();
+    _previewRequest = request;
+    _previewAnchor.value = target;
+    try {
+      await navigate();
+    } finally {
+      if (mounted && identical(_previewRequest, request)) {
+        _clearPreviewAnchor();
+      }
+    }
+  }
+
+  void _clearPreviewAnchor() {
+    _previewRequest = null;
+    _previewAnchor.value = null;
   }
 
   DateTime _anchor(int weekStartDay) {
@@ -182,7 +207,12 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
         ? _scrollController.offset
         : null;
     final normalized = dateOnly(value);
-    ref.read(selectedScheduleDateProvider.notifier).state = normalized;
+    _committingAnchor = true;
+    try {
+      ref.read(selectedScheduleDateProvider.notifier).state = normalized;
+    } finally {
+      _committingAnchor = false;
+    }
     ref.read(selectedWeekStartProvider.notifier).state = weekStartFor(
       normalized,
       startWeekday: weekStartDay,
@@ -236,7 +266,9 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
   @override
   Widget build(BuildContext context) {
     ref.listen(selectedScheduleDateProvider, (previous, next) {
-      if (previous != next) _cancelGridEntrance();
+      if (previous == next) return;
+      if (!_committingAnchor) _clearPreviewAnchor();
+      _cancelGridEntrance();
     });
     ref.listen(gridDefaultWeekModeProvider, (_, _) {
       _defaultAnchor = null;
@@ -330,29 +362,24 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
         final animateAddition =
             sourceChanged && _lastViewportIdentity == viewportIdentity;
         _lastViewportIdentity = viewportIdentity;
-        final visibleDayCount = math.max(1, visibleDates.length);
-        final previousAnchor = navigateScheduleAnchor(
-          anchor: anchor,
-          direction: -1,
-          mode: mode,
-          visibleDayCount: visibleDayCount,
-          showEmptyDays: settings.showEmptyDays,
-          sessions: sessions,
-          availableCourseDates: _courseDates,
-          eventDates: deadlineDates,
-          weekStartDay: weekStartDay,
-        );
-        final nextAnchor = navigateScheduleAnchor(
-          anchor: anchor,
-          direction: 1,
-          mode: mode,
-          visibleDayCount: visibleDayCount,
-          showEmptyDays: settings.showEmptyDays,
-          sessions: sessions,
-          availableCourseDates: _courseDates,
-          eventDates: deadlineDates,
-          weekStartDay: weekStartDay,
-        );
+        DateTime adjacentAnchor(DateTime origin, int direction) =>
+            navigateScheduleAnchor(
+              anchor: origin,
+              direction: direction,
+              mode: mode,
+              visibleDayCount: math.max(
+                1,
+                pageData(origin).visibleDates.length,
+              ),
+              showEmptyDays: settings.showEmptyDays,
+              sessions: sessions,
+              availableCourseDates: _courseDates,
+              eventDates: deadlineDates,
+              weekStartDay: weekStartDay,
+            );
+
+        final previousAnchor = adjacentAnchor(anchor, -1);
+        final nextAnchor = adjacentAnchor(anchor, 1);
         final canGoPrevious = !isSameScheduleDate(previousAnchor, anchor);
         final canGoNext = !isSameScheduleDate(nextAnchor, anchor);
         final previousPage = canGoPrevious ? pageData(previousAnchor) : null;
@@ -365,13 +392,22 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
           _setAnchor(target, weekStartDay);
         }
 
+        Future<void> step(int direction) {
+          final origin = _previewAnchor.value ?? _anchor(weekStartDay);
+          return _previewNavigation(
+            adjacentAnchor(origin, direction),
+            direction < 0
+                ? _pagerController.animateToPrevious
+                : _pagerController.animateToNext,
+          );
+        }
+
         final reduceMotion = MediaQuery.disableAnimationsOf(context);
         final weekly =
             mode == ScheduleViewportMode.compactWeek ||
             mode == ScheduleViewportMode.fullWeek;
 
-        Future<void> selectAnchor(DateTime target) async {
-          final normalized = dateOnly(target);
+        Future<void> navigateToAnchor(DateTime normalized) async {
           final destination = pageData(normalized);
           final week = weekStartFor(normalized, startWeekday: weekStartDay);
           bool samePage(_SchedulePageData other) =>
@@ -440,6 +476,14 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
           return jumpToDestination();
         }
 
+        Future<void> selectAnchor(DateTime target) {
+          final normalized = dateOnly(target);
+          return _previewNavigation(
+            normalized,
+            () => navigateToAnchor(normalized),
+          );
+        }
+
         final currentSchedulePage = _SchedulePage(
           animateEntrance: true,
           animateAddition: animateAddition,
@@ -474,16 +518,20 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
         final content = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _ScheduleToolbar(
-              anchor: anchor,
-              visibleDates: visibleDates,
-              mode: mode,
-              reduceMotion: reduceMotion,
-              onPrevious: _pagerController.animateToPrevious,
-              onNext: _pagerController.animateToNext,
-              onToday: () =>
-                  selectAnchor(dateOnly(ref.read(currentTimeProvider))),
-              onSelectWeek: (date) => selectAnchor(date),
+            ValueListenableBuilder<DateTime?>(
+              valueListenable: _previewAnchor,
+              builder: (context, preview, _) => _ScheduleToolbar(
+                anchor: preview ?? anchor,
+                visibleDates: preview == null
+                    ? visibleDates
+                    : pageData(preview).visibleDates,
+                mode: mode,
+                reduceMotion: reduceMotion,
+                onPrevious: () => step(-1),
+                onNext: () => step(1),
+                onToday: () => selectAnchor(ref.read(currentTimeProvider)),
+                onSelectWeek: selectAnchor,
+              ),
             ),
             Expanded(
               child: CourseQuickActionViewport(
@@ -504,6 +552,12 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
                   canSwipeNext: () => canGoNext,
                   onSwipeToPrevious: () => commitNavigation(-1),
                   onSwipeToNext: () => commitNavigation(1),
+                  onSwipeNavigationStart: (direction, settled) {
+                    _previewNavigation(
+                      direction < 0 ? previousAnchor : nextAnchor,
+                      () => settled,
+                    );
+                  },
                   previousChild: previousPage == null
                       ? null
                       : _SchedulePage(
@@ -540,11 +594,11 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
             }
             final key = event.logicalKey;
             if (key == LogicalKeyboardKey.arrowLeft) {
-              _pagerController.animateToPrevious();
+              step(-1);
               return KeyEventResult.handled;
             }
             if (key == LogicalKeyboardKey.arrowRight) {
-              _pagerController.animateToNext();
+              step(1);
               return KeyEventResult.handled;
             }
             // Arrows walk the courses of the visible page so the grid can be

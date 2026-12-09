@@ -233,6 +233,54 @@ void main() {
   );
 
   testWidgets(
+    'all weeks reserve equal single-line rows at 320dp with large text',
+    (tester) async {
+      await _pumpPicker(
+        tester,
+        width: 320,
+        scale: 2,
+        selectedWeek: _thisWeek,
+        sessions: Future.value([
+          _session('first', _thisWeek),
+          _session('second', _thisWeek.add(const Duration(days: 1))),
+        ]),
+        onChanged: (_) {},
+      );
+      await tester.tap(find.byKey(_trigger));
+      await tester.pumpAndSettle();
+
+      final rows = find.descendant(
+        of: find.byKey(_weeks),
+        matching: find.byType(InkWell),
+      );
+      expect(rows, findsNWidgets(5));
+      final rects = [
+        for (var index = 0; index < 5; index++) tester.getRect(rows.at(index)),
+      ];
+      expect(rects.map((rect) => rect.height), everyElement(46));
+      for (var index = 1; index < rects.length; index++) {
+        expect(rects[index].top - rects[index - 1].top, 50);
+      }
+      expect(tester.getSize(find.byKey(_weeks)).height, 6 * 50);
+
+      final content = [
+        find.text('Dec 6 - Dec 12'),
+        find.text('This week'),
+        find.text('2 classes'),
+        find.byIcon(Icons.check),
+      ].map(tester.getRect).toList();
+      for (var index = 0; index < content.length; index++) {
+        final item = content[index];
+        expect(item.center.dy, closeTo(rects[1].center.dy, .1));
+        expect(item.left, greaterThan(rects[1].left));
+        expect(item.right, lessThan(rects[1].right));
+        if (index > 0) expect(item.left, greaterThan(content[index - 1].right));
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'desktop dialog supports keyboard activation and month rollover',
     (tester) async {
       final selected = <DateTime>[];

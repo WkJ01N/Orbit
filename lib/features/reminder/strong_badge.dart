@@ -75,10 +75,13 @@ class StrongCourseBadge extends ConsumerWidget {
     required this.session,
     this.compact = false,
     this.color,
+    this.layout,
   });
   final CourseSession session;
   final bool compact;
   final Color? color;
+  final Widget Function(IconData icon, String label)? layout;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!(ref
@@ -89,21 +92,24 @@ class StrongCourseBadge extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final label = WakeText(Localizations.localeOf(context)).strong;
+    const icon = Icons.notifications_active_outlined;
     return Semantics(
       label: label,
       child: Tooltip(
         message: '$label：${WakeText.of(context).guide}',
         triggerMode: TooltipTriggerMode.tap,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.notifications_active_outlined, size: 14, color: color),
-            if (!compact) ...[
-              const SizedBox(width: 4),
-              Text(label, style: Theme.of(context).textTheme.labelSmall),
-            ],
-          ],
-        ),
+        child:
+            layout?.call(icon, label) ??
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: color),
+                if (!compact) ...[
+                  const SizedBox(width: 4),
+                  Text(label, style: Theme.of(context).textTheme.labelSmall),
+                ],
+              ],
+            ),
       ),
     );
   }

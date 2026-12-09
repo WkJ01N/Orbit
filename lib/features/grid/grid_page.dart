@@ -184,15 +184,13 @@ class GridPage extends ConsumerWidget {
   }
 }
 
-/// A custom [AppBar] for the grid page that includes week navigation controls.
-///
-/// Implements [PreferredSizeWidget] so it can be used directly as
-/// [Scaffold.appBar] without a [PreferredSize] wrapper.
+enum _GridMenuAction { search, batchDelete }
+
 class _GridAppBar extends StatelessWidget implements PreferredSizeWidget {
   const _GridAppBar({
+    required this.onSearch,
     this.onAdd,
     this.onBatchDelete,
-    this.onSearch,
     this.selection = const GridSelection(),
     this.onCancel,
     this.onSubmit,
@@ -203,7 +201,7 @@ class _GridAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   final VoidCallback? onAdd;
   final VoidCallback? onBatchDelete;
-  final VoidCallback? onSearch;
+  final VoidCallback onSearch;
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
@@ -211,10 +209,17 @@ class _GridAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final colors = Theme.of(context).colorScheme;
+    final surface = BackgroundPageScope.color(
+      context,
+      BackgroundRegionId.header,
+      colors.surface,
+    );
     if (selection.active) {
       final text = GridActionText.of(context);
-      final colors = Theme.of(context).colorScheme;
       return AppBar(
+        backgroundColor: surface,
+        scrolledUnderElevation: 0,
         leading: IconButton(
           key: const Key('grid-selection-cancel'),
           icon: const Icon(Icons.close),
@@ -252,6 +257,9 @@ class _GridAppBar extends StatelessWidget implements PreferredSizeWidget {
       );
     }
     return AppBar(
+      backgroundColor: surface,
+      scrolledUnderElevation: 0,
+      centerTitle: true,
       leading: onAdd == null
           ? null
           : LaunchReveal(
@@ -265,41 +273,45 @@ class _GridAppBar extends StatelessWidget implements PreferredSizeWidget {
             ),
       title: LaunchReveal(startMs: 370, child: Text(l10n.gridTitle)),
       actions: [
-        if (onSearch != null)
-          LaunchReveal(
-            startMs: 395,
-            child: IconButton(
-              icon: const Icon(Icons.search),
-              onPressed: onSearch,
-              tooltip: l10n.searchSessions,
-            ),
-          ),
-        if (onBatchDelete != null)
-          LaunchReveal(
-            startMs: 415,
-            child: PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert),
-              tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
-              onSelected: (value) {
-                if (value == 'delete') onBatchDelete?.call();
-              },
-              itemBuilder: (context) => [
+        LaunchReveal(
+          startMs: 395,
+          child: PopupMenuButton<_GridMenuAction>(
+            key: const Key('grid-more-actions'),
+            icon: const Icon(Icons.more_vert),
+            tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+            onSelected: (value) {
+              switch (value) {
+                case _GridMenuAction.search:
+                  onSearch();
+                case _GridMenuAction.batchDelete:
+                  onBatchDelete?.call();
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: _GridMenuAction.search,
+                child: Row(
+                  children: [
+                    const Icon(Icons.search),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(l10n.searchSessions)),
+                  ],
+                ),
+              ),
+              if (onBatchDelete != null)
                 PopupMenuItem(
-                  value: 'delete',
+                  value: _GridMenuAction.batchDelete,
                   child: Row(
                     children: [
-                      Icon(
-                        Icons.delete_sweep_outlined,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
+                      Icon(Icons.delete_sweep_outlined, color: colors.error),
                       const SizedBox(width: 12),
                       Expanded(child: Text(l10n.gridBatchDelete)),
                     ],
                   ),
                 ),
-              ],
-            ),
+            ],
           ),
+        ),
       ],
     );
   }

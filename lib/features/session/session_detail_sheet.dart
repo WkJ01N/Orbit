@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/formatters/date_time_formatters.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
@@ -124,7 +125,15 @@ class SessionDetailSheet extends ConsumerWidget {
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
-                if (strong) StrongCourseBadge(session: session),
+                if (strong)
+                  StrongCourseBadge(
+                    session: session,
+                    layout: (icon, label) => _DetailRow(
+                      icon: icon,
+                      textStyle: Theme.of(context).textTheme.labelSmall,
+                      child: Text(label),
+                    ),
+                  ),
               ],
             ),
             if (showTeachers || faculty.isNotEmpty) ...[
@@ -336,32 +345,42 @@ class _DetailCard extends StatelessWidget {
 }
 
 class _DetailRow extends StatelessWidget {
-  const _DetailRow({required this.icon, required this.child, this.label});
+  const _DetailRow({
+    required this.icon,
+    required this.child,
+    this.label,
+    this.textStyle,
+  });
 
   final IconData icon;
   final Widget child;
   final String? label;
+  final TextStyle? textStyle;
+
+  static const _iconSize = 18.0;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final style = theme.textTheme.bodyMedium;
-    final firstLineHeight =
-        MediaQuery.textScalerOf(context).scale(style?.fontSize ?? 14) *
-        (style?.height ?? 1.4);
+    final style = textStyle ?? theme.textTheme.bodyMedium;
+    final fontSize = MediaQuery.textScalerOf(
+      context,
+    ).scale(style?.fontSize ?? 14);
     return Semantics(
       label: label,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
-          SizedBox(
-            height: firstLineHeight,
-            child: Center(
-              child: Icon(
-                icon,
-                size: 18,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+          _DetailIconBaseline(
+            // Digits, capitals and CJK ink sit about .35 em above the
+            // alphabetic baseline. Align to the first line's ink center.
+            baseline: _iconSize / 2 + fontSize * .35,
+            child: Icon(
+              icon,
+              size: _iconSize,
+              applyTextScaling: false,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(width: 9),
@@ -372,6 +391,43 @@ class _DetailRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DetailIconBaseline extends SingleChildRenderObjectWidget {
+  const _DetailIconBaseline({required this.baseline, required super.child});
+
+  final double baseline;
+
+  @override
+  _RenderDetailIconBaseline createRenderObject(BuildContext context) =>
+      _RenderDetailIconBaseline(baseline);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderDetailIconBaseline renderObject,
+  ) => renderObject.baseline = baseline;
+}
+
+class _RenderDetailIconBaseline extends RenderProxyBox {
+  _RenderDetailIconBaseline(this._baseline);
+
+  double _baseline;
+
+  set baseline(double value) {
+    if (value == _baseline) return;
+    _baseline = value;
+    markNeedsLayout();
+  }
+
+  @override
+  double computeDistanceToActualBaseline(TextBaseline baseline) => _baseline;
+
+  @override
+  double computeDryBaseline(
+    covariant BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => _baseline;
 }
 
 class _SessionActionButtons extends StatelessWidget {
