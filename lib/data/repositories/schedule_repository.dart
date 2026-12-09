@@ -45,6 +45,20 @@ class ScheduleRepository {
     return sessions;
   }
 
+  Future<void> applyWemustIncrementalSync({
+    required List<String> deleteIds,
+    required List<CourseSession> upsert,
+    Map<String, String> identityChanges = const {},
+  }) async {
+    if (deleteIds.isEmpty && upsert.isEmpty) return;
+    await _database.replaceSessions(
+      deleteIds: deleteIds,
+      upsert: upsert,
+      identityChanges: identityChanges,
+      deleteStatistics: false,
+    );
+  }
+
   /// Weeks (Monday anchors) that appear in both [sessions] and the stored
   /// schedule. An empty result means the import touches no occupied week and
   /// can be applied without asking the user to pick a strategy.

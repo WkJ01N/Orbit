@@ -16,6 +16,7 @@ import 'package:orbit/models/custom_reminder_rule.dart';
 import 'package:orbit/models/portable_settings.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
+import 'package:orbit/models/wemust_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SettingsService {
@@ -144,6 +145,30 @@ class SettingsService {
       jsonEncode(settings.toJson()),
     );
     if (!saved) throw StateError('Could not save automatic sync settings');
+  }
+
+  Future<WemustSyncSettings> loadWemustSyncSettings() async {
+    final prefs = await _prefsInstance();
+    final raw = prefs.get(WemustSyncSettings.storageKey);
+    if (raw is String) {
+      try {
+        final json = jsonDecode(raw);
+        if (json is Map<String, dynamic>) {
+          return WemustSyncSettings.fromJson(json);
+        }
+      } on FormatException {
+        return const WemustSyncSettings();
+      }
+    }
+    return const WemustSyncSettings();
+  }
+
+  Future<void> saveWemustSyncSettings(WemustSyncSettings settings) async {
+    final saved = await (await _prefsInstance()).setString(
+      WemustSyncSettings.storageKey,
+      jsonEncode(settings.toJson()),
+    );
+    if (!saved) throw StateError('Could not save WeMUST sync settings');
   }
 
   Future<SharedPreferences> _prefsInstance() async {

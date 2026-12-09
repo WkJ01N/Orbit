@@ -25,6 +25,7 @@ import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
+import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
 import 'package:orbit/core/widgets/notification_permission_banner.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
@@ -96,12 +97,14 @@ class OrbitApp extends ConsumerWidget {
                 child: ArchiveLifecycleHost(
                   child: StatisticsLifecycleHost(
                     child: _AccountSyncLifecycleHost(
-                      child: AndroidWidgetLifecycleHost(
-                        child: NotificationPermissionHost(
-                          navigatorKey: _navigatorKey,
-                          child: TypographyWarningHost(
+                      child: _WemustAutoSyncLifecycleHost(
+                        child: AndroidWidgetLifecycleHost(
+                          child: NotificationPermissionHost(
                             navigatorKey: _navigatorKey,
-                            child: child!,
+                            child: TypographyWarningHost(
+                              navigatorKey: _navigatorKey,
+                              child: child!,
+                            ),
                           ),
                         ),
                       ),
@@ -153,6 +156,59 @@ class OrbitApp extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _WemustAutoSyncLifecycleHost extends ConsumerStatefulWidget {
+  const _WemustAutoSyncLifecycleHost({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_WemustAutoSyncLifecycleHost> createState() =>
+      _WemustAutoSyncLifecycleHostState();
+}
+
+class _WemustAutoSyncLifecycleHostState
+    extends ConsumerState<_WemustAutoSyncLifecycleHost>
+    with WidgetsBindingObserver {
+  Timer? _startupTimer;
+  bool _startupReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final binding = WidgetsBinding.instance;
+    binding.addObserver(this);
+    binding.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _startupTimer = Timer(const Duration(milliseconds: 1500), () {
+        _startupReady = true;
+        final lifecycle = binding.lifecycleState;
+        if (lifecycle == null || lifecycle == AppLifecycleState.resumed) {
+          _maybeAutoSync();
+        }
+      });
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_startupReady && state == AppLifecycleState.resumed) _maybeAutoSync();
+  }
+
+  void _maybeAutoSync() {
+    unawaited(ref.read(wemustSyncProvider.notifier).maybeAutoSync());
+  }
+
+  @override
+  void dispose() {
+    _startupTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _AccountSyncLifecycleHost extends ConsumerStatefulWidget {

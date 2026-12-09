@@ -269,7 +269,8 @@ class WemustTimetableClient {
     try {
       final terms = _termCodes(await _api(token, '/common/my-terms'));
       if (terms.isNotEmpty) return terms;
-    } on WemustClientException {
+    } on WemustClientException catch (error) {
+      if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
       // The general endpoint also works for accounts with no personal terms.
     }
     return _termCodes(await _api(token, '/common/terms'));
@@ -286,7 +287,8 @@ class WemustTimetableClient {
       );
       final range = _dateRange(weeks);
       if (range != null) return range;
-    } on WemustClientException {
+    } on WemustClientException catch (error) {
+      if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
       // Some terms only have dates available on the term-date endpoint.
     }
     try {
@@ -297,7 +299,8 @@ class WemustTimetableClient {
       );
       final range = _dateRange(dates);
       if (range != null) return range;
-    } on WemustClientException {
+    } on WemustClientException catch (error) {
+      if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
       // The term code provides a date range when both endpoints fail.
     }
 

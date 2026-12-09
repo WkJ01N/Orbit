@@ -1,0 +1,799 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/data/repositories/schedule_repository.dart';
+import 'package:orbit/models/course_session.dart';
+import 'package:orbit/models/reminder_settings.dart';
+import 'package:orbit/models/wemust_sync.dart';
+import 'package:orbit/providers/reminder_providers.dart';
+import 'package:orbit/providers/schedule_providers.dart';
+import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/orbit_api_client.dart';
+import 'package:orbit/services/settings_service.dart';
+import 'package:orbit/services/settings_sync_codec.dart';
+import 'package:orbit/services/wemust_credential_store.dart';
+import 'package:orbit/services/wemust_schedule_sync_service.dart';
+import 'package:orbit/services/wemust_timetable_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _term = '2609';
+const _source = 'wemust:2609';
+const _username = 'sample-login-12345';
+const _password = 'sample-password';
+const _studentName = 'Sample Student';
+const _studentNo = 'sample-student-98765';
+const _freshToken = 'sample-new-token';
+const _cachedToken = 'sample-old-token';
+final _day = DateTime(2026, 9, 8);
+
+CourseSession _course(
+  String code, {
+  int hour = 9,
+  String? sourceFile = _source,
+  String room = 'A101',
+  List<String> teachers = const ['Teacher One'],
+  SessionKind kind = SessionKind.course,
+}) {
+  final start = _day.add(Duration(hours: hour));
+  return CourseSession(
+    id: CourseSession.buildId(
+      date: _day,
+      courseCode: code,
+      startAt: start,
+      section: 'A',
+    ),
+    kind: kind,
+    classType: '',
+    room: room,
+    date: _day,
+    weekday: _day.weekday,
+    courseName: 'Course $code',
+    courseCode: code,
+    section: 'A',
+    startAt: start,
+    endAt: start.add(const Duration(hours: 1)),
+    teachers: teachers,
+    faculty: '',
+    semester: _term,
+    sourceFile: sourceFile,
+  );
+}
+
+Map<String, dynamic> _lesson(CourseSession course) => {
+  'lessonDate': '2026-09-08',
+  'lessonStartTime': course.startAt.toIso8601String().substring(11, 19),
+  'lessonEndTime': course.endAt.toIso8601String().substring(11, 19),
+  'courseCode': course.courseCode,
+  'courseName': course.courseName,
+  'courseEnName': course.courseName,
+  'classCode': course.section,
+  'classroomCode': course.room,
+  'lessonTeacherVOList': [
+    for (final name in course.teachers) {'name': name},
+  ],
+  'termCode': course.semester,
+};
+
+class _MemorySecureStore implements SecureKeyValueStore {
+  final values = <String, String>{};
+
+  @override
+  Future<String?> read(String key) async => values[key];
+
+  @override
+  Future<void> write(String key, String value) async => values[key] = value;
+
+  @override
+  Future<void> delete(String key) async => values.remove(key);
+}
+
+class _Repository implements ScheduleRepository {
+  _Repository([Iterable<CourseSession> existing = const []])
+    : sessions = {for (final course in existing) course.id: course};
+
+  final Map<String, CourseSession> sessions;
+  int writes = 0;
+  final migrated = <String, String>{};
+
+  @override
+  Future<List<CourseSession>> getAllSessions() async =>
+      sessions.values.toList();
+
+  @override
+  Future<void> applyWemustIncrementalSync({
+    required List<String> deleteIds,
+    required List<CourseSession> upsert,
+    Map<String, String> identityChanges = const {},
+  }) async {
+    writes++;
+    migrated.addAll(identityChanges);
+    for (final id in deleteIds) {
+      sessions.remove(id);
+    }
+    sessions.addEntries(upsert.map((course) => MapEntry(course.id, course)));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError(invocation.memberName.toString());
+}
+
+class _Client implements WemustTimetableClient {
+  _Client([List<CourseSession> incoming = const []])
+    : lessons = incoming.map(_lesson).toList();
+
+  final List<Map<String, dynamic>> lessons;
+  int loginCalls = 0;
+  WemustAuthErrorCode? loginError;
+  final termsTokens = <String>[];
+  final lessonTokens = <String>[];
+  final expiredTokens = <String>{};
+  final termRequests = <String>[];
+  Completer<void>? termsStarted;
+  Future<void>? holdTerms;
+
+  @override
+  Future<String> loginAndFetchToken({
+    required String username,
+    required String password,
+  }) async {
+    loginCalls++;
+    final error = loginError;
+    if (error != null) throw WemustClientException(error, 'Fixture error');
+    return _freshToken;
+  }
+
+  @override
+  Future<List<String>> fetchTerms(String token) async {
+    termsTokens.add(token);
+    if (termsStarted?.isCompleted == false) termsStarted!.complete();
+    await holdTerms;
+    return const [_term, '2602'];
+  }
+
+  @override
+  Future<({DateTime start, DateTime end})> resolveTermDateRange(
+    String token,
+    String termCode,
+  ) async {
+    termRequests.add(termCode);
+    return (start: _day, end: _day);
+  }
+
+  @override
+  Future<WemustTermFetchResult> fetchTermLessons({
+    required String token,
+    required String termCode,
+    DateTime? start,
+    DateTime? end,
+  }) async {
+    lessonTokens.add(token);
+    if (expiredTokens.contains(token)) {
+      throw const WemustClientException(
+        WemustAuthErrorCode.tokenExpired,
+        'Fixture token expired',
+      );
+    }
+    expect(start, _day);
+    expect(end, _day);
+    return WemustTermFetchResult(
+      lessons: lessons,
+      studentName: _studentName,
+      studentNumber: _studentNo,
+    );
+  }
+
+  @override
+  void close() {}
+}
+
+class _ScriptedTransport implements WemustHttpTransport {
+  _ScriptedTransport(this.responses);
+
+  final List<WemustHttpResponse> responses;
+  final requests = <WemustHttpRequest>[];
+
+  @override
+  Future<WemustHttpResponse> send(WemustHttpRequest request) async {
+    final index = requests.length;
+    requests.add(request);
+    return responses[index];
+  }
+}
+
+class _Reminders extends ReminderSettingsNotifier {
+  int syncs = 0;
+
+  @override
+  Future<ReminderSettings> build() async => const ReminderSettings();
+
+  @override
+  Future<int> resyncReminders() async => ++syncs;
+}
+
+class _Locale extends LocaleNotifier {
+  @override
+  Locale build() => const Locale('en');
+}
+
+class _SyncHarness {
+  _SyncHarness({required this.client, required this.repository});
+
+  final _Client client;
+  final _Repository repository;
+  final reminders = _Reminders();
+  final secure = _MemorySecureStore();
+  DateTime now = _day;
+  List<ConnectivityResult> network = [ConnectivityResult.wifi];
+  late final credentials = FlutterWemustCredentialStore(
+    storage: secure,
+    now: () => now,
+  );
+  late final container = ProviderContainer(
+    overrides: [
+      scheduleRepositoryProvider.overrideWithValue(repository),
+      reminderSettingsProvider.overrideWith(() => reminders),
+      localeProvider.overrideWith(_Locale.new),
+      wemustCredentialStoreProvider.overrideWithValue(credentials),
+      wemustTimetableClientProvider.overrideWithValue(client),
+      wemustClockProvider.overrideWithValue(() => now),
+      wemustConnectivityCheckProvider.overrideWithValue(() async => network),
+    ],
+  );
+
+  WemustSyncState get state => container.read(wemustSyncProvider).requireValue;
+
+  Future<WemustSyncNotifier> start({bool signedIn = true}) async {
+    if (signedIn) await credentials.saveCredentials(_username, _password);
+    addTearDown(container.dispose);
+    await container.read(wemustSyncProvider.future);
+    return container.read(wemustSyncProvider.notifier);
+  }
+}
+
+Matcher _error(WemustAuthErrorCode code) =>
+    isA<WemustClientException>().having((error) => error.code, 'code', code);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  group('incremental plan', () {
+    test(
+      'imports a new class and upgrades Excel while preserving metadata',
+      () {
+        final excel = _course('EXCEL', sourceFile: 'schedule.xlsx').copyWith(
+          note: 'User note',
+          archivedAt: _day,
+          archiveHidden: true,
+          autoArchivePaused: true,
+          startPeriod: 2,
+          periodTimePlanId: 'period-plan',
+          recurrenceSeriesId: 'recurrence-series',
+          recurrenceMeetingId: 'recurrence-meeting',
+        );
+        final added = _course('NEW');
+        final plan = planWemustIncrementalSync(
+          termCode: _term,
+          existing: [excel],
+          fetched: [_course('EXCEL'), added],
+          syncedAt: _day,
+        );
+
+        expect(plan.summary.added, 1);
+        expect(plan.summary.updated, 1);
+        expect(plan.summary.removed, 0);
+        expect(plan.summary.total, 2);
+        expect(plan.summary.hasChanges, isTrue);
+        expect(plan.deleteIds, isEmpty);
+        expect(plan.identityChanges, isEmpty);
+        expect(plan.upsert.map((course) => course.id), contains(added.id));
+        final updated = plan.upsert.singleWhere(
+          (course) => course.id == excel.id,
+        );
+        expect(updated.sourceFile, _source);
+        expect(updated.note, excel.note);
+        expect(updated.archivedAt, excel.archivedAt);
+        expect(updated.archiveHidden, isTrue);
+        expect(updated.autoArchivePaused, isTrue);
+        expect(updated.startPeriod, 2);
+        expect(updated.periodTimePlanId, 'period-plan');
+        expect(updated.recurrenceSeriesId, 'recurrence-series');
+        expect(updated.recurrenceMeetingId, 'recurrence-meeting');
+      },
+    );
+
+    test(
+      'updates courses, removes withdrawals, and migrates a moved course',
+      () {
+        final changed = _course('CHANGE');
+        final dropped = _course('DROP');
+        final previous = _course('MOVE').copyWith(note: 'Carry to new slot');
+        final moved = _course('MOVE', hour: 11);
+        final newCourse = _course('NEW');
+        final manual = _course('MANUAL', sourceFile: null);
+        final exam = _course('EXAM', kind: SessionKind.exam);
+        final sameIdExam = _course('COLLISION', kind: SessionKind.exam);
+        final otherTerm = _course('SAVED', sourceFile: 'wemust:2602');
+        final unchanged = _course('SAME');
+        final plan = planWemustIncrementalSync(
+          termCode: _term,
+          existing: [
+            changed,
+            dropped,
+            previous,
+            manual,
+            exam,
+            sameIdExam,
+            otherTerm,
+            unchanged,
+          ],
+          fetched: [
+            changed.copyWith(room: 'B202', teachers: ['Teacher Two']),
+            moved,
+            newCourse,
+            unchanged,
+            _course('COLLISION'),
+          ],
+          syncedAt: _day,
+        );
+
+        expect(plan.summary.added, 2);
+        expect(plan.summary.updated, 1);
+        expect(plan.summary.removed, 2);
+        expect(plan.deleteIds, unorderedEquals([dropped.id, previous.id]));
+        expect(plan.identityChanges, {previous.id: moved.id});
+        expect(
+          plan.upsert.map((course) => course.id),
+          unorderedEquals([changed.id, moved.id, newCourse.id]),
+        );
+        final updated = plan.upsert.singleWhere(
+          (course) => course.id == changed.id,
+        );
+        expect(updated.room, 'B202');
+        expect(updated.teachers, ['Teacher Two']);
+        final relocated = plan.upsert.singleWhere(
+          (course) => course.id == moved.id,
+        );
+        expect(relocated.note, 'Carry to new slot');
+        expect(relocated.startAt, moved.startAt);
+      },
+    );
+
+    test('leaves shifts with multiple candidate meetings unpaired', () {
+      final previous = _course(
+        'MOVE',
+      ).copyWith(note: 'Keep original association');
+      final plan = planWemustIncrementalSync(
+        termCode: _term,
+        existing: [previous],
+        fetched: [_course('MOVE', hour: 11), _course('MOVE', hour: 14)],
+        syncedAt: _day,
+      );
+      expect(plan.identityChanges, isEmpty);
+      expect(plan.upsert.every((course) => course.note == null), isTrue);
+    });
+  });
+
+  group('synchronization service', () {
+    late _MemorySecureStore secure;
+    late WemustCredentialStore credentials;
+
+    setUp(() async {
+      secure = _MemorySecureStore();
+      credentials = FlutterWemustCredentialStore(
+        storage: secure,
+        now: () => _day,
+      );
+      await credentials.saveCredentials(_username, _password);
+    });
+
+    WemustScheduleSyncService service(_Repository repository, _Client client) =>
+        WemustScheduleSyncService(
+          credentialStore: credentials,
+          client: client,
+          repository: repository,
+          now: () => _day,
+        );
+
+    test(
+      'retries expired cached token once before applying one transaction',
+      () async {
+        await credentials.saveToken(_cachedToken);
+        final repository = _Repository();
+        final incoming = _course('NEW');
+        final client = _Client([incoming])..expiredTokens.add(_cachedToken);
+        final result = await service(
+          repository,
+          client,
+        ).sync(settings: const WemustSyncSettings(), preferEnglish: true);
+
+        expect(client.loginCalls, 1);
+        expect(client.lessonTokens, [_cachedToken, _freshToken]);
+        expect(client.termRequests, everyElement(_term));
+        expect(await credentials.readCachedToken(), _freshToken);
+        expect(repository.writes, 1);
+        expect(repository.sessions.keys, [incoming.id]);
+        expect(result.summary.added, 1);
+        expect(result.terms, [_term, '2602']);
+        expect(result.studentName, _studentName);
+        expect(result.studentNo, _studentNo);
+      },
+    );
+
+    test(
+      'gives up if both cached and replacement tokens are expired',
+      () async {
+        await credentials.saveToken(_cachedToken);
+        final repository = _Repository();
+        final client = _Client()
+          ..expiredTokens.addAll([_cachedToken, _freshToken]);
+        await expectLater(
+          service(
+            repository,
+            client,
+          ).sync(settings: const WemustSyncSettings(), preferEnglish: true),
+          throwsA(_error(WemustAuthErrorCode.tokenExpired)),
+        );
+        expect(client.loginCalls, 1);
+        expect(client.lessonTokens, [_cachedToken, _freshToken]);
+        expect(repository.writes, 0);
+      },
+    );
+
+    test(
+      'API fallback endpoints surface token expiry for the sync retry',
+      () async {
+        const expired = WemustHttpResponse(
+          statusCode: 401,
+          body: '{"success":false,"errorCode":"ACCESS_CHECK"}',
+        );
+        const noWeeks = WemustHttpResponse(
+          statusCode: 200,
+          body: '{"model":[]}',
+        );
+        final transport = _ScriptedTransport([
+          expired,
+          expired,
+          noWeeks,
+          expired,
+        ]);
+        final client = WemustTimetableClient(transport: transport);
+
+        final tokenExpired = throwsA(_error(WemustAuthErrorCode.tokenExpired));
+        await expectLater(client.fetchTerms(_cachedToken), tokenExpired);
+        await expectLater(
+          client.resolveTermDateRange(_cachedToken, _term),
+          tokenExpired,
+        );
+        await expectLater(
+          client.resolveTermDateRange(_cachedToken, _term),
+          tokenExpired,
+        );
+        expect(
+          transport.requests.map(
+            (request) => (request.method, request.uri.path),
+          ),
+          [
+            ('GET', '/classtimetable-coes/common/my-terms'),
+            ('GET', '/classtimetable-coes/common/weeks/term-code/2609'),
+            ('GET', '/classtimetable-coes/common/weeks/term-code/2609'),
+            ('POST', '/classtimetable-coes/common/term-code/date'),
+          ],
+        );
+      },
+    );
+
+    test(
+      'keeps the local timetable when a managed term comes back empty',
+      () async {
+        final old = _course('OLD');
+        final repository = _Repository([old]);
+        final client = _Client();
+        await expectLater(
+          service(
+            repository,
+            client,
+          ).sync(settings: const WemustSyncSettings(), preferEnglish: true),
+          throwsA(_error(WemustAuthErrorCode.unexpectedResponse)),
+        );
+        expect(repository.writes, 0);
+        expect(repository.sessions.values, [old]);
+      },
+    );
+  });
+
+  test(
+    'secure token cache expires at 25 minutes and clears only WeMUST keys',
+    () async {
+      final secure = _MemorySecureStore()..values['another-service'] = 'keep';
+      var now = _day;
+      final store = FlutterWemustCredentialStore(
+        storage: secure,
+        now: () => now,
+      );
+      await store.saveCredentials(_username, _password);
+      await store.saveToken(_cachedToken);
+      await store.saveStudentIdentity(
+        studentName: _studentName,
+        studentNo: _studentNo,
+      );
+
+      expect(await store.readCredentials(), (
+        username: _username,
+        password: _password,
+      ));
+      expect(await store.readStudentIdentity(), (
+        studentName: _studentName,
+        studentNo: _studentNo,
+      ));
+      now = _day.add(const Duration(minutes: 24, seconds: 59));
+      expect(await store.readCachedToken(), _cachedToken);
+      now = _day.add(const Duration(minutes: 25));
+      expect(await store.readCachedToken(), isNull);
+      await store.clearAll();
+      expect(secure.values, {'another-service': 'keep'});
+    },
+  );
+
+  group('WeMUST synchronization provider', () {
+    test(
+      'sign-in saves credentials only after import and keeps identity local',
+      () async {
+        final incoming = _course('FIRST');
+        final client = _Client([incoming]);
+        final gate = Completer<void>();
+        client.termsStarted = Completer<void>();
+        client.holdTerms = gate.future;
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start(signedIn: false);
+
+        final importing = notifier.signInAndImport(
+          username: _username,
+          password: _password,
+        );
+        await client.termsStarted!.future;
+        expect(await harness.credentials.readCredentials(), isNull);
+        expect(harness.repository.writes, 0);
+        gate.complete();
+        await importing;
+
+        expect(harness.state.isSignedIn, isTrue);
+        expect(harness.state.settings.studentName, _studentName);
+        expect(harness.state.settings.studentNo, _studentNo);
+        expect(await harness.credentials.readCredentials(), (
+          username: _username,
+          password: _password,
+        ));
+        expect(await harness.credentials.readStudentIdentity(), (
+          studentName: _studentName,
+          studentNo: _studentNo,
+        ));
+        expect(harness.repository.sessions.keys, [incoming.id]);
+        expect(harness.reminders.syncs, 1);
+        expect(harness.container.read(scheduleRefreshProvider), 1);
+
+        final preferences = await SharedPreferences.getInstance();
+        final preferencesJson = jsonEncode({
+          for (final key in preferences.getKeys()) key: preferences.get(key),
+        });
+        final portable = await SettingsService().exportPortableSettings();
+        final portableJson = jsonEncode(portable.toJson());
+        final cloudJson = jsonEncode(SettingsSyncCodec.groups(portable));
+        for (final sensitive in [
+          _username,
+          _password,
+          _studentName,
+          _studentNo,
+          _freshToken,
+        ]) {
+          expect(preferencesJson, isNot(contains(sensitive)));
+          expect(portableJson, isNot(contains(sensitive)));
+          expect(cloudJson, isNot(contains(sensitive)));
+        }
+        expect(preferences.getString(WemustSyncSettings.storageKey), isNotNull);
+        expect(portableJson, isNot(contains(WemustSyncSettings.storageKey)));
+        expect(cloudJson, isNot(contains(WemustSyncSettings.storageKey)));
+
+        await notifier.updateSettings(
+          (settings) =>
+              settings.copyWith(autoUpdatePausedReason: 'captcha_required'),
+        );
+        await notifier.signOut();
+        expect(harness.state.isSignedIn, isFalse);
+        expect(harness.state.settings.autoUpdatePausedReason, isNull);
+        expect(harness.state.settings.studentNo, isNull);
+        expect(harness.secure.values, isEmpty);
+        expect(harness.repository.sessions.keys, [incoming.id]);
+        expect(harness.repository.writes, 1);
+      },
+    );
+
+    test(
+      'rejects wrong sign-in and clears the pause after a successful sign-in',
+      () async {
+        final client = _Client([_course('REAUTH')])
+          ..loginError = WemustAuthErrorCode.invalidCredentials;
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start(signedIn: false);
+
+        await expectLater(
+          notifier.signInAndImport(username: _username, password: _password),
+          throwsA(_error(WemustAuthErrorCode.invalidCredentials)),
+        );
+        expect(harness.state.isSignedIn, isFalse);
+        expect(
+          harness.state.settings.autoUpdatePausedReason,
+          'invalid_credentials',
+        );
+        expect(harness.secure.values, isEmpty);
+        expect(harness.repository.writes, 0);
+
+        client.loginError = null;
+        await notifier.signInAndImport(
+          username: _username,
+          password: _password,
+        );
+        expect(harness.state.isSignedIn, isTrue);
+        expect(harness.state.settings.autoUpdatePausedReason, isNull);
+        expect(
+          (await SettingsService().loadWemustSyncSettings())
+              .autoUpdatePausedReason,
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'zero changes skip database writes, reminder resync and timetable refresh',
+      () async {
+        final existing = _course('SAME').copyWith(note: 'Preserved note');
+        final harness = _SyncHarness(
+          client: _Client([existing]),
+          repository: _Repository([existing]),
+        );
+        final notifier = await harness.start();
+
+        await notifier.syncNow();
+
+        expect(harness.state.settings.lastSummary?.hasChanges, isFalse);
+        expect(harness.state.settings.lastCheckedAt, _day);
+        expect(harness.repository.writes, 0);
+        expect(harness.reminders.syncs, 0);
+        expect(harness.container.read(scheduleRefreshProvider), 0);
+        expect(harness.repository.sessions.values, [existing]);
+      },
+    );
+
+    test('coalesces overlapping manual and lifecycle checks', () async {
+      final client = _Client()..termsStarted = Completer<void>();
+      final gate = Completer<void>();
+      client.holdTerms = gate.future;
+      final harness = _SyncHarness(client: client, repository: _Repository());
+      final notifier = await harness.start();
+
+      final first = notifier.syncNow();
+      await client.termsStarted!.future;
+      final repeated = notifier.syncNow();
+      final lifecycle = notifier.maybeAutoSync();
+      gate.complete();
+      await Future.wait([first, repeated, lifecycle]);
+
+      expect(client.termsTokens, [_freshToken]);
+      expect(client.loginCalls, 1);
+    });
+
+    const pauseReasons = {
+      WemustAuthErrorCode.invalidCredentials: 'invalid_credentials',
+      WemustAuthErrorCode.accountLocked: 'account_locked',
+      WemustAuthErrorCode.captchaRequired: 'captcha_required',
+    };
+    for (final entry in pauseReasons.entries) {
+      test(
+        'persists the ${entry.value} circuit breaker without an automatic retry',
+        () async {
+          final client = _Client()..loginError = entry.key;
+          final harness = _SyncHarness(
+            client: client,
+            repository: _Repository(),
+          );
+          final notifier = await harness.start();
+
+          await notifier.maybeAutoSync();
+          expect(harness.state.settings.autoUpdatePausedReason, entry.value);
+          expect(harness.state.lastError?.code, entry.key);
+          expect(
+            (await SettingsService().loadWemustSyncSettings())
+                .autoUpdatePausedReason,
+            entry.value,
+          );
+          expect(client.loginCalls, 1);
+
+          harness.now = _day.add(const Duration(days: 2));
+          await notifier.maybeAutoSync();
+          expect(client.loginCalls, 1);
+          expect(client.termsTokens, isEmpty);
+          expect(harness.repository.writes, 0);
+        },
+      );
+    }
+
+    test(
+      'automatic checks wait for the full interval and respect manual-only',
+      () async {
+        final client = _Client();
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start();
+        await notifier.updateSettings(
+          (settings) => settings.copyWith(lastCheckedAt: _day),
+        );
+
+        harness.now = _day.add(
+          const Duration(hours: 11, minutes: 59, seconds: 59),
+        );
+        await notifier.maybeAutoSync();
+        expect(client.termsTokens, isEmpty);
+
+        harness.now = _day.add(const Duration(hours: 12));
+        await notifier.maybeAutoSync();
+        expect(client.termsTokens, hasLength(1));
+        expect(harness.state.settings.lastCheckedAt, harness.now);
+
+        await notifier.updateSettings(
+          (settings) => settings.copyWith(
+            autoUpdateInterval: WemustAutoUpdateInterval.manualOnly,
+          ),
+        );
+        harness.now = _day.add(const Duration(days: 2));
+        await notifier.maybeAutoSync();
+        expect(client.termsTokens, hasLength(1));
+        await notifier.syncNow();
+        expect(client.termsTokens, hasLength(2));
+      },
+    );
+
+    test(
+      'automatic checks require a network and accept Wi-Fi or Ethernet when restricted',
+      () async {
+        final client = _Client();
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start();
+
+        harness.network = [ConnectivityResult.none];
+        await notifier.maybeAutoSync();
+        expect(client.termsTokens, isEmpty);
+        await notifier.updateSettings(
+          (settings) => settings.copyWith(wifiOnly: true),
+        );
+        harness.network = [ConnectivityResult.mobile];
+        await notifier.maybeAutoSync();
+        expect(client.termsTokens, isEmpty);
+
+        harness.network = [ConnectivityResult.mobile, ConnectivityResult.wifi];
+        await notifier.maybeAutoSync();
+        expect(client.termsTokens, hasLength(1));
+
+        harness.now = _day.add(const Duration(hours: 12));
+        harness.network = [ConnectivityResult.ethernet];
+        await notifier.maybeAutoSync();
+        expect(client.termsTokens, hasLength(2));
+      },
+    );
+
+    test(
+      'automatic checks never send credentials or requests while signed out',
+      () async {
+        final client = _Client();
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start(signedIn: false);
+        await notifier.maybeAutoSync();
+        expect(client.loginCalls, 0);
+        expect(client.termsTokens, isEmpty);
+      },
+    );
+  });
+}
