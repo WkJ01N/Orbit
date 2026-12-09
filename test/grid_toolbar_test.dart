@@ -123,7 +123,29 @@ void main() {
     final toolbar = find.byKey(_toolbar);
     final bar = tester.getRect(toolbar);
     expect(bar.height, 48);
-    expect(tester.widget<Container>(toolbar).color, colors.surface);
+    final toolbarWidget = tester.widget<Container>(toolbar);
+    expect(toolbarWidget.color, colors.surface);
+    final divider =
+        (toolbarWidget.foregroundDecoration as BoxDecoration).border! as Border;
+    expect(divider.bottom.width, 1);
+    expect(divider.bottom.color, colors.outlineVariant.withValues(alpha: .5));
+    expect(
+      find.descendant(
+        of: toolbar,
+        matching: find.byIcon(Icons.arrow_drop_down),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: _picker,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics && widget.properties.hint == 'Select a week',
+        ),
+      ),
+      findsOneWidget,
+    );
     expect(
       find.ancestor(of: toolbar, matching: find.byType(ClipRect)),
       findsWidgets,
@@ -301,8 +323,10 @@ void main() {
     await tester.tap(find.byKey(_next));
     await tester.pump(const Duration(milliseconds: 16));
     expect(container.read(selectedScheduleDateProvider), _monday);
-    await tester.tap(picker);
+    final dateArea = tester.getRect(picker);
+    await tester.tapAt(Offset(dateArea.right - 4, dateArea.center.dy));
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('grid-week-picker-panel')), findsOneWidget);
     expect(
       container.read(selectedScheduleDateProvider),
       _monday.add(const Duration(days: 7)),

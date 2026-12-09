@@ -37,33 +37,19 @@ class _SettingsCategoryViewportState extends State<SettingsCategoryViewport> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final behavior = ScrollConfiguration.of(context);
-    final android = behavior.getPlatform(context) == TargetPlatform.android;
-    return Listener(
-      onPointerDown: (event) {
-        if (widget.active) _pointers.add(event.pointer);
-      },
-      onPointerUp: (event) => _pointers.remove(event.pointer),
-      onPointerCancel: (event) => _pointers.remove(event.pointer),
-      child: ScrollConfiguration(
-        // Android's stretch shader can drop the outgoing opacity layer on
-        // Impeller. A scroll-position spring keeps the same content paintable.
-        behavior: android ? behavior.copyWith(overscroll: false) : behavior,
-        child: ListView(
-          key: widget.scrollKey,
-          primary: false,
-          physics: android
-              ? const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                )
-              : null,
-          padding: const EdgeInsets.only(bottom: 24),
-          children: widget.children,
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (event) {
+      if (widget.active) _pointers.add(event.pointer);
+    },
+    onPointerUp: (event) => _pointers.remove(event.pointer),
+    onPointerCancel: (event) => _pointers.remove(event.pointer),
+    child: ListView(
+      key: widget.scrollKey,
+      primary: false,
+      padding: const EdgeInsets.only(bottom: 24),
+      children: widget.children,
+    ),
+  );
 
   @override
   void dispose() {

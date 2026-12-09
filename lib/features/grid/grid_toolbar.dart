@@ -70,37 +70,31 @@ class _ScheduleToolbar extends ConsumerWidget {
             BackgroundRegionId.week,
             colors.surface,
           ),
+          foregroundDecoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: colors.outlineVariant.withValues(alpha: .5),
+              ),
+            ),
+          ),
           child: Padding(
             padding: const EdgeInsetsDirectional.only(start: 6, end: 8),
             child: Row(
               children: [
                 Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: LaunchReveal(
-                      startMs: 400,
-                      child: Semantics(
-                        label: isCurrentPeriod ? l10n.gridThisWeek : null,
-                        child: GridWeekPicker(
-                          weekStart: weekStart,
-                          labelOverride: range,
-                          onChanged: onSelectWeek,
-                          labelBuilder: (context, label) => Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _ScheduleDateLabel(
-                                firstDate: first,
-                                label: label,
-                                current: isCurrentPeriod,
-                                reduceMotion: reduceMotion,
-                              ),
-                              Icon(
-                                Icons.arrow_drop_down,
-                                size: 20,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ],
-                          ),
+                  child: LaunchReveal(
+                    startMs: 400,
+                    child: Semantics(
+                      label: isCurrentPeriod ? l10n.gridThisWeek : null,
+                      child: GridWeekPicker(
+                        weekStart: weekStart,
+                        labelOverride: range,
+                        onChanged: onSelectWeek,
+                        labelBuilder: (context, label) => _ScheduleDateLabel(
+                          firstDate: first,
+                          label: label,
+                          current: isCurrentPeriod,
+                          reduceMotion: reduceMotion,
                         ),
                       ),
                     ),

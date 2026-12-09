@@ -952,6 +952,12 @@ abstract class AppLocalizations {
   /// **'Next week'**
   String get gridNextWeek;
 
+  /// No description provided for @gridSelectWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'Select a week'**
+  String get gridSelectWeek;
+
   /// No description provided for @gridThisWeek.
   ///
   /// In en, this message translates to:

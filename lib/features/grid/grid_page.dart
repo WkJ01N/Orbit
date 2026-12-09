@@ -58,7 +58,7 @@ class GridPage extends ConsumerWidget {
     // Only enable batch-delete when data is loaded and a grid is displayed.
     final canBatchDelete = sessionsAsync.hasValue && grid != null;
 
-    return PopScope(
+    final page = PopScope(
       canPop: !interceptBack,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop && interceptBack) cancelGridSelection(context, ref);
@@ -136,6 +136,10 @@ class GridPage extends ConsumerWidget {
           ),
         ),
       ),
+    );
+    return ScrollConfiguration(
+      behavior: const MaterialScrollBehavior(),
+      child: page,
     );
   }
 

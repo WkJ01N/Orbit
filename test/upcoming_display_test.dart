@@ -6,11 +6,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/accent_card.dart';
+import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
+import 'package:orbit/features/reminder/strong_badge.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
 import 'package:orbit/features/session/session_edit_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
+import 'package:orbit/models/schedule_display_settings.dart';
+import 'package:orbit/models/wake_text.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/services/settings_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 CourseSession _session(DateTime date, String code) {
@@ -138,6 +143,157 @@ void main() {
           closeTo(tester.getRect(title).top, 1),
         );
       }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final (width, scale) in [(320.0, 1.5), (440.0, 1.0)]) {
+    testWidgets(
+      'strong course reminder is inline without changing height at ${width.toInt()}dp',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        await tester.binding.setSurfaceSize(Size(width, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final today = DateUtils.dateOnly(DateTime.now());
+        final regular = _session(today, 'Same course');
+        final strong = regular.copyWith(id: 'strong-course');
+        final theme = AppTheme.light();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentTimeClockProvider.overrideWithValue(() => today),
+              deadlinesProvider.overrideWith((_) async => []),
+              upcomingSessionsProvider.overrideWith(
+                (_) async => [regular, strong],
+              ),
+              strongCourseIdsProvider.overrideWith((_) async => {strong.id}),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: theme,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: const UpcomingPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        Finder schedule(CourseSession session) =>
+            find.byKey(Key('upcoming-course-time-${session.id}'));
+        Finder card(CourseSession session) =>
+            find.ancestor(of: schedule(session), matching: find.byType(Card));
+        final bell = find.descendant(
+          of: schedule(strong),
+          matching: find.byIcon(Icons.notifications_active_outlined),
+        );
+        final start = find.descendant(
+          of: schedule(strong),
+          matching: find.text('10:00'),
+        );
+        expect(bell, findsOneWidget);
+        expect(
+          find.byIcon(Icons.notifications_active_outlined),
+          findsOneWidget,
+        );
+        expect(tester.widget<Icon>(bell).size, 14);
+        expect(tester.widget<Icon>(bell).color, theme.colorScheme.primary);
+        expect(tester.getRect(start).left - tester.getRect(bell).right, 4);
+        expect(
+          tester.getCenter(bell).dy,
+          closeTo(tester.getCenter(start).dy, .01),
+        );
+        expect(
+          tester.getSize(card(strong)).height,
+          tester.getSize(card(regular)).height,
+        );
+        final text = WakeText.of(tester.element(bell));
+        expect(find.byTooltip('${text.strong}：${text.guide}'), findsOneWidget);
+        expect(
+          find.ancestor(
+            of: bell,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics && widget.properties.label == text.strong,
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final hasCourses in [false, true]) {
+    testWidgets('Android bounce pulls to refresh with courses=$hasCourses', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      await SettingsService().saveScheduleDisplaySettings(
+        const ScheduleDisplaySettings(
+          upcomingPullRefreshAction: UpcomingPullRefreshAction.refreshOnly,
+        ),
+      );
+      await tester.binding.setSurfaceSize(const Size(400, 740));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      final sessions = [if (hasCourses) _session(tomorrow, 'Bounce')];
+      final refreshed = Completer<List<CourseSession>>();
+      var reads = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            deadlinesProvider.overrideWith((_) async => []),
+            upcomingSessionsProvider.overrideWith(
+              (_) async => ++reads == 1 ? sessions : refreshed.future,
+            ),
+          ],
+          child: MaterialApp(
+            locale: const Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: AppTheme.light().copyWith(platform: TargetPlatform.android),
+            scrollBehavior: const OrbitScrollBehavior(),
+            home: const UpcomingPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final scrollable = find.byType(Scrollable);
+      final position = tester.state<ScrollableState>(scrollable).position;
+      final viewport = tester.getRect(scrollable);
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final gesture = await tester.startGesture(
+        hasCourses
+            ? Offset(viewport.center.dx, viewport.top + 40)
+            : tester.getCenter(find.text(l10n.upcomingEmptyTitle)),
+      );
+      for (var step = 0; step < 5; step++) {
+        await gesture.moveBy(const Offset(0, 100));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(position.pixels, lessThan(position.minScrollExtent));
+      expect(find.byType(StretchingOverscrollIndicator), findsNothing);
+      expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+      expect(reads, 1);
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(reads, 2);
+      expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+      refreshed.complete(sessions);
+      await tester.pumpAndSettle();
+      expect(find.byType(RefreshProgressIndicator), findsNothing);
+      expect(position.pixels, closeTo(position.minScrollExtent, .01));
       expect(tester.takeException(), isNull);
     });
   }

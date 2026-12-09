@@ -80,6 +80,7 @@ class _GridWeekPickerState extends ConsumerState<GridWeekPicker> {
 
     return Semantics(
       button: true,
+      hint: AppLocalizations.of(context)!.gridSelectWeek,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
@@ -91,6 +92,7 @@ class _GridWeekPickerState extends ConsumerState<GridWeekPicker> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
                 child:
                     widget.labelBuilder?.call(context, label) ??
                     Row(

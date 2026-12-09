@@ -1130,7 +1130,6 @@ class _SessionCard extends ConsumerWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-              StrongCourseBadge(session: session, compact: true),
             ],
           ),
         ),
@@ -1140,13 +1139,30 @@ class _SessionCard extends ConsumerWidget {
       key: Key('upcoming-course-time-${session.id}'),
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Text(
-          formatTimeHm(session.startAt),
-          textAlign: TextAlign.end,
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            StrongCourseBadge(
+              session: session,
+              layout: (icon, _) => Padding(
+                padding: const EdgeInsetsDirectional.only(end: 4),
+                child: Icon(
+                  icon,
+                  size: 14,
+                  color: colors.primary,
+                  applyTextScaling: false,
+                ),
+              ),
+            ),
+            Text(
+              formatTimeHm(session.startAt),
+              textAlign: TextAlign.end,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
         ),
         Text(
           formatTimeHm(session.endAt),
@@ -1262,6 +1278,7 @@ class _EmptyState extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     return PageModule(
       child: EmptyState(
+        scrollable: false,
         icon: Icons.check_circle_outline,
         title: l10n.upcomingEmptyTitle,
         subtitle: l10n.upcomingEmptySubtitle,

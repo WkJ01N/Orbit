@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/features/settings/settings_page.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
@@ -164,7 +165,10 @@ Future<void> _pumpUpcoming(
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        theme: narrow ? AppTheme.dark() : AppTheme.light(),
+        theme: (narrow ? AppTheme.dark() : AppTheme.light()).copyWith(
+          platform: TargetPlatform.android,
+        ),
+        scrollBehavior: const OrbitScrollBehavior(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.linear(narrow ? 1.5 : 1),

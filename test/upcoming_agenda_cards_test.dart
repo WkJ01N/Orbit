@@ -208,6 +208,12 @@ void main() {
     expect(find.text('4 hours left'), findsOneWidget);
     expect(find.text('3 days left'), findsOneWidget);
     expect(
+      tester.getTopLeft(find.byKey(const Key('deadline-toggle-late'))).dx,
+      greaterThan(
+        tester.getTopRight(find.byKey(const Key('deadline-status-late'))).dx,
+      ),
+    );
+    expect(
       find.descendant(
         of: late,
         matching: find.byWidgetPredicate(
@@ -270,11 +276,16 @@ void main() {
       final next = tester.getTopLeft(following);
       final courseStart = tester.getTopLeft(course);
       final heldHeight = tester.getSize(activeCard).height;
-      expect(
-        tester.getCenter(toggle).dx,
-        lessThan(tester.getTopLeft(title).dx),
+      final button = tester.getRect(toggle);
+      final card = tester.getRect(
+        find.descendant(of: activeCard, matching: find.byType(Material)).first,
       );
-      await tester.tap(toggle);
+      expect(button.width, greaterThanOrEqualTo(44));
+      expect(button.height, greaterThanOrEqualTo(44));
+      expect(button.left, greaterThan(tester.getTopRight(title).dx));
+      expect(button.center.dy, closeTo(card.center.dy, .01));
+      expect(card.right - button.right, closeTo(12, .01));
+      await tester.tapAt(Offset(button.right - 2, button.center.dy));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
       expect(database.writes, 1);

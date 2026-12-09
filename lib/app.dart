@@ -30,6 +30,7 @@ import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
 import 'package:orbit/core/widgets/notification_permission_banner.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
 import 'package:orbit/core/background/background_host.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/launch_settings.dart';
@@ -86,6 +87,7 @@ class OrbitApp extends ConsumerWidget {
 
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      scrollBehavior: const OrbitScrollBehavior(),
       navigatorObservers: [
         _messageRouteObserver,
         _backgroundRoutes,

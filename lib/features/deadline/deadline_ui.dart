@@ -287,36 +287,6 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
       },
       child: Row(
         children: [
-          IconButton(
-            key: Key('deadline-toggle-${deadline.id}'),
-            tooltip: tooltip,
-            onPressed: _completionLocked ? null : _toggleCompletion,
-            icon: reduceMotion
-                ? checkIcon
-                : AnimatedBuilder(
-                    animation: _completionFeedback,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 140),
-                      child: checkIcon,
-                    ),
-                    builder: (context, child) => DecoratedBox(
-                      decoration: ShapeDecoration(
-                        color: colors.primaryContainer.withValues(
-                          alpha: _checkFill.evaluate(_completionFeedback),
-                        ),
-                        shape: const CircleBorder(),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(2),
-                        child: Transform.scale(
-                          scale: _checkScale.evaluate(_completionFeedback),
-                          child: child,
-                        ),
-                      ),
-                    ),
-                  ),
-          ),
-          const SizedBox(width: 4),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -376,6 +346,38 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
                 ),
               ],
             ),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            key: Key('deadline-toggle-${deadline.id}'),
+            constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+            visualDensity: VisualDensity.standard,
+            tooltip: tooltip,
+            onPressed: _completionLocked ? null : _toggleCompletion,
+            icon: reduceMotion
+                ? checkIcon
+                : AnimatedBuilder(
+                    animation: _completionFeedback,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 140),
+                      child: checkIcon,
+                    ),
+                    builder: (context, child) => DecoratedBox(
+                      decoration: ShapeDecoration(
+                        color: colors.primaryContainer.withValues(
+                          alpha: _checkFill.evaluate(_completionFeedback),
+                        ),
+                        shape: const CircleBorder(),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Transform.scale(
+                          scale: _checkScale.evaluate(_completionFeedback),
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
           ),
         ],
       ),

@@ -463,6 +463,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gridNextWeek => 'Next week';
 
   @override
+  String get gridSelectWeek => 'Select a week';
+
+  @override
   String get gridThisWeek => 'This week';
 
   @override

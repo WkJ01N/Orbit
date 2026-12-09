@@ -142,6 +142,7 @@
   "gridTitle": "課表",
   "gridPrevWeek": "上一週",
   "gridNextWeek": "下一週",
+  "gridSelectWeek": "選擇週次",
   "gridThisWeek": "本週",
   "gridBackToThisWeek": "回到本週",
   "gridLoadFailed": "載入失敗：{error}",

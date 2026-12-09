@@ -436,6 +436,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get gridNextWeek => '下一週';
 
   @override
+  String get gridSelectWeek => '選擇週次';
+
+  @override
   String get gridThisWeek => '本週';
 
   @override
@@ -3149,6 +3152,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get gridNextWeek => '下一周';
 
   @override
+  String get gridSelectWeek => '选择周次';
+
+  @override
   String get gridThisWeek => '本周';
 
   @override
@@ -5859,6 +5865,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get gridNextWeek => '下一週';
+
+  @override
+  String get gridSelectWeek => '選擇週次';
 
   @override
   String get gridThisWeek => '本週';

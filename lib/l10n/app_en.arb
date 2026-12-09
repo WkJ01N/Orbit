@@ -142,6 +142,7 @@
   "gridTitle": "Schedule",
   "gridPrevWeek": "Previous week",
   "gridNextWeek": "Next week",
+  "gridSelectWeek": "Select a week",
   "gridThisWeek": "This week",
   "gridBackToThisWeek": "Back to this week",
   "gridLoadFailed": "Failed to load: {error}",

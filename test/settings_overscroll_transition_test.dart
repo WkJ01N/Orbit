@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -8,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/motion/category_entrance.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/motion/retained_page_switcher.dart';
+import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
+import 'package:orbit/features/grid/grid_page.dart';
 import 'package:orbit/features/settings/settings_category_viewport.dart';
 import 'package:orbit/features/settings/settings_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -69,6 +72,7 @@ Future<void> _pump(
       ],
       child: MaterialApp(
         theme: ThemeData(platform: TargetPlatform.android, useMaterial3: true),
+        scrollBehavior: const OrbitScrollBehavior(),
         locale: const Locale('en'),
         supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) => MediaQuery(
@@ -282,6 +286,7 @@ void main() {
           ],
           child: MaterialApp(
             theme: ThemeData(platform: TargetPlatform.android),
+            scrollBehavior: const OrbitScrollBehavior(),
             home: Scaffold(
               body: RepaintBoundary(
                 key: const Key('overscroll-pixels'),
@@ -385,4 +390,85 @@ void main() {
       selected.dispose();
     },
   );
+
+  testWidgets('the grid uses default Android scrolling only on its route', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sessionsProvider.overrideWith((_) async => []),
+          deadlinesProvider.overrideWith((_) async => []),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(
+            platform: TargetPlatform.android,
+            useMaterial3: true,
+          ),
+          scrollBehavior: const OrbitScrollBehavior(),
+          locale: const Locale('en'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: const GridPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final gridScroll = find.byType(Scrollable);
+    expect(gridScroll, findsOneWidget);
+    expect(
+      tester.state<ScrollableState>(gridScroll).position.physics,
+      isA<ClampingScrollPhysics>(),
+    );
+    expect(find.byType(StretchingOverscrollIndicator), findsOneWidget);
+
+    Navigator.of(tester.element(gridScroll)).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          body: ListView(
+            primary: false,
+            children: const [ListTile(title: Text('Short list'))],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final otherScroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    expect(otherScroll.position.physics, isA<BouncingScrollPhysics>());
+    expect(otherScroll.position.maxScrollExtent, 0);
+    expect(
+      otherScroll.position.physics.shouldAcceptUserOffset(otherScroll.position),
+      isTrue,
+    );
+    expect(find.byType(StretchingOverscrollIndicator), findsNothing);
+  });
+
+  testWidgets('the Windows app keeps clamped scrolling and a scrollbar', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.windows),
+        scrollBehavior: const OrbitScrollBehavior(),
+        home: Scaffold(
+          body: ListView(
+            primary: false,
+            children: const [SizedBox(height: 1200)],
+          ),
+        ),
+      ),
+    );
+    final scrollable = tester.state<ScrollableState>(find.byType(Scrollable));
+    expect(scrollable.position.physics, isA<ClampingScrollPhysics>());
+    expect(find.byType(Scrollbar), findsOneWidget);
+    await tester.sendEventToBinding(
+      const PointerScrollEvent(
+        position: Offset(200, 200),
+        scrollDelta: Offset(0, 120),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(scrollable.position.pixels, 120);
+  });
 }
