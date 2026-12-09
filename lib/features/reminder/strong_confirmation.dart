@@ -1,3 +1,5 @@
+import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/features/reminder/emergency_hold_button.dart';
 import 'dart:io';
 import 'package:window_manager/window_manager.dart';
@@ -291,7 +293,7 @@ class _StrongConfirmationState extends ConsumerState<StrongConfirmationPage> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(WakeText.of(context).failed)));
+        ).showAppSnackBar(SnackBar(content: Text(WakeText.of(context).failed)));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -477,7 +479,8 @@ class _StrongConfirmationState extends ConsumerState<StrongConfirmationPage> {
                                 ])
                                   FilledButton.tonal(
                                     key: ValueKey('strong-key-$key'),
-                                    style: FilledButton.styleFrom(
+                                    style: AppTheme.tonalButtonStyle(
+                                      context,
                                       padding: const EdgeInsets.all(8),
                                     ),
                                     onPressed: _busy
@@ -580,7 +583,10 @@ class _StrongConfirmationState extends ConsumerState<StrongConfirmationPage> {
               height: 64,
               child: FilledButton.tonal(
                 key: ValueKey('$keyPrefix-$value'),
-                style: FilledButton.styleFrom(padding: const EdgeInsets.all(8)),
+                style: AppTheme.tonalButtonStyle(
+                  context,
+                  padding: const EdgeInsets.all(8),
+                ),
                 onPressed: _busy
                     ? null
                     : () => onAnswer((value as num).toInt()),

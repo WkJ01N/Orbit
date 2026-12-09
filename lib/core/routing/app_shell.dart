@@ -103,12 +103,10 @@ class AppShell extends ConsumerWidget {
     }
     final colorScheme = Theme.of(context).colorScheme;
     final motion = ref.watch(launchSettingsProvider);
-    final navigationDuration =
-        MediaQuery.disableAnimationsOf(context) ||
-            ref.watch(pageTransitionSuppressedProvider) ||
-            motion.pageTransitionStyle != PageTransitionStyle.slideFade
-        ? Duration.zero
-        : motion.transitionDurationFor(selectedIndex);
+    final animateNavigation =
+        !MediaQuery.disableAnimationsOf(context) &&
+        !ref.watch(pageTransitionSuppressedProvider) &&
+        motion.pageTransitionStyle != PageTransitionStyle.none;
     final backgrounds =
         ref.watch(backgroundSettingsProvider).valueOrNull ??
         const BackgroundSettings();
@@ -168,6 +166,8 @@ class AppShell extends ConsumerWidget {
               children: [
                 wrapNavigation(
                   NavigationRail(
+                    // The rail has no duration override for its selected label.
+                    key: animateNavigation ? null : ValueKey(navigationIndex),
                     useIndicator: false,
                     backgroundColor: revealNavigation
                         ? Colors.transparent
@@ -194,35 +194,16 @@ class AppShell extends ConsumerWidget {
                       for (var index = 0; index < items.length; index++)
                         NavigationRailDestination(
                           icon: LaunchReveal(
+                            key: ValueKey(items[index].tab),
                             startMs: 480 + index * 35,
                             durationMs: 350,
                             offset: const Offset(-24, 0),
                             spring: true,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 4,
-                              ),
-                              child: Icon(items[index].icon),
-                            ),
-                          ),
-                          selectedIcon: LaunchReveal(
-                            startMs: 480 + index * 35,
-                            durationMs: 350,
-                            offset: const Offset(-24, 0),
-                            spring: true,
-                            child: DecoratedBox(
-                              decoration: ShapeDecoration(
-                                color: colorScheme.secondaryContainer,
-                                shape: const StadiumBorder(),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 4,
-                                ),
-                                child: Icon(items[index].selectedIcon),
-                              ),
+                            child: _AnimatedNavigationIcon(
+                              item: items[index],
+                              selected: index == navigationIndex,
+                              animate: animateNavigation,
+                              rail: true,
                             ),
                           ),
                           label: LaunchReveal(
@@ -261,7 +242,8 @@ class AppShell extends ConsumerWidget {
           ),
           bottomNavigationBar: wrapNavigation(
             NavigationBar(
-              animationDuration: navigationDuration,
+              animationDuration: Duration.zero,
+              indicatorColor: Colors.transparent,
               backgroundColor: revealNavigation ? Colors.transparent : null,
               surfaceTintColor: revealNavigation ? Colors.transparent : null,
               selectedIndex: navigationIndex,
@@ -269,13 +251,17 @@ class AppShell extends ConsumerWidget {
               destinations: [
                 for (var index = 0; index < items.length; index++)
                   LaunchReveal(
+                    key: ValueKey(items[index].tab),
                     startMs: 480 + index * 35,
                     durationMs: 350,
                     offset: const Offset(0, 24),
                     spring: true,
                     child: NavigationDestination(
-                      icon: Icon(items[index].icon),
-                      selectedIcon: Icon(items[index].selectedIcon),
+                      icon: _AnimatedNavigationIcon(
+                        item: items[index],
+                        selected: index == navigationIndex,
+                        animate: animateNavigation,
+                      ),
                       label: items[index].label,
                     ),
                   ),
@@ -284,6 +270,101 @@ class AppShell extends ConsumerWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Shares an animation for the indicator and both icons while the Material
+/// destination continues to own layout, semantics, focus and tap handling.
+class _AnimatedNavigationIcon extends StatelessWidget {
+  const _AnimatedNavigationIcon({
+    required this.item,
+    required this.selected,
+    required this.animate,
+    this.rail = false,
+  });
+
+  final _NavItem item;
+  final bool selected;
+  final bool animate;
+  final bool rail;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final barTheme = NavigationBarTheme.of(context);
+    final railTheme = NavigationRailTheme.of(context);
+    final width = rail ? 56.0 : 64.0;
+    final indicatorColor = rail
+        ? colors.secondaryContainer
+        : barTheme.indicatorColor ?? colors.secondaryContainer;
+    final indicatorShape = rail
+        ? railTheme.indicatorShape
+        : barTheme.indicatorShape;
+    final normalTheme = rail
+        ? railTheme.unselectedIconTheme
+        : barTheme.iconTheme?.resolve(const {});
+    final selectedTheme = rail
+        ? railTheme.selectedIconTheme
+        : barTheme.iconTheme?.resolve(const {WidgetState.selected});
+
+    Widget buildFrame(double progress) {
+      return SizedBox(
+        width: width,
+        height: 32,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (progress > 0)
+              SizedBox(
+                width: width * progress,
+                height: 32,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: indicatorColor.withValues(
+                      alpha: indicatorColor.a * progress,
+                    ),
+                    shape: indicatorShape ?? const StadiumBorder(),
+                  ),
+                ),
+              ),
+            if (progress < 1)
+              Opacity(
+                opacity: 1 - progress,
+                child: Transform.scale(
+                  scale: 1 - .08 * progress,
+                  child: Icon(
+                    item.icon,
+                    size: normalTheme?.size ?? 24,
+                    color: normalTheme?.color ?? colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (progress > 0)
+              Opacity(
+                opacity: progress,
+                child: Transform.scale(
+                  scale: .92 + .08 * progress,
+                  child: Icon(
+                    item.selectedIcon,
+                    size: selectedTheme?.size ?? 24,
+                    color: selectedTheme?.color ?? colors.onSecondaryContainer,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    final target = selected ? 1.0 : 0.0;
+    if (!animate) return buildFrame(target);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: target),
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      builder: (context, progress, child) => buildFrame(progress),
     );
   }
 }

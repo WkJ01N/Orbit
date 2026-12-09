@@ -15,16 +15,18 @@ class CourseQuickActionsNotifier extends Notifier<CourseQuickActionSettings> {
   CourseQuickActionSettings build() {
     final generation = ++_generation;
     ref.onDispose(() => _generation++);
-    ref.read(settingsServiceProvider).loadCourseQuickActions().then((raw) {
-      if (generation != _generation || raw == null) return;
-      try {
-        state = CourseQuickActionSettings.fromJson(
-          Map<String, dynamic>.from(jsonDecode(raw) as Map),
-        );
-      } catch (_) {
-        /* Use safe defaults for old or damaged preferences. */
-      }
-    });
+    ref
+        .read(settingsServiceProvider)
+        .loadCourseQuickActions()
+        .then((raw) {
+          if (generation != _generation || raw == null) return;
+          state = CourseQuickActionSettings.fromJson(
+            Map<String, dynamic>.from(jsonDecode(raw) as Map),
+          );
+        })
+        .catchError((Object _) {
+          // Keep safe defaults if the saved settings cannot be restored.
+        });
     return const CourseQuickActionSettings();
   }
 

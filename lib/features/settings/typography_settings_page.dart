@@ -11,6 +11,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/models/typography_settings.dart';
 import 'package:orbit/models/typography_text.dart';
@@ -227,6 +228,7 @@ class _TypographySettingsPageState
               const Divider(),
               PageModule(
                 child: FilledButton.tonalIcon(
+                  style: AppTheme.tonalButtonStyle(context),
                   onPressed: _busy ? null : _import,
                   icon: const Icon(Icons.file_upload_outlined),
                   label: Text(text.importFont),
@@ -400,6 +402,7 @@ class _FallbackFontsPageState extends ConsumerState<FallbackFontsPage> {
               if (value.fallbackFontIds.length < 3)
                 PageModule(
                   child: FilledButton.tonalIcon(
+                    style: AppTheme.tonalButtonStyle(context),
                     onPressed: _busy
                         ? null
                         : () => Navigator.push<void>(

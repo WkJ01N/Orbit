@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -673,8 +674,7 @@ void main() {
 
   Future<ProviderContainer> quickApp(
     WidgetTester tester, {
-    bool floating = false,
-    Alignment? placement,
+    Alignment placement = Alignment.center,
   }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
@@ -683,15 +683,6 @@ void main() {
     final session = sample('source', DateTime(2026, 10, 19, 9));
     final container = ProviderContainer(
       overrides: [
-        courseQuickActionsProvider.overrideWith(
-          () => _Quick(
-            CourseQuickActionSettings(
-              edgeMode: floating
-                  ? QuickActionEdgeMode.floatInward
-                  : QuickActionEdgeMode.merge,
-            ),
-          ),
-        ),
         sessionsProvider.overrideWith((ref) async => [session]),
         deadlinesProvider.overrideWith((ref) async => []),
         importConfigurationProvider.overrideWith(_Config.new),
@@ -705,9 +696,7 @@ void main() {
           Scaffold(
             body: CourseQuickActionViewport(
               child: Align(
-                alignment:
-                    placement ??
-                    (floating ? Alignment.bottomRight : Alignment.center),
+                alignment: placement,
                 child: SizedBox(
                   width: 80,
                   height: 100,
@@ -850,14 +839,27 @@ void main() {
   );
 
   testWidgets(
-    'floating the card under a stationary finger never commits an action',
+    'first long press uses the saved floating edge mode without selecting an action',
     (tester) async {
-      final container = await quickApp(tester, floating: true);
-      final gesture = await tester.startGesture(
-        tester.getCenter(find.byKey(const Key('quick-source'))),
+      const savedSettings = CourseQuickActionSettings(
+        edgeMode: QuickActionEdgeMode.floatInward,
       );
+      SharedPreferences.setMockInitialValues({
+        'course_quick_actions_v1': jsonEncode(savedSettings.toJson()),
+      });
+      final container = await quickApp(
+        tester,
+        placement: Alignment.bottomRight,
+      );
+      final origin = tester.getCenter(find.byKey(const Key('quick-source')));
+      final gesture = await tester.startGesture(origin);
       await tester.pump(const Duration(milliseconds: 550));
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      final preview = tester.getCenter(
+        find.byKey(const Key('course-quick-card-copy')),
+      );
+      expect(preview.dx, lessThan(origin.dx));
+      expect(preview.dy, lessThan(origin.dy));
       await captureUi(tester, 'quick-floating');
       await gesture.up();
       await tester.pumpAndSettle();

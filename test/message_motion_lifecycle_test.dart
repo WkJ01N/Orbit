@@ -2,6 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 
+SnackBar _message(WidgetTester tester) => tester.widget<SnackBar>(
+  find.byWidgetPredicate((widget) => widget is SnackBar),
+);
+
+double _opacity(WidgetTester tester, String message) => tester
+    .widget<Opacity>(
+      find.ancestor(of: find.text(message), matching: find.byType(Opacity)),
+    )
+    .opacity;
+
 void main() {
   for (final phase in ['entry', 'exit']) {
     testWidgets('a delayed frame cannot skip the whole $phase motion', (
@@ -45,6 +55,66 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('rapid feedback enters in order after an interrupted exit', (
+    tester,
+  ) async {
+    final messenger = GlobalKey<ScaffoldMessengerState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) =>
+            AppScaffoldMessenger(key: messenger, child: child!),
+        home: const Scaffold(),
+      ),
+    );
+    final state = messenger.currentState!;
+    const key = ValueKey('feedback');
+    final first = state.showAppSnackBar(
+      const SnackBar(key: key, content: Text('first')),
+    );
+    await tester.pumpAndSettle();
+    state.hideCurrentSnackBar(reason: SnackBarClosedReason.dismiss);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 30));
+    expect(
+      _opacity(tester, 'first'),
+      closeTo(1 - Curves.easeInCubic.transform(30 / 180), .001),
+    );
+
+    final second = state.showAppSnackBar(
+      const SnackBar(key: key, content: Text('second')),
+    );
+    state.showAppSnackBar(const SnackBar(key: key, content: Text('third')));
+    expect(await first.closed, SnackBarClosedReason.dismiss);
+
+    for (final label in ['second', 'third']) {
+      await tester.pump();
+      await tester.pump();
+      expect(_message(tester).animation!.value, 0);
+      final startY = tester.getTopLeft(find.text(label)).dy;
+      await tester.pump(const Duration(milliseconds: 24));
+      expect(
+        _opacity(tester, label),
+        closeTo(Curves.easeOutCubic.transform(24 / 240), .001),
+      );
+      expect(tester.getTopLeft(find.text(label)).dy, lessThan(startY));
+      await tester.pumpAndSettle();
+      expect(_opacity(tester, label), 1);
+      if (label == 'second') {
+        expect(find.text('third'), findsNothing);
+        state.hideCurrentSnackBar();
+        // Advance the exit clock one rendered frame at a time, then inspect
+        // the third message before its entrance ticker advances.
+        await tester.pump();
+        for (var frame = 0; frame < 6; frame++) {
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+        expect(await second.closed, SnackBarClosedReason.hide);
+      }
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'dialog overlay finishes exiting before feedback starts entering',
     (tester) async {
@@ -67,23 +137,36 @@ void main() {
           ),
         ),
       );
-      showDialog<void>(
-        context: page,
-        builder: (context) =>
-            const AlertDialog(content: Text('Confirm deletion')),
-      );
+      final closed =
+          showDialog<void>(
+            context: page,
+            builder: (context) =>
+                const AlertDialog(content: Text('Confirm deletion')),
+          ).then((_) {
+            messenger.showAppSnackBar(const SnackBar(content: Text('Deleted')));
+          });
       await tester.pumpAndSettle();
       Navigator.of(page).pop();
-      messenger.showAppSnackBar(const SnackBar(content: Text('Deleted')));
+      await closed;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 80));
       expect(routes.hasExitingOverlay, true);
-      final bar = tester.widget<SnackBar>(
-        find.byWidgetPredicate((w) => w is SnackBar),
-      );
+      final bar = _message(tester);
       expect(bar.animation!.value, 0);
-      await tester.pumpAndSettle();
+      for (var frame = 0; routes.hasExitingOverlay && frame < 20; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
       expect(routes.hasExitingOverlay, false);
+      expect(bar.animation!.value, 0);
+      final startY = tester.getTopLeft(find.text('Deleted')).dy;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 24));
+      expect(
+        _opacity(tester, 'Deleted'),
+        closeTo(Curves.easeOutCubic.transform(24 / 240), .001),
+      );
+      expect(tester.getTopLeft(find.text('Deleted')).dy, lessThan(startY));
+      await tester.pumpAndSettle();
       expect(bar.animation!.value, 1);
       expect(find.text('Deleted'), findsOneWidget);
       expect(tester.takeException(), isNull);

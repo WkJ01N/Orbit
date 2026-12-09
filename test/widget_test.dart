@@ -9,8 +9,10 @@ import 'package:orbit/features/settings/settings_page.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
 import 'package:orbit/features/import/import_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/launch_settings.dart';
 import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/providers/launch_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 List<Override> _testOverrides() => [
@@ -157,6 +159,102 @@ void main() {
     expect(find.text('接下來的課程'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final width in [400.0, 900.0]) {
+    for (final (style, reduceMotion) in [
+      (PageTransitionStyle.slideFade, false),
+      (PageTransitionStyle.fade, false),
+      (PageTransitionStyle.none, false),
+      (PageTransitionStyle.slideFade, true),
+    ]) {
+      testWidgets(
+        'navigation selection at $width, $style, reduced=$reduceMotion',
+        (tester) async {
+          await tester.binding.setSurfaceSize(Size(width, 800));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                ..._testOverrides(),
+                launchSettingsProvider.overrideWith(
+                  () => _FixedLaunchSettings(style),
+                ),
+              ],
+              child: MaterialApp(
+                locale: defaultLocale,
+                localizationsDelegates: const [
+                  AppLocalizations.delegate,
+                  GlobalMaterialLocalizations.delegate,
+                  GlobalWidgetsLocalizations.delegate,
+                  GlobalCupertinoLocalizations.delegate,
+                ],
+                supportedLocales: AppLocalizations.supportedLocales,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(disableAnimations: reduceMotion),
+                  child: child!,
+                ),
+                home: const AppShell(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final nav = find.byType(width < 720 ? NavigationBar : NavigationRail);
+          Finder navIcon(IconData icon) =>
+              find.descendant(of: nav, matching: find.byIcon(icon));
+          double pillWidth(Finder icon) {
+            final iconStack = find
+                .ancestor(of: icon, matching: find.byType(Stack))
+                .last;
+            final pill = find.descendant(
+              of: iconStack,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is DecoratedBox &&
+                    widget.decoration is ShapeDecoration,
+              ),
+            );
+            expect(pill, findsOneWidget);
+            return tester.getSize(pill).width;
+          }
+
+          final gridSelected = navIcon(Icons.grid_view);
+          final gridNormal = navIcon(Icons.grid_view_outlined);
+          final upcomingSelected = navIcon(Icons.schedule);
+          final upcomingNormal = navIcon(Icons.schedule_outlined);
+          final fullWidth = pillWidth(gridSelected);
+          await tester.tap(upcomingNormal);
+          await tester.pump();
+          if (style != PageTransitionStyle.none && !reduceMotion) {
+            expect(gridSelected, findsOneWidget);
+            expect(upcomingSelected, findsNothing);
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(gridNormal, findsOneWidget);
+            expect(upcomingNormal, findsOneWidget);
+            for (final icon in [gridSelected, upcomingSelected]) {
+              expect(pillWidth(icon), inExclusiveRange(0, fullWidth));
+            }
+            await tester.pump(const Duration(milliseconds: 150));
+          }
+          expect(gridSelected, findsNothing);
+          expect(upcomingNormal, findsNothing);
+          expect(pillWidth(upcomingSelected), fullWidth);
+          await tester.pumpAndSettle();
+        },
+      );
+    }
+  }
+}
+
+class _FixedLaunchSettings extends LaunchSettingsNotifier {
+  _FixedLaunchSettings(this.style);
+
+  final PageTransitionStyle style;
+
+  @override
+  LaunchSettings build() => LaunchSettings(pageTransitionStyle: style);
 }
 
 class _FixedLocaleNotifier extends LocaleNotifier {

@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/motion/launch_motion.dart';
 import 'package:orbit/core/routing/app_shell.dart';
+import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/core/widgets/settings_choice_tile.dart';
@@ -157,6 +158,7 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
                 first: PageModule(
                   key: const ValueKey('launch-setting-10'),
                   child: FilledButton.tonalIcon(
+                    style: AppTheme.tonalButtonStyle(context),
                     onPressed: _busy ? null : _pick,
                     icon: const Icon(Icons.image_outlined),
                     label: Text(text.choose, textAlign: TextAlign.center),

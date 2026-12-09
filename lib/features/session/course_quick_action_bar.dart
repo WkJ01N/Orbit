@@ -51,38 +51,41 @@ class _CourseQuickActionViewportState
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: ref.watch(activeQuickActionCourseProvider) == null,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) _activeSession?.cancel();
-    },
-    child: Builder(
-      builder: (context) => _QuickViewport(
-        context: context,
-        overlay: _overlay,
-        onOpened: (session) => _session = session,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final size = constraints.biggest;
-            if (_size != null && _size != size) {
-              final session = _session;
-              WidgetsBinding.instance.addPostFrameCallback(
-                (_) => session?.close(),
+  Widget build(BuildContext context) {
+    ref.watch(courseQuickActionsProvider);
+    return PopScope(
+      canPop: ref.watch(activeQuickActionCourseProvider) == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _activeSession?.cancel();
+      },
+      child: Builder(
+        builder: (context) => _QuickViewport(
+          context: context,
+          overlay: _overlay,
+          onOpened: (session) => _session = session,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final size = constraints.biggest;
+              if (_size != null && _size != size) {
+                final session = _session;
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => session?.close(),
+                );
+              }
+              _size = size;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  widget.child,
+                  Positioned.fill(child: Overlay(key: _overlay)),
+                ],
               );
-            }
-            _size = size;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                widget.child,
-                Positioned.fill(child: Overlay(key: _overlay)),
-              ],
-            );
-          },
+            },
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _QuickViewport extends InheritedWidget {

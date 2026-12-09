@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/providers/database_providers.dart';
@@ -1309,7 +1310,7 @@ Future<void> _resumeInitialMerge(BuildContext context, WidgetRef ref) async {
     if (context.mounted) await _showMergePreview(context, ref, preview);
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showAppSnackBar(
         SnackBar(
           content: PageModule(
             child: Text(_friendlyError(_SyncText.of(context), error)),
@@ -1361,13 +1362,13 @@ Future<void> _showReset(BuildContext context, WidgetRef ref) async {
     if (values == null) return;
     await challenge.complete(values.$1, values.$2);
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showAppSnackBar(
         SnackBar(content: PageModule(child: Text(text.passwordResetDone))),
       );
     }
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showAppSnackBar(
         SnackBar(content: PageModule(child: Text(_friendlyError(text, error)))),
       );
     }
@@ -1612,7 +1613,7 @@ Future<void> _confirmDeleteAccount(BuildContext context, WidgetRef ref) async {
     await ref.read(accountSyncProvider.notifier).deleteAccount(password.text);
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showAppSnackBar(
         SnackBar(content: PageModule(child: Text(_friendlyError(text, error)))),
       );
     }

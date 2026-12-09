@@ -791,6 +791,7 @@ class _NoVisibleCourses extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               FilledButton.tonalIcon(
+                style: AppTheme.tonalButtonStyle(context),
                 onPressed: onJump,
                 icon: const Icon(Icons.near_me_outlined),
                 label: Text(l10n.scheduleJumpToNearestCourse),

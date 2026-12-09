@@ -45,6 +45,19 @@ const kThemePresetColors = <Color>[
 ];
 
 class AppTheme {
+  static ButtonStyle tonalButtonStyle(
+    BuildContext context, {
+    EdgeInsetsGeometry? padding,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final isLight = colors.brightness == Brightness.light;
+    return FilledButton.styleFrom(
+      backgroundColor: isLight ? colors.secondaryContainer : null,
+      foregroundColor: isLight ? colors.onSecondaryContainer : null,
+      padding: padding,
+    );
+  }
+
   static ThemeData light({
     Color seed = kDefaultThemeColor,
     AppThemeStyle style = AppThemeStyle.standard,
@@ -117,6 +130,24 @@ class AppTheme {
         ),
       ),
     );
+    final lightActionFill = Color.alphaBlend(
+      colorScheme.primary.withValues(alpha: .16),
+      colorScheme.surfaceContainerLowest,
+    );
+    final lightSwitchTrack = Color.alphaBlend(
+      colorScheme.primary.withValues(alpha: .36),
+      colorScheme.surfaceContainerLowest,
+    );
+    Color containerForeground(Color background, double minimumContrast) {
+      final foreground = colorScheme.onPrimaryContainer;
+      final fg = foreground.computeLuminance() + .05;
+      final bg = background.computeLuminance() + .05;
+      final contrast = fg > bg ? fg / bg : bg / fg;
+      return contrast >= minimumContrast ? foreground : colorScheme.onSurface;
+    }
+
+    final lightActionLabel = containerForeground(lightActionFill, 4.5);
+    final lightSwitchThumb = containerForeground(lightSwitchTrack, 3);
     return ThemeData(
       colorScheme: colorScheme,
       useMaterial3: true,
@@ -234,8 +265,40 @@ class AppTheme {
         elevation: 3,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
-      filledButtonTheme: FilledButtonThemeData(style: actionButtonStyle),
+      filledButtonTheme: FilledButtonThemeData(
+        style: isLight
+            ? actionButtonStyle.copyWith(
+                backgroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.disabled)
+                      ? null
+                      : lightActionFill,
+                ),
+                foregroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.disabled)
+                      ? null
+                      : lightActionLabel,
+                ),
+              )
+            : actionButtonStyle,
+      ),
       outlinedButtonTheme: OutlinedButtonThemeData(style: actionButtonStyle),
+      switchTheme: isLight
+          ? SwitchThemeData(
+              trackColor: WidgetStateProperty.resolveWith((states) {
+                if (states.contains(WidgetState.disabled)) return null;
+                return states.contains(WidgetState.selected)
+                    ? lightSwitchTrack
+                    : colorScheme.surfaceContainerHigh;
+              }),
+              thumbColor: WidgetStateProperty.resolveWith(
+                (states) =>
+                    states.contains(WidgetState.selected) &&
+                        !states.contains(WidgetState.disabled)
+                    ? lightSwitchThumb
+                    : null,
+              ),
+            )
+          : null,
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: colorScheme.primaryContainer,
         foregroundColor: colorScheme.onPrimaryContainer,

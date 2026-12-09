@@ -625,6 +625,11 @@ class _SettingsCategoryTabs extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
+    final isLight = colors.brightness == Brightness.light;
+    final selectedFill = colors.primaryContainer.withValues(alpha: .72);
+    final selectedForeground = isLight
+        ? colors.onPrimaryContainer
+        : colors.primary;
     final motion = ref.watch(launchSettingsProvider);
     final suppressMotion =
         MediaQuery.disableAnimationsOf(context) ||
@@ -681,6 +686,28 @@ class _SettingsCategoryTabs extends ConsumerWidget {
                 height: 56,
                 child: Stack(
                   children: [
+                    AnimatedPositionedDirectional(
+                      duration: indicatorDuration,
+                      curve: Curves.easeOutCubic,
+                      start:
+                          (constraints.maxWidth / items.length) *
+                              (selectedIndex + .5) -
+                          (isLight ? 24 : 16),
+                      bottom: isLight ? 10 : 0,
+                      width: isLight ? 48 : 32,
+                      height: isLight ? 36 : 3,
+                      child: DecoratedBox(
+                        key: Key('settings-category-indicator-$selectedIndex'),
+                        decoration: BoxDecoration(
+                          color: isLight ? selectedFill : colors.primary,
+                          borderRadius: isLight
+                              ? const BorderRadius.all(Radius.circular(18))
+                              : const BorderRadius.vertical(
+                                  top: Radius.circular(3),
+                                ),
+                        ),
+                      ),
+                    ),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -709,7 +736,7 @@ class _SettingsCategoryTabs extends ConsumerWidget {
                                           key: ValueKey(selectedIndex == index),
                                           size: 21,
                                           color: selectedIndex == index
-                                              ? colors.primary
+                                              ? selectedForeground
                                               : colors.onSurfaceVariant,
                                         ),
                                       ),
@@ -721,26 +748,6 @@ class _SettingsCategoryTabs extends ConsumerWidget {
                           ),
                       ],
                     ),
-                    AnimatedPositioned(
-                      duration: indicatorDuration,
-                      curve: Curves.easeOutCubic,
-                      left:
-                          (constraints.maxWidth / items.length) *
-                              (selectedIndex + .5) -
-                          16,
-                      bottom: 0,
-                      width: 32,
-                      height: 3,
-                      child: DecoratedBox(
-                        key: Key('settings-category-indicator-$selectedIndex'),
-                        decoration: BoxDecoration(
-                          color: colors.primary,
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(3),
-                          ),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               );
@@ -751,6 +758,17 @@ class _SettingsCategoryTabs extends ConsumerWidget {
               initialIndex: selectedIndex,
               child: TabBar(
                 dividerHeight: 0,
+                indicator: isLight
+                    ? ShapeDecoration(
+                        color: selectedFill,
+                        shape: const StadiumBorder(),
+                      )
+                    : null,
+                indicatorSize: isLight ? TabBarIndicatorSize.tab : null,
+                indicatorPadding: isLight
+                    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 12)
+                    : EdgeInsets.zero,
+                labelColor: isLight ? selectedForeground : null,
                 onTap: onSelected,
                 tabs: [
                   for (var index = 0; index < items.length; index++)

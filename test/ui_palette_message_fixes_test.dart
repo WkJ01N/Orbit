@@ -117,21 +117,24 @@ void main() {
             settings: settings,
             owner: BackgroundPage.grid,
             child: Scaffold(
-              body: Card(
-                key: cardKey,
-                child: Wrap(
-                  children: [
-                    FilledButton(
-                      key: primaryKey,
-                      onPressed: () {},
-                      child: const Text('Primary'),
-                    ),
-                    FilledButton.tonal(
-                      key: tonalKey,
-                      onPressed: () {},
-                      child: const Text('Tonal'),
-                    ),
-                  ],
+              body: Builder(
+                builder: (context) => Card(
+                  key: cardKey,
+                  child: Wrap(
+                    children: [
+                      FilledButton(
+                        key: primaryKey,
+                        onPressed: () {},
+                        child: const Text('Primary'),
+                      ),
+                      FilledButton.tonal(
+                        key: tonalKey,
+                        style: AppTheme.tonalButtonStyle(context),
+                        onPressed: () {},
+                        child: const Text('Tonal'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -140,12 +143,27 @@ void main() {
       );
       await tester.pumpAndSettle();
       final colors = theme.colorScheme;
+      final isLight = colors.brightness == Brightness.light;
       expect(
         surface(cardKey).color,
         colors.surfaceContainerLow.withValues(alpha: 0.55),
       );
-      expect(surface(primaryKey).color, colors.primary);
-      expect(textColor('Primary'), colors.onPrimary);
+      final primaryFill = surface(primaryKey).color!;
+      final primaryLabel = textColor('Primary')!;
+      expect(
+        primaryFill,
+        isLight
+            ? Color.alphaBlend(
+                colors.primary.withValues(alpha: .16),
+                colors.surfaceContainerLowest,
+              )
+            : colors.primary,
+      );
+      expect(
+        primaryLabel,
+        isLight ? colors.onPrimaryContainer : colors.onPrimary,
+      );
+      expect(contrast(primaryFill, primaryLabel), greaterThanOrEqualTo(4.5));
       expect(surface(tonalKey).color, colors.secondaryContainer);
       expect(textColor('Tonal'), colors.onSecondaryContainer);
       expect(surface(primaryKey).shape, surface(tonalKey).shape);

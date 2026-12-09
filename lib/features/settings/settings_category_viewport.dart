@@ -1,9 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
-/// Owns a cached category's scrolling independently of its entrance animation.
-/// Cancelling the outgoing drag emits ScrollEndNotification so the native
-/// overscroll spring can return while the surrounding page layer fades out.
+/// Keeps each cached category's scrolling independent of its page transition.
 class SettingsCategoryViewport extends StatefulWidget {
   const SettingsCategoryViewport({
     super.key,
@@ -22,9 +20,7 @@ class SettingsCategoryViewport extends StatefulWidget {
 }
 
 class _SettingsCategoryViewportState extends State<SettingsCategoryViewport> {
-  final _scroll = ScrollController();
   final _pointers = <int>{};
-  int _session = 0;
 
   void _cancelPointers() {
     final pointers = _pointers.toList();
@@ -37,42 +33,41 @@ class _SettingsCategoryViewportState extends State<SettingsCategoryViewport> {
   @override
   void didUpdateWidget(SettingsCategoryViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.active == widget.active) return;
-    final session = ++_session;
-    if (widget.active) return;
-    _cancelPointers();
-    // Do not deliver scroll notifications while the retained layer is building.
-    // A rapid reversal invalidates this cleanup before it can stop the new drag.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || session != _session || widget.active) return;
-      for (final position in _scroll.positions.toList()) {
-        if (position.hasPixels) position.jumpTo(position.pixels);
-      }
-    });
+    if (oldWidget.active && !widget.active) _cancelPointers();
   }
 
   @override
-  Widget build(BuildContext context) => RepaintBoundary(
-    child: Listener(
+  Widget build(BuildContext context) {
+    final behavior = ScrollConfiguration.of(context);
+    final android = behavior.getPlatform(context) == TargetPlatform.android;
+    return Listener(
       onPointerDown: (event) {
         if (widget.active) _pointers.add(event.pointer);
       },
       onPointerUp: (event) => _pointers.remove(event.pointer),
       onPointerCancel: (event) => _pointers.remove(event.pointer),
-      child: ListView(
-        key: widget.scrollKey,
-        controller: _scroll,
-        padding: const EdgeInsets.only(bottom: 24),
-        children: widget.children,
+      child: ScrollConfiguration(
+        // Android's stretch shader can drop the outgoing opacity layer on
+        // Impeller. A scroll-position spring keeps the same content paintable.
+        behavior: android ? behavior.copyWith(overscroll: false) : behavior,
+        child: ListView(
+          key: widget.scrollKey,
+          primary: false,
+          physics: android
+              ? const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                )
+              : null,
+          padding: const EdgeInsets.only(bottom: 24),
+          children: widget.children,
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   void dispose() {
-    _session++;
     _cancelPointers();
-    _scroll.dispose();
     super.dispose();
   }
 }

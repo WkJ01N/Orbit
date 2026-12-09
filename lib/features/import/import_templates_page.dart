@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'dart:convert';
@@ -81,7 +82,7 @@ class _ImportTemplatesPageState extends ConsumerState<ImportTemplatesPage> {
       await action();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context).showAppSnackBar(
           SnackBar(
             content: PageModule(
               child: Text(importErrorMessage(importL10n(context), e)),

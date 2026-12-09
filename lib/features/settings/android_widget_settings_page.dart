@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/settings_choice_tile.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
@@ -142,6 +143,7 @@ class _AndroidWidgetSettingsPageState
             child: Text(MaterialLocalizations.of(context).closeButtonLabel),
           ),
           FilledButton.tonal(
+            style: AppTheme.tonalButtonStyle(context),
             onPressed: () => Navigator.pop(context, true),
             child: Text(l.widgetPinOpenAppInfo),
           ),
@@ -163,6 +165,7 @@ class _AndroidWidgetSettingsPageState
     if (_status == null) return null;
     final busy = _pinning == kind;
     return FilledButton.tonal(
+      style: AppTheme.tonalButtonStyle(context),
       onPressed: _pinning == null ? () => _pin(kind) : null,
       child: busy
           ? SizedBox.square(

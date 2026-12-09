@@ -1,4 +1,5 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/features/statistics/semester_management_page.dart';
 import 'package:orbit/models/v162_text.dart';
 import 'package:orbit/services/semester_service.dart';
@@ -213,6 +214,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                     Text(t.loadFailed, textAlign: TextAlign.center),
                     const SizedBox(height: 12),
                     FilledButton.tonal(
+                      style: AppTheme.tonalButtonStyle(context),
                       onPressed: () => setState(() => _data = _load()),
                       child: Text(t.retry),
                     ),

@@ -25,6 +25,7 @@ import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
+import 'package:orbit/providers/quick_action_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
 import 'package:orbit/core/widgets/notification_permission_banner.dart';
@@ -42,6 +43,8 @@ class OrbitApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Load the saved quick actions before the schedule accepts gestures.
+    ref.read(courseQuickActionsProvider);
     _backgroundRoutes.mainPage = () =>
         BackgroundPage.values[ref.read(appNavIndexProvider).clamp(0, 3)];
     _backgroundRoutes.settingsSnapshot = () =>

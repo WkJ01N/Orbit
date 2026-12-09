@@ -69,7 +69,7 @@ class RetainedPageSwitcher extends StatefulWidget {
   final bool fluid;
   final bool immediate;
 
-  /// Let live effects such as overscroll springs settle during the exit fade.
+  /// Let scroll-position springs continue through the last frame of the fade.
   /// Entrance hosts still freeze their own module clocks independently.
   final bool keepOutgoingTickers;
   @override
@@ -128,7 +128,7 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
         entry.key: (opacity: entry.value.opacity(time), x: entry.value.x(time)),
     };
     _direction = widget.index > _active ? 1 : -1;
-    _continuing = (before[widget.index]?.opacity ?? 0) > .001;
+    _continuing = (before[widget.index]?.opacity ?? 0) > 0;
     _active = widget.index;
     _fluid = widget.fluid;
     final slides = widget.style == PageTransitionStyle.slideFade;
@@ -194,7 +194,7 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
           active: index == _active,
           visible:
               index == _active ||
-              (!_reduced && _layers[index]!.opacity(_clock.value) > .001),
+              (!_reduced && _layers[index]!.opacity(_clock.value) > 0),
           continuing: index == _active && _continuing,
           fluid: _fluid,
           duration: _sessionDuration,
@@ -227,7 +227,7 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
     final alpha = _reduced
         ? (active ? 1.0 : 0.0)
         : _layers[index]!.opacity(_clock.value);
-    final hidden = !active && alpha <= .001;
+    final hidden = !active && alpha <= 0;
     return Offstage(
       offstage: hidden,
       child: TickerMode(

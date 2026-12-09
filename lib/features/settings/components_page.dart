@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -99,7 +100,7 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: PageModule(child: Text('$error'))));
+        ).showAppSnackBar(SnackBar(content: PageModule(child: Text('$error'))));
       }
     }
   }
@@ -141,7 +142,7 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
                     try {
                       await service.clearOldCaches();
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        ScaffoldMessenger.of(context).showAppSnackBar(
                           SnackBar(
                             content: Text(
                               t.pick(
@@ -155,7 +156,7 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
                       }
                     } catch (_) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        ScaffoldMessenger.of(context).showAppSnackBar(
                           SnackBar(
                             content: Text(
                               t.pick(

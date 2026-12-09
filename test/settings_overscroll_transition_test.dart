@@ -5,11 +5,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:orbit/features/settings/settings_page.dart';
-import 'package:orbit/features/settings/settings_category_viewport.dart';
 import 'package:orbit/core/motion/category_entrance.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/motion/retained_page_switcher.dart';
+import 'package:orbit/features/settings/settings_category_viewport.dart';
+import 'package:orbit/features/settings/settings_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/launch_settings.dart';
 import 'package:orbit/models/reminder_settings.dart';
@@ -33,11 +33,23 @@ Finder _category(int category, {bool skipOffstage = true}) => find.byKey(
   Key('settings-category-content-$category'),
   skipOffstage: skipOffstage,
 );
-Finder _stretch(int category, {bool skipOffstage = true}) => find.descendant(
-  of: _category(category, skipOffstage: skipOffstage),
-  matching: find.byType(StretchEffect, skipOffstage: skipOffstage),
-  skipOffstage: skipOffstage,
-);
+Finder _scrollable(int category) => find
+    .descendant(of: _category(category), matching: find.byType(Scrollable))
+    .first;
+
+bool _tickersEnabled(WidgetTester tester, Finder finder) =>
+    TickerMode.getValuesNotifier(tester.element(finder)).value.enabled;
+
+double _layerOpacity(WidgetTester tester, int category) => tester
+    .widget<Opacity>(
+      find
+          .descendant(
+            of: find.byKey(ValueKey('settings-category-layer-$category')),
+            matching: find.byType(Opacity),
+          )
+          .first,
+    )
+    .opacity;
 
 Future<void> _pump(
   WidgetTester tester,
@@ -93,12 +105,17 @@ void main() {
     for (final bottom in [false, true]) {
       for (final held in [false, true]) {
         testWidgets(
-          '${style.name}/${settings.pageTransitionSpeed.name}: ${bottom ? 'bottom' : 'top'} ${held ? 'held' : 'released'} stretch recedes while category fades',
+          '${style.name}/${settings.pageTransitionSpeed.name}: ${bottom ? 'bottom' : 'top'} ${held ? 'held' : 'released'} overscroll preserves the full exit fade',
           (tester) async {
             await _pump(tester, settings);
-            final scrollable = find
-                .descendant(of: _category(0), matching: find.byType(Scrollable))
-                .first;
+            expect(
+              find.descendant(
+                of: _category(0),
+                matching: find.byType(StretchEffect),
+              ),
+              findsNothing,
+            );
+            final scrollable = _scrollable(0);
             final state = tester.state<ScrollableState>(scrollable);
             if (bottom) {
               state.position.jumpTo(state.position.maxScrollExtent);
@@ -113,66 +130,60 @@ void main() {
             await tester.pump(const Duration(milliseconds: 16));
             await pointer.moveBy(Offset(0, bottom ? -90 : 90));
             await tester.pump(const Duration(milliseconds: 16));
-            final before = tester
-                .widget<StretchEffect>(_stretch(0))
-                .stretchStrength
-                .abs();
-            expect(
-              before,
-              greaterThan(.001),
-              reason: 'Switch while genuinely stretched, without pumpAndSettle',
-            );
+            double distanceFromEdge() => (state.position.pixels - offset).abs();
+            final peak = distanceFromEdge();
+            expect(peak, greaterThan(1));
             if (!held) {
               await pointer.up();
               await tester.pump(const Duration(milliseconds: 16));
+              await tester.pump(const Duration(milliseconds: 48));
+              expect(distanceFromEdge(), lessThan(peak));
             }
-            final atSwitch = tester
-                .widget<StretchEffect>(_stretch(0))
-                .stretchStrength
-                .abs();
+            final atSwitch = distanceFromEdge();
+            expect(atSwitch, greaterThan(1));
             await tester.tap(
               find.byKey(const Key('settings-category-1')),
               pointer: 2,
             );
             await tester.pump();
             expect(tester.state(scrollable), same(state));
-            expect(
-              TickerMode.valuesOf(tester.element(_stretch(0))).enabled,
-              isTrue,
-              reason:
-                  'Keep the live stretch spring ticking until fade finishes',
-            );
-            await tester
-                .pump(); // First spring tick after outgoing drag cleanup.
-            await tester.pump(const Duration(milliseconds: 48));
-            expect(
-              tester.widget<StretchEffect>(_stretch(0)).stretchStrength.abs(),
-              lessThan(atSwitch),
-            );
-            expect(
-              state.position.isScrollingNotifier.value,
-              isFalse,
-              reason:
-                  'The old drag must not keep controlling an inactive category',
-            );
-            expect(state.position.pixels, closeTo(offset, .01));
-            if (held) await pointer.up();
-            await tester.pumpAndSettle();
+            expect(_layerOpacity(tester, 0), 1);
+            expect(_tickersEnabled(tester, scrollable), isTrue);
+            expect(distanceFromEdge(), closeTo(atSwitch, .01));
+            if (held) {
+              await pointer.moveBy(Offset(0, bottom ? -60 : 60));
+              expect(distanceFromEdge(), closeTo(atSwitch, .01));
+              await pointer.up();
+            }
+            await tester.pump();
+            final duration = settings.transitionDurationFor(3);
+            var elapsed = Duration.zero;
+            for (final time in [
+              duration ~/ 4,
+              duration ~/ 2,
+              duration * 3 ~/ 4,
+              duration - const Duration(milliseconds: 1),
+            ]) {
+              await tester.pump(time - elapsed);
+              elapsed = time;
+              final progress = time.inMicroseconds / duration.inMicroseconds;
+              expect(_category(0), findsOneWidget);
+              expect(
+                _layerOpacity(tester, 0),
+                closeTo(1 - Curves.easeOutCubic.transform(progress), .0001),
+              );
+              expect(distanceFromEdge(), lessThan(atSwitch));
+            }
+            await tester.pump(const Duration(milliseconds: 1));
             expect(_category(0), findsNothing);
             expect(
-              TickerMode.valuesOf(
-                tester.element(_stretch(0, skipOffstage: false)),
-              ).enabled,
+              _tickersEnabled(tester, _category(0, skipOffstage: false)),
               isFalse,
             );
             await tester.tap(find.byKey(const Key('settings-category-0')));
             await tester.pumpAndSettle();
-            expect(tester.state(scrollable), same(state));
+            expect(tester.state(_scrollable(0)), same(state));
             expect(state.position.pixels, closeTo(offset, .01));
-            expect(
-              tester.widget<StretchEffect>(_stretch(0)).stretchStrength,
-              closeTo(0, .0001),
-            );
             expect(tester.takeException(), isNull);
           },
         );
@@ -190,9 +201,7 @@ void main() {
           reduced: reduced,
           enabled: reduced,
         );
-        final scrollable = find
-            .descendant(of: _category(0), matching: find.byType(Scrollable))
-            .first;
+        final scrollable = _scrollable(0);
         final state = tester.state<ScrollableState>(scrollable);
         final gesture = await tester.startGesture(
           tester.getCenter(scrollable),
@@ -202,6 +211,8 @@ void main() {
         await tester.pump();
         await gesture.moveBy(const Offset(0, 90));
         await tester.pump();
+        final atSwitch = state.position.pixels;
+        expect(atSwitch, lessThan(state.position.minScrollExtent));
         await tester.tap(
           find.byKey(const Key('settings-category-1')),
           pointer: 2,
@@ -210,15 +221,17 @@ void main() {
         await tester.pump();
         expect(_category(0), findsNothing);
         expect(_category(1), findsOneWidget);
-        expect(state.position.isScrollingNotifier.value, isFalse);
+        await gesture.moveBy(const Offset(0, 60));
+        expect(state.position.pixels, closeTo(atSwitch, .01));
         expect(
-          TickerMode.valuesOf(
-            tester.element(_stretch(0, skipOffstage: false)),
-          ).enabled,
+          _tickersEnabled(tester, _category(0, skipOffstage: false)),
           isFalse,
         );
         await gesture.up();
+        await tester.tap(find.byKey(const Key('settings-category-0')));
         await tester.pumpAndSettle();
+        expect(state.position.outOfRange, isFalse);
+        expect(state.position.isScrollingNotifier.value, isFalse);
         expect(tester.takeException(), isNull);
       },
     );
@@ -244,9 +257,7 @@ void main() {
       selected.value = 1;
       await tester.pump();
       expect(
-        TickerMode.valuesOf(
-          tester.element(find.byKey(const ValueKey('default-page-0'))),
-        ).enabled,
+        _tickersEnabled(tester, find.byKey(const ValueKey('default-page-0'))),
         isFalse,
       );
       await tester.pumpAndSettle();
@@ -256,7 +267,7 @@ void main() {
   );
 
   testWidgets(
-    'live stretched layers remain painted through reversal and three-category interruption',
+    'overscrolled layers remain painted through reversal and three-category interruption',
     (tester) async {
       final selected = ValueNotifier(0);
       SharedPreferences.setMockInitialValues({});
@@ -273,7 +284,7 @@ void main() {
             theme: ThemeData(platform: TargetPlatform.android),
             home: Scaffold(
               body: RepaintBoundary(
-                key: const Key('stretch-pixels'),
+                key: const Key('overscroll-pixels'),
                 child: ValueListenableBuilder(
                   valueListenable: selected,
                   builder: (_, page, _) => RetainedPageSwitcher(
@@ -315,13 +326,13 @@ void main() {
       await tester.pumpAndSettle();
       Future<List<int>> pixel() async {
         final boundary = tester.renderObject<RenderRepaintBoundary>(
-          find.byKey(const Key('stretch-pixels')),
+          find.byKey(const Key('overscroll-pixels')),
         );
         final image = (await tester.runAsync(() => boundary.toImage()))!;
         final data = (await tester.runAsync(
           () => image.toByteData(format: ui.ImageByteFormat.rawRgba),
         ))!;
-        final offset = (200 * image.width + 100) * 4;
+        final offset = (300 * image.width + 100) * 4;
         final result = [for (var c = 0; c < 4; c++) data.getUint8(offset + c)];
         image.dispose();
         return result;
@@ -332,29 +343,19 @@ void main() {
       await tester.pump();
       await gesture.moveBy(const Offset(0, 100));
       await tester.pump();
-      final stretch = find.descendant(
+      final scrollable = find.descendant(
         of: find.byKey(const ValueKey('viewport-0')),
-        matching: find.byType(StretchEffect),
+        matching: find.byType(Scrollable),
       );
-      expect(
-        tester.widget<StretchEffect>(stretch).stretchStrength.abs(),
-        greaterThan(.001),
-      );
-      final boundary = tester.renderObject<RenderRepaintBoundary>(
-        find
-            .descendant(
-              of: find.byKey(const ValueKey('viewport-0')),
-              matching: find.byType(RepaintBoundary),
-            )
-            .first,
-      );
+      final state = tester.state<ScrollableState>(scrollable);
+      expect(state.position.outOfRange, isTrue);
       final before = await pixel();
       selected.value = 1;
       await tester.pump();
       expect(
         await pixel(),
         before,
-        reason: 'No blank frame when the live stretch starts exiting',
+        reason: 'No blank frame when the overscrolled category starts exiting',
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 48));
@@ -372,17 +373,7 @@ void main() {
         blend,
         reason: 'Reversal preserves actual composited pixels',
       );
-      expect(
-        tester.renderObject<RenderRepaintBoundary>(
-          find
-              .descendant(
-                of: find.byKey(const ValueKey('viewport-0')),
-                matching: find.byType(RepaintBoundary),
-              )
-              .first,
-        ),
-        same(boundary),
-      );
+      expect(tester.state(scrollable), same(state));
       selected.value = 2;
       await tester.pump();
       expect(await pixel(), blend);

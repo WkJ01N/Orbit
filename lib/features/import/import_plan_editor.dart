@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:flutter/material.dart';
@@ -169,7 +170,7 @@ Future<void> saveImportChange(
     await ref.read(importConfigurationProvider.notifier).saveChange(change);
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context).showAppSnackBar(
         SnackBar(content: Text(importErrorMessage(importL10n(context), e))),
       );
     }
