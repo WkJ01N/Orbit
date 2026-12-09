@@ -49,12 +49,16 @@ class WemustSyncState {
     this.isSignedIn = false,
     this.isSyncing = false,
     this.lastError,
+    this.lastErrorWasManual = false,
+    this.reminderFailures = 0,
   });
 
   final WemustSyncSettings settings;
   final bool isSignedIn;
   final bool isSyncing;
   final WemustClientException? lastError;
+  final bool lastErrorWasManual;
+  final int reminderFailures;
 }
 
 class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
@@ -71,14 +75,16 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     final settings = await ref
         .read(settingsServiceProvider)
         .loadWemustSyncSettings();
-    final signedIn = await store.readCredentials() != null;
-    final student = signedIn ? await store.readStudentIdentity() : null;
+    final credentials = await store.readCredentials();
+    final student = credentials == null
+        ? null
+        : await store.readStudentIdentity();
     return WemustSyncState(
       settings: settings.copyWith(
         studentName: student?.studentName,
-        studentNo: student?.studentNo,
+        studentNo: student?.studentNo ?? credentials?.username.trim(),
       ),
-      isSignedIn: signedIn,
+      isSignedIn: credentials != null,
     );
   }
 
@@ -121,7 +127,13 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
           return;
         }
         if (_signOut != null || _disposed) return;
-        await _performSync(current, clock(), termCode, credentials);
+        await _performSync(
+          current,
+          clock(),
+          termCode,
+          credentials,
+          manual: manual,
+        );
       });
     } finally {
       _syncPending = false;
@@ -160,8 +172,9 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     WemustSyncState current,
     DateTime checkedAt,
     String? termCode,
-    ({String username, String password})? credentials,
-  ) async {
+    ({String username, String password})? credentials, {
+    required bool manual,
+  }) async {
     final settingsService = ref.read(settingsServiceProvider);
     final store = ref.read(wemustCredentialStoreProvider);
     final service = ref.read(wemustScheduleSyncServiceProvider);
@@ -181,6 +194,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       if (_disposed) return;
       final WemustScheduleSyncResult result;
       String? validatedToken;
+      var reminderFailures = 0;
       if (credentials == null) {
         result = await service.sync(
           settings: settings,
@@ -203,7 +217,8 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
           result.studentName ??
           (credentials == null ? settings.studentName : null);
       final studentNo =
-          result.studentNo ?? (credentials == null ? settings.studentNo : null);
+          result.studentNo ??
+          (credentials?.username.trim() ?? settings.studentNo);
       try {
         if (credentials != null) {
           signedIn = false;
@@ -238,12 +253,16 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         await settingsService.saveWemustSyncSettings(settings);
       } finally {
         if (result.summary.hasChanges && !_disposed) {
-          await _refreshSchedule(result.identityChanges);
+          reminderFailures = await _refreshSchedule(result.identityChanges);
         }
       }
       if (!_disposed) {
         state = AsyncData(
-          WemustSyncState(settings: settings, isSignedIn: signedIn),
+          WemustSyncState(
+            settings: settings,
+            isSignedIn: signedIn,
+            reminderFailures: reminderFailures,
+          ),
         );
       }
     } catch (error) {
@@ -270,6 +289,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
             settings: settings,
             isSignedIn: signedIn,
             lastError: failure,
+            lastErrorWasManual: manual,
           ),
         );
       }
@@ -287,14 +307,14 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     }
   }
 
-  Future<void> _refreshSchedule(Map<String, String> identityChanges) async {
+  Future<int> _refreshSchedule(Map<String, String> identityChanges) {
     if (identityChanges.isNotEmpty) {
       ref.read(scheduleIdentityChangesProvider.notifier).state =
           identityChanges;
     }
     ref.read(scheduleRefreshProvider.notifier).state++;
     // The repository transaction also publishes its queued Orbit cloud changes.
-    await ref.read(reminderSettingsProvider.notifier).resyncReminders();
+    return ref.read(reminderSettingsProvider.notifier).resyncReminders();
   }
 
   Future<void> updateSettings(
@@ -310,6 +330,8 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
           settings: next,
           isSignedIn: current.isSignedIn,
           lastError: current.lastError,
+          lastErrorWasManual: current.lastErrorWasManual,
+          reminderFailures: current.reminderFailures,
         ),
       );
     }
