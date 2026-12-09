@@ -689,6 +689,47 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wemustWifiOnly => '僅在 Wi-Fi 下自動更新';
 
   @override
+  String get moodleSyncTitle => '同步 Moodle DDL';
+
+  @override
+  String get moodleSyncDescription => '匯入作業及測驗的截止日期，自動將已提交的項目標記為完成。';
+
+  @override
+  String get moodleSyncInProgress => '正在同步 Moodle DDL…';
+
+  @override
+  String moodleSyncSummary(int total, int added, int updated, int completed) {
+    return 'Moodle DDL · 共 $total 項 · 新增 $added · 更新 $updated · 完成 $completed';
+  }
+
+  @override
+  String get moodleSyncLatest => 'Moodle DDL 已是最新';
+
+  @override
+  String moodleLastSynced(String date) {
+    return '上次同步 $date';
+  }
+
+  @override
+  String get moodleSyncFailed => '未能同步 Moodle DDL，請稍後再試。';
+
+  @override
+  String get moodleSyncNetworkError => '無法連線至 Moodle，請檢查網絡後再試。';
+
+  @override
+  String get moodleSyncSessionExpired => 'Moodle 登入已逾時，請重新登入。';
+
+  @override
+  String moodleSyncAuthError(String reason) {
+    return '未能登入 Moodle。$reason';
+  }
+
+  @override
+  String wemustMoodleCombinedResult(String timetable, String moodle) {
+    return '$timetable\n$moodle';
+  }
+
+  @override
   String resyncPartialFailed(int count) {
     return '$count 條提醒未能排定';
   }
@@ -3135,6 +3176,47 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get wemustWifiOnly => '仅在 Wi-Fi 下自动更新';
 
   @override
+  String get moodleSyncTitle => '同步 Moodle DDL';
+
+  @override
+  String get moodleSyncDescription => '导入作业和测验的截止日期，自动将已提交的项目标记为完成。';
+
+  @override
+  String get moodleSyncInProgress => '正在同步 Moodle DDL…';
+
+  @override
+  String moodleSyncSummary(int total, int added, int updated, int completed) {
+    return 'Moodle DDL · 共 $total 项 · 新增 $added · 更新 $updated · 完成 $completed';
+  }
+
+  @override
+  String get moodleSyncLatest => 'Moodle DDL 已是最新';
+
+  @override
+  String moodleLastSynced(String date) {
+    return '上次同步 $date';
+  }
+
+  @override
+  String get moodleSyncFailed => '无法同步 Moodle DDL，请稍后重试。';
+
+  @override
+  String get moodleSyncNetworkError => '无法连接 Moodle，请检查网络后重试。';
+
+  @override
+  String get moodleSyncSessionExpired => 'Moodle 登录已过期，请重新登录。';
+
+  @override
+  String moodleSyncAuthError(String reason) {
+    return 'Moodle 登录失败。$reason';
+  }
+
+  @override
+  String wemustMoodleCombinedResult(String timetable, String moodle) {
+    return '$timetable\n$moodle';
+  }
+
+  @override
   String resyncPartialFailed(int count) {
     return '$count 条提醒未能排定';
   }
@@ -5579,6 +5661,47 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get wemustWifiOnly => '僅在 Wi-Fi 下自動更新';
+
+  @override
+  String get moodleSyncTitle => '同步 Moodle DDL';
+
+  @override
+  String get moodleSyncDescription => '匯入作業和測驗的截止日期，自動將已繳交的項目標記為完成。';
+
+  @override
+  String get moodleSyncInProgress => '正在同步 Moodle DDL…';
+
+  @override
+  String moodleSyncSummary(int total, int added, int updated, int completed) {
+    return 'Moodle DDL · 共 $total 項 · 新增 $added · 更新 $updated · 完成 $completed';
+  }
+
+  @override
+  String get moodleSyncLatest => 'Moodle DDL 已是最新';
+
+  @override
+  String moodleLastSynced(String date) {
+    return '上次同步 $date';
+  }
+
+  @override
+  String get moodleSyncFailed => '無法同步 Moodle DDL，請稍後再試。';
+
+  @override
+  String get moodleSyncNetworkError => '無法連線至 Moodle，請檢查網路後再試。';
+
+  @override
+  String get moodleSyncSessionExpired => 'Moodle 登入已逾時，請重新登入。';
+
+  @override
+  String moodleSyncAuthError(String reason) {
+    return 'Moodle 登入失敗。$reason';
+  }
+
+  @override
+  String wemustMoodleCombinedResult(String timetable, String moodle) {
+    return '$timetable\n$moodle';
+  }
 
   @override
   String resyncPartialFailed(int count) {

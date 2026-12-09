@@ -14,6 +14,7 @@ import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/navigation_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -44,17 +45,37 @@ WemustSyncSummary _summary({int added = 0, int updated = 0, int removed = 0}) =>
       syncedAt: _date,
     );
 
+final _moodleSummary = MoodleSyncSummary(
+  total: 8,
+  added: 2,
+  updated: 1,
+  completed: 3,
+  syncedAt: _date,
+);
+
+String _moodleSummaryText(AppLocalizations l10n) => l10n.moodleSyncSummary(
+  _moodleSummary.total,
+  _moodleSummary.added,
+  _moodleSummary.updated,
+  _moodleSummary.completed,
+);
+
 class _FakeWemustNotifier extends WemustSyncNotifier {
   _FakeWemustNotifier({this.signedIn = true, this.pauseReason});
 
+  final _settingsService = SettingsService();
   final bool signedIn;
   final String? pauseReason;
   WemustClientException? loginError;
+  WemustClientException? moodleError;
   Completer<void>? loginGate;
+  Completer<void>? moodleGate;
   Completer<void>? updateGate;
   WemustSyncSummary nextSummary = _summary();
+  MoodleSyncSummary? nextMoodleSummary;
   int reminderFailures = 0;
   int loginCalls = 0;
+  int moodleSyncCalls = 0;
   int updateCalls = 0;
   int signOutCalls = 0;
   String? submittedUsername;
@@ -64,16 +85,19 @@ class _FakeWemustNotifier extends WemustSyncNotifier {
   WemustSyncSettings get settings => state.requireValue.settings;
 
   @override
-  Future<WemustSyncState> build() async => WemustSyncState(
-    isSignedIn: signedIn,
-    settings: WemustSyncSettings(
-      availableTerms: const ['2609', '2602'],
-      studentName: signedIn ? _studentName : null,
-      studentNo: signedIn ? _studentNo : null,
-      lastCheckedAt: signedIn ? _date : null,
-      autoUpdatePausedReason: pauseReason,
-    ),
-  );
+  Future<WemustSyncState> build() async {
+    final saved = await _settingsService.loadWemustSyncSettings();
+    return WemustSyncState(
+      isSignedIn: signedIn,
+      settings: saved.copyWith(
+        availableTerms: const ['2609', '2602'],
+        studentName: signedIn ? _studentName : null,
+        studentNo: signedIn ? _studentNo : null,
+        lastCheckedAt: signedIn ? _date : null,
+        autoUpdatePausedReason: pauseReason,
+      ),
+    );
+  }
 
   @override
   Future<void> signInAndImport({
@@ -127,19 +151,58 @@ class _FakeWemustNotifier extends WemustSyncNotifier {
       WemustSyncState(settings: settings, isSignedIn: true, isSyncing: true),
     );
     await updateGate?.future;
+    final moodleResult = settings.moodleSyncEnabled ? nextMoodleSummary : null;
+    final moodleFailure = settings.moodleSyncEnabled ? moodleError : null;
     state = AsyncData(
       WemustSyncState(
         isSignedIn: true,
         reminderFailures: reminderFailures,
+        moodleLastError: moodleFailure,
+        moodleLastErrorWasManual: manual && moodleFailure != null,
         settings: settings.copyWith(
           lastCheckedAt: _date,
           lastUpdatedAt: nextSummary.hasChanges
               ? _date
               : settings.lastUpdatedAt,
           lastSummary: nextSummary,
+          moodleLastCheckedAt: moodleResult != null || moodleFailure != null
+              ? _date.add(Duration(seconds: updateCalls))
+              : settings.moodleLastCheckedAt,
+          moodleLastSummary: moodleFailure == null && moodleResult != null
+              ? moodleResult
+              : settings.moodleLastSummary,
         ),
       ),
     );
+  }
+
+  @override
+  Future<void> syncMoodleOnly({bool manual = true}) async {
+    moodleSyncCalls++;
+    final before = settings;
+    state = AsyncData(
+      WemustSyncState(
+        settings: before,
+        isSignedIn: true,
+        isMoodleSyncing: true,
+      ),
+    );
+    await moodleGate?.future;
+    final failure = moodleError;
+    state = AsyncData(
+      WemustSyncState(
+        isSignedIn: true,
+        moodleLastError: failure,
+        moodleLastErrorWasManual: manual && failure != null,
+        settings: before.copyWith(
+          moodleLastCheckedAt: _date.add(Duration(seconds: moodleSyncCalls)),
+          moodleLastSummary: failure == null
+              ? nextMoodleSummary ?? _moodleSummary
+              : before.moodleLastSummary,
+        ),
+      ),
+    );
+    if (failure != null) throw failure;
   }
 
   @override
@@ -147,11 +210,15 @@ class _FakeWemustNotifier extends WemustSyncNotifier {
     WemustSyncSettings Function(WemustSyncSettings) update,
   ) async {
     final before = state.requireValue;
+    final updated = update(before.settings);
+    await _settingsService.saveWemustSyncSettings(updated);
     state = AsyncData(
       WemustSyncState(
-        settings: update(before.settings),
+        settings: updated,
         isSignedIn: before.isSignedIn,
         lastError: before.lastError,
+        moodleLastError: before.moodleLastError,
+        moodleLastErrorWasManual: before.moodleLastErrorWasManual,
       ),
     );
   }
@@ -384,6 +451,130 @@ void main() {
     },
   );
 
+  testWidgets('Moodle toggle persists and hides the independent action', (
+    tester,
+  ) async {
+    final notifier = _FakeWemustNotifier();
+    await _pump(tester, notifier);
+    final toggle = _control('moodle-toggle');
+    final storedSettings = SettingsService();
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(_control('moodle-sync'), findsOneWidget);
+
+    await _tap(tester, toggle);
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(
+      (await storedSettings.loadWemustSyncSettings()).moodleSyncEnabled,
+      isFalse,
+    );
+    expect(_control('moodle-sync'), findsNothing);
+
+    await _tap(tester, toggle);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(
+      (await storedSettings.loadWemustSyncSettings()).moodleSyncEnabled,
+      isTrue,
+    );
+    expect(_control('moodle-sync'), findsOneWidget);
+  });
+
+  testWidgets('320dp Moodle-only sync prevents repeat taps and shows totals', (
+    tester,
+  ) async {
+    final notifier = _FakeWemustNotifier();
+    await _pump(
+      tester,
+      notifier,
+      size: const Size(320, 640),
+      textScale: 1.6,
+      reducedMotion: true,
+      wallpaper: true,
+    );
+    final sync = _control('moodle-sync');
+    await tester.ensureVisible(sync);
+    await tester.pumpAndSettle();
+    final gate = notifier.moodleGate = Completer<void>();
+    await tester.tap(sync);
+    await tester.pump();
+
+    final progress = find.descendant(
+      of: sync,
+      matching: find.byType(CircularProgressIndicator),
+    );
+    expect(tester.widget<ButtonStyleButton>(sync).onPressed, isNull);
+    expect(tester.getSize(progress), const Size.square(16));
+    expect(tester.widget<CircularProgressIndicator>(progress).value, isNotNull);
+    await tester.tap(sync, warnIfMissed: false);
+    await tester.pump();
+    expect(notifier.moodleSyncCalls, 1);
+    expect(notifier.updateCalls, 0);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<ButtonStyleButton>(sync).onPressed, isNotNull);
+    expect(_snackText(_moodleSummaryText(_l10n)), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('combined update distinguishes Moodle success and failure', (
+    tester,
+  ) async {
+    final notifier = _FakeWemustNotifier()
+      ..nextSummary = _summary(added: 2)
+      ..nextMoodleSummary = _moodleSummary;
+    await _pump(
+      tester,
+      notifier,
+      size: const Size(320, 640),
+      textScale: 1.5,
+      reducedMotion: true,
+    );
+    final update = _control('update');
+    await _tap(tester, update);
+    expect(_snackText(_l10n.wemustChanges(2, 0, 0)), findsOneWidget);
+    expect(_snackText(_moodleSummaryText(_l10n)), findsOneWidget);
+
+    ScaffoldMessenger.of(
+      tester.element(find.byType(WemustImportCard)),
+    ).removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+    notifier
+      ..nextSummary = _summary(updated: 1)
+      ..moodleError = const WemustClientException(
+        WemustAuthErrorCode.networkError,
+        'Raw Moodle error details',
+      );
+    await _tap(tester, update);
+
+    expect(_snackText(_l10n.wemustChanges(0, 1, 0)), findsOneWidget);
+    expect(_snackText(_l10n.moodleSyncNetworkError), findsOneWidget);
+    expect(_snackText(_moodleSummaryText(_l10n)), findsNothing);
+    expect(find.text(_l10n.moodleSyncNetworkError), findsOneWidget);
+    expect(find.textContaining('Raw Moodle error details'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('standalone Moodle authentication error offers sign in again', (
+    tester,
+  ) async {
+    final notifier = _FakeWemustNotifier()
+      ..moodleError = const WemustClientException(
+        WemustAuthErrorCode.tokenExpired,
+        'Raw Moodle error details',
+      );
+    await _pump(tester, notifier);
+    await _tap(tester, _control('moodle-sync'));
+    expect(find.text(_l10n.moodleSyncSessionExpired), findsWidgets);
+    final relogin = _control('moodle-relogin');
+    expect(relogin, findsOneWidget);
+    await _tap(tester, relogin);
+    expect(find.text(_l10n.wemustSignInTitle), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(_editor('username')).controller.text,
+      _studentNo,
+    );
+  });
+
   testWidgets(
     'view schedule returns from a secondary ImportPage to the shell',
     (tester) async {
@@ -541,6 +732,12 @@ void main() {
         tester.getSize(_control('update')).width,
         tester.getSize(_control('switch-account')).width,
       );
+      final scrollable = find
+          .descendant(
+            of: find.byType(ImportPage),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       if (narrow) {
         expect(find.byType(BackButton), findsOneWidget);
         final card = find.descendant(
@@ -552,6 +749,11 @@ void main() {
           find.descendant(of: card, matching: find.byType(Material)).first,
         );
         expect(material.color?.a, closeTo(.6, .001));
+        await tester.scrollUntilVisible(
+          _control('auto-update').hitTestable(),
+          150,
+          scrollable: scrollable,
+        );
       }
       await _tap(tester, _control('auto-update'));
       await tester.ensureVisible(_control('interval'));
@@ -564,12 +766,6 @@ void main() {
       }
       expect(tester.takeException(), isNull);
 
-      final scrollable = find
-          .descendant(
-            of: find.byType(ImportPage),
-            matching: find.byType(Scrollable),
-          )
-          .first;
       await tester.scrollUntilVisible(
         find.text(l10n.wemustLocalSection),
         150,

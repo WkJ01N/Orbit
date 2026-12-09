@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/navigation_providers.dart';
@@ -19,11 +20,13 @@ class WemustImportCard extends ConsumerStatefulWidget {
 class _WemustImportCardState extends ConsumerState<WemustImportCard> {
   bool _expanded = false;
   bool _updating = false;
+  bool _moodleUpdating = false;
   bool _accountAction = false;
   WemustAuthErrorCode? _manualError;
 
   Future<void> _signIn({String? studentNo}) async {
-    if (_accountAction || _updating) return;
+    final previous = ref.read(wemustSyncProvider).valueOrNull;
+    if (_accountAction || _syncing(previous)) return;
     setState(() => _accountAction = true);
     try {
       final result = await showDialog<WemustSyncState>(
@@ -35,16 +38,15 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
       );
       if (!mounted || result == null) return;
       _manualError = null;
-      _showResult(result);
+      _showResult(result, previous: previous);
     } finally {
       if (mounted) setState(() => _accountAction = false);
     }
   }
 
   Future<void> _update() async {
-    if (_updating || _accountAction) return;
     final previous = ref.read(wemustSyncProvider).valueOrNull;
-    if (previous == null || previous.isSyncing) return;
+    if (_accountAction || previous == null || _syncing(previous)) return;
     setState(() {
       _updating = true;
       _manualError = null;
@@ -58,7 +60,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
             result.settings.lastSummary,
             previous.settings.lastSummary,
           )) {
-        _showResult(result);
+        _showResult(result, previous: previous);
       }
     } catch (error) {
       if (mounted) _manualError = _errorCode(error);
@@ -67,8 +69,54 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     }
   }
 
+  Future<void> _syncMoodle() async {
+    final previous = ref.read(wemustSyncProvider).valueOrNull;
+    if (previous == null ||
+        !previous.isSignedIn ||
+        !previous.settings.moodleSyncEnabled ||
+        _accountAction ||
+        _syncing(previous)) {
+      return;
+    }
+    setState(() => _moodleUpdating = true);
+    try {
+      await ref.read(wemustSyncProvider.notifier).syncMoodleOnly(manual: true);
+      if (!mounted) return;
+      final result = ref.read(wemustSyncProvider).valueOrNull;
+      if (result == null || !result.isSignedIn) return;
+      final l = AppLocalizations.of(context)!;
+      final message = _moodleFeedback(l, result, previous);
+      if (message != null) {
+        ScaffoldMessenger.of(context).showAppSnackBar(
+          SnackBar(
+            content: Text(
+              _withReminderFailures(l, message, result.reminderFailures),
+            ),
+          ),
+          isError: result.moodleLastError != null,
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final l = AppLocalizations.of(context)!;
+      final failure = ref.read(wemustSyncProvider).valueOrNull?.moodleLastError;
+      ScaffoldMessenger.of(context).showAppSnackBar(
+        SnackBar(
+          content: Text(
+            moodleSyncErrorMessage(l, failure?.code ?? _errorCode(error)),
+          ),
+        ),
+        isError: true,
+      );
+    } finally {
+      if (mounted) setState(() => _moodleUpdating = false);
+    }
+  }
+
   Future<void> _signOut() async {
-    if (_updating || _accountAction) return;
+    if (_accountAction || _syncing(ref.read(wemustSyncProvider).valueOrNull)) {
+      return;
+    }
     setState(() => _accountAction = true);
     try {
       final confirmed = await showDialog<bool>(
@@ -130,17 +178,29 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     isError: true,
   );
 
-  void _showResult(WemustSyncState result) {
+  bool _syncing(WemustSyncState? state) =>
+      _updating ||
+      _moodleUpdating ||
+      state?.isSyncing == true ||
+      state?.isMoodleSyncing == true;
+
+  void _showResult(
+    WemustSyncState result, {
+    required WemustSyncState? previous,
+  }) {
     final summary = result.settings.lastSummary;
     if (summary == null) return;
     final l = AppLocalizations.of(context)!;
     final changes = _changes(l, summary);
-    final message = result.reminderFailures > 0
-        ? '$changes ${l.resyncPartialFailed(result.reminderFailures)}'
-        : changes;
+    final moodle = _moodleFeedback(l, result, previous);
+    final message = moodle == null
+        ? changes
+        : l.wemustMoodleCombinedResult(changes, moodle);
     ScaffoldMessenger.of(context).showAppSnackBar(
       SnackBar(
-        content: Text(message),
+        content: Text(
+          _withReminderFailures(l, message, result.reminderFailures),
+        ),
         action: SnackBarAction(
           label: l.importViewGrid,
           onPressed: () {
@@ -220,7 +280,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     final l = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
     final settings = current.settings;
-    final busy = _updating || current.isSyncing;
+    final busy = _syncing(current);
     final enabled = !busy && !_accountAction;
     final failure =
         _pausedCode(settings.autoUpdatePausedReason) ??
@@ -229,6 +289,9 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
             ? current.lastError?.code
             : null);
     final needsSignIn = _needsSignIn(failure);
+    final moodleFailure = current.moodleLastError?.code;
+    final moodleErrorInAccountNotice =
+        moodleFailure != null && moodleFailure == failure && needsSignIn;
     final (status, badgeColor, badgeText) = switch ((busy, needsSignIn)) {
       (true, _) => (
         l.wemustUpdating,
@@ -340,7 +403,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                 children: [
                   FilledButton.icon(
                     key: const Key('wemust-update'),
-                    icon: busy
+                    icon: _updating || current.isSyncing
                         ? const _BusyIndicator()
                         : const Icon(Icons.sync_rounded),
                     onPressed: enabled ? _update : null,
@@ -372,8 +435,99 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
           ),
         ),
         const Divider(height: 1),
+        _moodleSettings(
+          context,
+          settings,
+          enabled: enabled,
+          busy: _moodleUpdating || current.isMoodleSyncing,
+          failure: moodleErrorInAccountNotice ? null : moodleFailure,
+        ),
+        const Divider(height: 1),
         _autoSettings(context, settings, enabled: enabled),
       ],
+    );
+  }
+
+  Widget _moodleSettings(
+    BuildContext context,
+    WemustSyncSettings settings, {
+    required bool enabled,
+    required bool busy,
+    required WemustAuthErrorCode? failure,
+  }) {
+    final l = AppLocalizations.of(context)!;
+    final summary = settings.moodleLastSummary;
+    final syncedAt = summary?.syncedAt ?? settings.moodleLastUpdatedAt;
+    final details = summary != null && summary.hasChanges
+        ? moodleSyncResultMessage(l, summary)
+        : syncedAt != null
+        ? l.moodleLastSynced(_dateLabel(context, syncedAt))
+        : null;
+    final needsSignIn = _needsSignIn(failure);
+    final actionLabel = busy ? l.moodleSyncInProgress : l.moodleSyncTitle;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile(
+            key: const Key('wemust-moodle-toggle'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(l.moodleSyncTitle),
+            subtitle: Text(l.moodleSyncDescription),
+            value: settings.moodleSyncEnabled,
+            onChanged: enabled
+                ? (value) => _save((s) => s.copyWith(moodleSyncEnabled: value))
+                : null,
+          ),
+          if (settings.moodleSyncEnabled) ...[
+            if (details != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(details, style: _secondaryStyle(context)),
+              ),
+            _NoticeTransition(
+              child: failure == null
+                  ? null
+                  : Padding(
+                      key: ValueKey(failure),
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: _Notice(
+                        message: moodleSyncErrorMessage(l, failure),
+                        warning: needsSignIn,
+                        action: needsSignIn
+                            ? TextButton(
+                                key: const Key('wemust-moodle-relogin'),
+                                onPressed: enabled
+                                    ? () =>
+                                          _signIn(studentNo: settings.studentNo)
+                                    : null,
+                                child: Text(l.wemustRelogin),
+                              )
+                            : null,
+                      ),
+                    ),
+            ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Tooltip(
+                message: actionLabel,
+                excludeFromSemantics: true,
+                child: TextButton.icon(
+                  key: const Key('wemust-moodle-sync'),
+                  onPressed: enabled ? _syncMoodle : null,
+                  icon: busy
+                      ? const _BusyIndicator()
+                      : const Icon(Icons.cloud_sync_outlined),
+                  label: Text(actionLabel, textAlign: TextAlign.center),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ),
     );
   }
 
@@ -725,7 +879,9 @@ class _WemustLoginDialogState extends ConsumerState<_WemustLoginDialog> {
     }
 
     final previous = ref.read(wemustSyncProvider).valueOrNull;
-    if (previous?.isSyncing == true) return;
+    if (previous?.isSyncing == true || previous?.isMoodleSyncing == true) {
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() {
       _submitting = true;
@@ -928,6 +1084,35 @@ String _changes(AppLocalizations l, WemustSyncSummary summary) =>
     summary.hasChanges
     ? l.wemustChanges(summary.added, summary.updated, summary.removed)
     : l.wemustLatest;
+
+String? _moodleFeedback(
+  AppLocalizations l,
+  WemustSyncState result,
+  WemustSyncState? previous,
+) {
+  final settings = result.settings;
+  if (!settings.moodleSyncEnabled) return null;
+  if (settings.moodleLastCheckedAt == previous?.settings.moodleLastCheckedAt &&
+      identical(
+        settings.moodleLastSummary,
+        previous?.settings.moodleLastSummary,
+      ) &&
+      identical(result.moodleLastError, previous?.moodleLastError)) {
+    return null;
+  }
+  final failure = result.moodleLastError;
+  if (failure != null) return moodleSyncErrorMessage(l, failure.code);
+  final summary = settings.moodleLastSummary;
+  return summary == null ? null : moodleSyncResultMessage(l, summary);
+}
+
+String _withReminderFailures(
+  AppLocalizations l,
+  String message,
+  int reminderFailures,
+) => reminderFailures > 0
+    ? '$message ${l.resyncPartialFailed(reminderFailures)}'
+    : message;
 
 WemustAuthErrorCode _errorCode(Object error) => error is WemustClientException
     ? error.code

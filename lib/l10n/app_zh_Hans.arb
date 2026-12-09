@@ -218,6 +218,17 @@
   "wemustAnyNetwork": "Wi-Fi 与流量",
   "wemustAutoUpdateDescription": "{interval} · {network}",
   "wemustWifiOnly": "仅在 Wi-Fi 下自动更新",
+  "moodleSyncTitle": "同步 Moodle DDL",
+  "moodleSyncDescription": "导入作业和测验的截止日期，自动将已提交的项目标记为完成。",
+  "moodleSyncInProgress": "正在同步 Moodle DDL…",
+  "moodleSyncSummary": "Moodle DDL · 共 {total} 项 · 新增 {added} · 更新 {updated} · 完成 {completed}",
+  "moodleSyncLatest": "Moodle DDL 已是最新",
+  "moodleLastSynced": "上次同步 {date}",
+  "moodleSyncFailed": "无法同步 Moodle DDL，请稍后重试。",
+  "moodleSyncNetworkError": "无法连接 Moodle，请检查网络后重试。",
+  "moodleSyncSessionExpired": "Moodle 登录已过期，请重新登录。",
+  "moodleSyncAuthError": "Moodle 登录失败。{reason}",
+  "wemustMoodleCombinedResult": "{timetable}\n{moodle}",
   "resyncPartialFailed": "{count} 条提醒未能排定",
   "@resyncPartialFailed": {
     "placeholders": {

@@ -218,6 +218,17 @@
   "wemustAnyNetwork": "Wi-Fi 與流動數據",
   "wemustAutoUpdateDescription": "{interval} · {network}",
   "wemustWifiOnly": "僅在 Wi-Fi 下自動更新",
+  "moodleSyncTitle": "同步 Moodle DDL",
+  "moodleSyncDescription": "匯入作業及測驗的截止日期，自動將已提交的項目標記為完成。",
+  "moodleSyncInProgress": "正在同步 Moodle DDL…",
+  "moodleSyncSummary": "Moodle DDL · 共 {total} 項 · 新增 {added} · 更新 {updated} · 完成 {completed}",
+  "moodleSyncLatest": "Moodle DDL 已是最新",
+  "moodleLastSynced": "上次同步 {date}",
+  "moodleSyncFailed": "未能同步 Moodle DDL，請稍後再試。",
+  "moodleSyncNetworkError": "無法連線至 Moodle，請檢查網絡後再試。",
+  "moodleSyncSessionExpired": "Moodle 登入已逾時，請重新登入。",
+  "moodleSyncAuthError": "未能登入 Moodle。{reason}",
+  "wemustMoodleCombinedResult": "{timetable}\n{moodle}",
   "resyncPartialFailed": "{count} 條提醒未能排定",
   "@resyncPartialFailed": {
     "placeholders": {

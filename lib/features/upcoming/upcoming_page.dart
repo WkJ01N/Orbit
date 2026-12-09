@@ -20,6 +20,7 @@ import 'package:orbit/core/widgets/section_header.dart';
 import 'package:orbit/core/widgets/skeleton_box.dart';
 import 'package:orbit/features/search/session_search_page.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
+import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
 import 'package:orbit/features/session/session_action_menu.dart';
 import 'package:orbit/features/session/session_add_action.dart';
 import 'package:orbit/features/session/session_countdown.dart';
@@ -32,7 +33,9 @@ import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/deadline_text.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/course_color_utils.dart';
+import 'package:orbit/services/wemust_timetable_client.dart';
 
 enum SessionGroupKind { today, tomorrow, thisWeek, later }
 
@@ -47,6 +50,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
   List<CourseSession>? _lastSessions;
   List<Deadline> _lastDeadlines = [];
   Future<void>? _refreshing;
+  bool _syncingMoodle = false;
   Timer? _entryRefresh;
   List<CourseSession>? _groupSource;
   List<_SessionGroup> _groups = const [];
@@ -90,6 +94,53 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     }
   }
 
+  Future<void> _syncMoodle() async {
+    final before = ref.read(wemustSyncProvider).valueOrNull;
+    if (_syncingMoodle ||
+        before == null ||
+        !before.isSignedIn ||
+        !before.settings.moodleSyncEnabled ||
+        before.isSyncing ||
+        before.isMoodleSyncing) {
+      return;
+    }
+
+    setState(() => _syncingMoodle = true);
+    WemustAuthErrorCode? errorCode;
+    try {
+      await ref.read(wemustSyncProvider.notifier).syncMoodleOnly(manual: true);
+    } on WemustClientException catch (error) {
+      errorCode = error.code;
+    } catch (_) {
+      errorCode = WemustAuthErrorCode.unexpectedResponse;
+    } finally {
+      if (mounted) setState(() => _syncingMoodle = false);
+    }
+    if (!mounted) return;
+
+    final after = ref.read(wemustSyncProvider).valueOrNull;
+    final failure = after?.moodleLastError;
+    if (failure != null && !identical(failure, before.moodleLastError)) {
+      errorCode = failure.code;
+    }
+    final summary = after?.settings.moodleLastSummary;
+    final l10n = AppLocalizations.of(context)!;
+    final String message;
+    if (errorCode != null) {
+      message = moodleSyncErrorMessage(l10n, errorCode);
+    } else if (summary != null &&
+        !identical(summary, before.settings.moodleLastSummary)) {
+      // The notifier refreshes deadlinesProvider before completing the sync.
+      message = moodleSyncResultMessage(l10n, summary);
+    } else {
+      return;
+    }
+    ScaffoldMessenger.of(context).showAppSnackBar(
+      SnackBar(content: PageModule(child: Text(message))),
+      isError: errorCode != null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(appNavIndexProvider, (old, next) {
@@ -107,6 +158,18 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     final l10n = AppLocalizations.of(context)!;
     final upcomingAsync = ref.watch(upcomingSessionsProvider);
     final ddlAsync = ref.watch(deadlinesProvider);
+    final moodleBusy = ref.watch(
+      wemustSyncProvider.select((value) {
+        final sync = value.valueOrNull;
+        if (sync == null ||
+            !sync.isSignedIn ||
+            !sync.settings.moodleSyncEnabled) {
+          return null;
+        }
+        return sync.isSyncing || sync.isMoodleSyncing;
+      }),
+    );
+    final syncingMoodle = _syncingMoodle || moodleBusy == true;
     if (ddlAsync.hasValue && !ddlAsync.hasError) {
       _lastDeadlines = ddlAsync.value!;
     }
@@ -152,8 +215,37 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
                   ),
                 )
               : null,
-          title: PageModule(child: Text(l10n.upcomingTitle)),
+          title: PageModule(
+            child: Text(
+              l10n.upcomingTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           actions: [
+            if (moodleBusy != null)
+              PageModule(
+                child: IconButton(
+                  key: const Key('upcoming-moodle-sync'),
+                  tooltip: syncingMoodle
+                      ? l10n.moodleSyncInProgress
+                      : l10n.moodleSyncTitle,
+                  icon: syncingMoodle
+                      ? ExcludeSemantics(
+                          child: SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              value: MediaQuery.disableAnimationsOf(context)
+                                  ? .7
+                                  : null,
+                            ),
+                          ),
+                        )
+                      : const Icon(Icons.cloud_sync_outlined),
+                  onPressed: syncingMoodle ? null : _syncMoodle,
+                ),
+              ),
             PageModule(
               child: IconButton(
                 tooltip: OrbitFeatureText.of(context).refresh,

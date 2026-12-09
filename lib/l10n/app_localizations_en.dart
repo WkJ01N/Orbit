@@ -735,6 +735,57 @@ class AppLocalizationsEn extends AppLocalizations {
   String get wemustWifiOnly => 'Auto-update on Wi-Fi only';
 
   @override
+  String get moodleSyncTitle => 'Sync Moodle deadlines';
+
+  @override
+  String get moodleSyncDescription =>
+      'Import assignment and quiz deadlines. Mark submitted work complete automatically.';
+
+  @override
+  String get moodleSyncInProgress => 'Syncing Moodle deadlines…';
+
+  @override
+  String moodleSyncSummary(int total, int added, int updated, int completed) {
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: '$total deadlines',
+      one: '1 deadline',
+    );
+    return 'Moodle · $_temp0 · $added added · $updated updated · $completed completed';
+  }
+
+  @override
+  String get moodleSyncLatest => 'Moodle deadlines are up to date';
+
+  @override
+  String moodleLastSynced(String date) {
+    return 'Last synced $date';
+  }
+
+  @override
+  String get moodleSyncFailed =>
+      'Couldn\'t sync Moodle deadlines. Try again later.';
+
+  @override
+  String get moodleSyncNetworkError =>
+      'Couldn\'t reach Moodle. Check your connection and try again.';
+
+  @override
+  String get moodleSyncSessionExpired =>
+      'Your Moodle session expired. Sign in again.';
+
+  @override
+  String moodleSyncAuthError(String reason) {
+    return 'Moodle sign-in failed. $reason';
+  }
+
+  @override
+  String wemustMoodleCombinedResult(String timetable, String moodle) {
+    return '$timetable\n$moodle';
+  }
+
+  @override
   String resyncPartialFailed(int count) {
     return '$count reminder(s) could not be scheduled';
   }

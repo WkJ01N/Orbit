@@ -1408,6 +1408,72 @@ abstract class AppLocalizations {
   /// **'Auto-update on Wi-Fi only'**
   String get wemustWifiOnly;
 
+  /// No description provided for @moodleSyncTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync Moodle deadlines'**
+  String get moodleSyncTitle;
+
+  /// No description provided for @moodleSyncDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Import assignment and quiz deadlines. Mark submitted work complete automatically.'**
+  String get moodleSyncDescription;
+
+  /// No description provided for @moodleSyncInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Syncing Moodle deadlines…'**
+  String get moodleSyncInProgress;
+
+  /// No description provided for @moodleSyncSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Moodle · {total, plural, one{1 deadline} other{{total} deadlines}} · {added} added · {updated} updated · {completed} completed'**
+  String moodleSyncSummary(int total, int added, int updated, int completed);
+
+  /// No description provided for @moodleSyncLatest.
+  ///
+  /// In en, this message translates to:
+  /// **'Moodle deadlines are up to date'**
+  String get moodleSyncLatest;
+
+  /// No description provided for @moodleLastSynced.
+  ///
+  /// In en, this message translates to:
+  /// **'Last synced {date}'**
+  String moodleLastSynced(String date);
+
+  /// No description provided for @moodleSyncFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t sync Moodle deadlines. Try again later.'**
+  String get moodleSyncFailed;
+
+  /// No description provided for @moodleSyncNetworkError.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t reach Moodle. Check your connection and try again.'**
+  String get moodleSyncNetworkError;
+
+  /// No description provided for @moodleSyncSessionExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Moodle session expired. Sign in again.'**
+  String get moodleSyncSessionExpired;
+
+  /// No description provided for @moodleSyncAuthError.
+  ///
+  /// In en, this message translates to:
+  /// **'Moodle sign-in failed. {reason}'**
+  String moodleSyncAuthError(String reason);
+
+  /// No description provided for @wemustMoodleCombinedResult.
+  ///
+  /// In en, this message translates to:
+  /// **'{timetable}\n{moodle}'**
+  String wemustMoodleCombinedResult(String timetable, String moodle);
+
   /// No description provided for @resyncPartialFailed.
   ///
   /// In en, this message translates to:
