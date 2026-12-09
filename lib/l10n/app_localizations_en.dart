@@ -1121,6 +1121,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionColorShort => 'Color';
 
   @override
+  String get sessionAppearance => 'Color & icon';
+
+  @override
+  String get courseAppearanceIconTab => 'Icon';
+
+  @override
+  String get courseAppearanceReset => 'Restore default';
+
+  @override
+  String get courseAppearanceSaveFailed =>
+      'Couldn’t save course appearance. Try again.';
+
+  @override
+  String sessionDurationMinutes(int minutes) {
+    return '$minutes min';
+  }
+
+  @override
   String get actionApply => 'Apply';
 
   @override
@@ -2627,4 +2645,112 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get androidReminderDiagnosticsEmpty =>
       'No native reminder events recorded yet.';
+
+  @override
+  String get courseIconSchool => 'School';
+
+  @override
+  String get courseIconCalculate => 'Calculation';
+
+  @override
+  String get courseIconFunctions => 'Mathematics';
+
+  @override
+  String get courseIconCode => 'Programming';
+
+  @override
+  String get courseIconTerminal => 'Terminal';
+
+  @override
+  String get courseIconMemory => 'Computer hardware';
+
+  @override
+  String get courseIconScience => 'Lab science';
+
+  @override
+  String get courseIconBiotech => 'Biotechnology';
+
+  @override
+  String get courseIconArchitecture => 'Architecture';
+
+  @override
+  String get courseIconRocketLaunch => 'Aerospace';
+
+  @override
+  String get courseIconAnalytics => 'Data analysis';
+
+  @override
+  String get courseIconLaptopMac => 'Laptop';
+
+  @override
+  String get courseIconBuild => 'Engineering';
+
+  @override
+  String get courseIconMenuBook => 'Textbook';
+
+  @override
+  String get courseIconAutoStories => 'Literature';
+
+  @override
+  String get courseIconTranslate => 'Languages';
+
+  @override
+  String get courseIconHistoryEdu => 'History';
+
+  @override
+  String get courseIconEditNote => 'Writing';
+
+  @override
+  String get courseIconPsychology => 'Psychology';
+
+  @override
+  String get courseIconPublic => 'Global studies';
+
+  @override
+  String get courseIconGavel => 'Law';
+
+  @override
+  String get courseIconAccountBalance => 'Institutions';
+
+  @override
+  String get courseIconLightbulb => 'Ideas';
+
+  @override
+  String get courseIconPalette => 'Art';
+
+  @override
+  String get courseIconMusicNote => 'Music';
+
+  @override
+  String get courseIconCameraAlt => 'Photography';
+
+  @override
+  String get courseIconVideocam => 'Video';
+
+  @override
+  String get courseIconMic => 'Speaking';
+
+  @override
+  String get courseIconSportsBasketball => 'Basketball';
+
+  @override
+  String get courseIconFitnessCenter => 'Fitness';
+
+  @override
+  String get courseIconMedicalServices => 'Medicine';
+
+  @override
+  String get courseIconEco => 'Environment';
+
+  @override
+  String get courseIconGroups => 'Group work';
+
+  @override
+  String get courseIconCampaign => 'Announcements';
+
+  @override
+  String get courseIconQuiz => 'Quiz';
+
+  @override
+  String get courseIconStar => 'Favorite';
 }

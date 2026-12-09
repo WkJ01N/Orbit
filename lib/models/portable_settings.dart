@@ -7,6 +7,7 @@ import 'package:orbit/models/custom_reminder_rule.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
+import 'package:orbit/models/course_icon_catalog.dart';
 
 class PortableSettings {
   const PortableSettings({
@@ -20,6 +21,7 @@ class PortableSettings {
     required this.reminders,
     required this.scheduleDisplay,
     required this.courseColorOverrides,
+    Map<String, String>? courseIconOverrides,
     this.colorScheme = 'original',
     this.automaticCourseColorIds = const {},
     this.multicolor,
@@ -30,7 +32,8 @@ class PortableSettings {
     this.sourcePlatform,
     this.backgrounds,
     this.typography,
-  });
+  }) : courseIconOverrides = courseIconOverrides ?? const {},
+       hasCourseIconOverrides = courseIconOverrides != null;
 
   final Map<String, dynamic> localPreferences;
   final String? sourcePlatform;
@@ -52,6 +55,18 @@ class PortableSettings {
   final ReminderSettings reminders;
   final ScheduleDisplaySettings scheduleDisplay;
   final Map<String, int> courseColorOverrides;
+  final Map<String, String> courseIconOverrides;
+  final bool hasCourseIconOverrides;
+
+  static Map<String, String> parseCourseIconOverrides(Object? value) => {
+    if (value is Map)
+      for (final MapEntry(:key, :value) in value.entries)
+        if (key is String &&
+            key.trim().isNotEmpty &&
+            value is String &&
+            isValidCourseIconId(value))
+          key.trim(): value,
+  };
 
   /// Merge collections by ID, keeping unrelated local templates and rules.
   /// Scalar settings and matching IDs use the values selected from the backup.
@@ -90,6 +105,12 @@ class PortableSettings {
       ...local.courseColorOverrides,
       ...courseColorOverrides,
     };
+    if (hasCourseIconOverrides || local.hasCourseIconOverrides) {
+      data['courseIconOverrides'] = {
+        ...local.courseIconOverrides,
+        ...courseIconOverrides,
+      };
+    }
     data['automaticCourseColorIds'] = {
       ...local.automaticCourseColorIds,
       ...automaticCourseColorIds,
@@ -119,6 +140,7 @@ class PortableSettings {
     reminders: value,
     scheduleDisplay: scheduleDisplay,
     courseColorOverrides: courseColorOverrides,
+    courseIconOverrides: hasCourseIconOverrides ? courseIconOverrides : null,
     importConfiguration: importConfiguration,
     autoSyncSettings: autoSyncSettings,
     archive: archive,
@@ -162,6 +184,8 @@ class PortableSettings {
           ),
     },
     'courseColorOverrides': courseColorOverrides,
+    if (hasCourseIconOverrides)
+      'courseIconOverrides': parseCourseIconOverrides(courseIconOverrides),
   };
 
   factory PortableSettings.fromJson(Map<String, dynamic> json) {
@@ -283,6 +307,9 @@ class PortableSettings {
       courseColorOverrides: colors.map(
         (key, value) => MapEntry(key, value as int),
       ),
+      courseIconOverrides: json['courseIconOverrides'] is Map
+          ? parseCourseIconOverrides(json['courseIconOverrides'])
+          : null,
     );
   }
 

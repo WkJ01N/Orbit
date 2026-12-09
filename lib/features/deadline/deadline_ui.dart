@@ -1,4 +1,6 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/widgets/accent_card.dart';
+import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/services/course_catalog.dart';
 import 'package:orbit/features/session/course_history_list.dart';
 import 'package:orbit/models/deadline_strong_text.dart';
@@ -95,6 +97,192 @@ class DeadlineListTile extends StatelessWidget {
     );
   }
 }
+
+/// Matches the course association stored by the deadline editor and Moodle.
+String deadlineCourseKey(CourseSession session) =>
+    '${session.semester}|${session.courseCode}|${session.courseName}';
+
+class DeadlineCard extends ConsumerStatefulWidget {
+  const DeadlineCard({
+    super.key,
+    required this.deadline,
+    required this.now,
+    this.courseAccent,
+  });
+
+  final Deadline deadline;
+  final DateTime now;
+  final Color? courseAccent;
+
+  @override
+  ConsumerState<DeadlineCard> createState() => _DeadlineCardState();
+}
+
+class _DeadlineCardState extends ConsumerState<DeadlineCard> {
+  bool? _pendingCompleted;
+
+  Future<void> _toggleCompletion() async {
+    if (_pendingCompleted != null) return;
+    final deadline = widget.deadline;
+    final database = ref.read(appDatabaseProvider);
+    final refresh = ref.read(deadlinesRefreshProvider.notifier);
+    final reminders = ref.read(reminderSettingsProvider.notifier);
+    final now = ref.read(currentTimeClockProvider)();
+    setState(() => _pendingCompleted = !deadline.completed);
+    try {
+      final latest = await database.getDeadlineById(deadline.id);
+      if (latest != null && latest.completed == deadline.completed) {
+        await database.saveDeadline(_toggleDeadlineCompletion(latest, now));
+        if (refresh.mounted) reminders.scheduleResync();
+      }
+      if (refresh.mounted) refresh.state++;
+      if (mounted) await ref.read(deadlinesProvider.future);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showAppSnackBar(
+          SnackBar(content: Text(DeadlineText.of(context).saveFailed)),
+          isError: true,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _pendingCompleted = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final deadline = widget.deadline;
+    final completed = _pendingCompleted ?? deadline.completed;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final text = DeadlineText.of(context);
+    final remaining = deadline.dueAt.difference(widget.now);
+    final overdue = !completed && remaining <= Duration.zero;
+    final dueSoon =
+        !completed && !overdue && remaining <= const Duration(days: 1);
+    final (label, background, foreground) = completed
+        ? (
+            text.completed,
+            colors.secondaryContainer,
+            colors.onSecondaryContainer,
+          )
+        : overdue
+        ? (text.overdue, colors.errorContainer, colors.onErrorContainer)
+        : dueSoon
+        ? (
+            text.timeLeft(remaining),
+            colors.tertiaryContainer,
+            colors.onTertiaryContainer,
+          )
+        : (
+            text.timeLeft(remaining),
+            colors.surfaceContainerHighest,
+            colors.onSurfaceVariant,
+          );
+    final accent =
+        widget.courseAccent ??
+        (completed
+            ? colors.outline
+            : overdue
+            ? colors.error
+            : dueSoon
+            ? colors.tertiary
+            : colors.primary);
+    final tooltip = completed ? text.reopen : text.complete;
+    return AccentCard(
+      key: Key('deadline-${deadline.id}'),
+      accent: accent,
+      onTap: _pendingCompleted == null
+          ? () => showDeadlineDetails(context, deadline)
+          : null,
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  deadline.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: completed ? colors.onSurfaceVariant : null,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${deadline.subject} · ${_dateTime(context, deadline.dueAt)}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    DecoratedBox(
+                      key: Key('deadline-status-${deadline.id}'),
+                      decoration: ShapeDecoration(
+                        color: background,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        child: Text(
+                          label,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: foreground,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (deadline.hasStrongReminder)
+                      Tooltip(
+                        message: DeadlineStrongText.of(context).strong,
+                        child: Icon(
+                          Icons.notifications_active_outlined,
+                          size: 18,
+                          color: colors.primary,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            key: Key('deadline-toggle-${deadline.id}'),
+            tooltip: tooltip,
+            onPressed: _pendingCompleted == null ? _toggleCompletion : null,
+            icon: AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              child: Icon(
+                completed ? Icons.check_circle : Icons.radio_button_unchecked,
+                key: ValueKey(completed),
+                color: completed ? colors.primary : colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Deadline _toggleDeadlineCompletion(Deadline deadline, DateTime now) =>
+    deadline.copyWith(
+      completedAt: deadline.completed ? null : now,
+      clearCompleted: deadline.completed,
+      clearArchived: deadline.completed,
+    );
 
 String _dateTime(BuildContext context, DateTime value) => DateFormat.yMd(
   Localizations.localeOf(context).toString(),
@@ -553,9 +741,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
     for (final session in sessions.where(
       (s) => !s.isExam && s.deletedAt == null,
     )) {
-      final key =
-          '${session.semester}|${session.courseCode}|${session.courseName}';
-      courses[key] = session.courseName;
+      courses[deadlineCourseKey(session)] = session.courseName;
     }
     final selected = courses.containsKey(_courseKey) ? _courseKey : '';
     return AlertDialog(
@@ -989,10 +1175,9 @@ class _DeadlineDetails extends ConsumerWidget {
         ),
         FilledButton(
           onPressed: () => change(
-            deadline.copyWith(
-              completedAt: deadline.completed ? null : DateTime.now(),
-              clearCompleted: deadline.completed,
-              clearArchived: deadline.completed,
+            _toggleDeadlineCompletion(
+              deadline,
+              ref.read(currentTimeClockProvider)(),
             ),
           ),
           child: Text(deadline.completed ? text.reopen : text.complete),

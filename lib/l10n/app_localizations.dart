@@ -2047,6 +2047,36 @@ abstract class AppLocalizations {
   /// **'Color'**
   String get sessionColorShort;
 
+  /// No description provided for @sessionAppearance.
+  ///
+  /// In en, this message translates to:
+  /// **'Color & icon'**
+  String get sessionAppearance;
+
+  /// No description provided for @courseAppearanceIconTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Icon'**
+  String get courseAppearanceIconTab;
+
+  /// No description provided for @courseAppearanceReset.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore default'**
+  String get courseAppearanceReset;
+
+  /// No description provided for @courseAppearanceSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t save course appearance. Try again.'**
+  String get courseAppearanceSaveFailed;
+
+  /// No description provided for @sessionDurationMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes} min'**
+  String sessionDurationMinutes(int minutes);
+
   /// No description provided for @actionApply.
   ///
   /// In en, this message translates to:
@@ -4687,6 +4717,222 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No native reminder events recorded yet.'**
   String get androidReminderDiagnosticsEmpty;
+
+  /// No description provided for @courseIconSchool.
+  ///
+  /// In en, this message translates to:
+  /// **'School'**
+  String get courseIconSchool;
+
+  /// No description provided for @courseIconCalculate.
+  ///
+  /// In en, this message translates to:
+  /// **'Calculation'**
+  String get courseIconCalculate;
+
+  /// No description provided for @courseIconFunctions.
+  ///
+  /// In en, this message translates to:
+  /// **'Mathematics'**
+  String get courseIconFunctions;
+
+  /// No description provided for @courseIconCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Programming'**
+  String get courseIconCode;
+
+  /// No description provided for @courseIconTerminal.
+  ///
+  /// In en, this message translates to:
+  /// **'Terminal'**
+  String get courseIconTerminal;
+
+  /// No description provided for @courseIconMemory.
+  ///
+  /// In en, this message translates to:
+  /// **'Computer hardware'**
+  String get courseIconMemory;
+
+  /// No description provided for @courseIconScience.
+  ///
+  /// In en, this message translates to:
+  /// **'Lab science'**
+  String get courseIconScience;
+
+  /// No description provided for @courseIconBiotech.
+  ///
+  /// In en, this message translates to:
+  /// **'Biotechnology'**
+  String get courseIconBiotech;
+
+  /// No description provided for @courseIconArchitecture.
+  ///
+  /// In en, this message translates to:
+  /// **'Architecture'**
+  String get courseIconArchitecture;
+
+  /// No description provided for @courseIconRocketLaunch.
+  ///
+  /// In en, this message translates to:
+  /// **'Aerospace'**
+  String get courseIconRocketLaunch;
+
+  /// No description provided for @courseIconAnalytics.
+  ///
+  /// In en, this message translates to:
+  /// **'Data analysis'**
+  String get courseIconAnalytics;
+
+  /// No description provided for @courseIconLaptopMac.
+  ///
+  /// In en, this message translates to:
+  /// **'Laptop'**
+  String get courseIconLaptopMac;
+
+  /// No description provided for @courseIconBuild.
+  ///
+  /// In en, this message translates to:
+  /// **'Engineering'**
+  String get courseIconBuild;
+
+  /// No description provided for @courseIconMenuBook.
+  ///
+  /// In en, this message translates to:
+  /// **'Textbook'**
+  String get courseIconMenuBook;
+
+  /// No description provided for @courseIconAutoStories.
+  ///
+  /// In en, this message translates to:
+  /// **'Literature'**
+  String get courseIconAutoStories;
+
+  /// No description provided for @courseIconTranslate.
+  ///
+  /// In en, this message translates to:
+  /// **'Languages'**
+  String get courseIconTranslate;
+
+  /// No description provided for @courseIconHistoryEdu.
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get courseIconHistoryEdu;
+
+  /// No description provided for @courseIconEditNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Writing'**
+  String get courseIconEditNote;
+
+  /// No description provided for @courseIconPsychology.
+  ///
+  /// In en, this message translates to:
+  /// **'Psychology'**
+  String get courseIconPsychology;
+
+  /// No description provided for @courseIconPublic.
+  ///
+  /// In en, this message translates to:
+  /// **'Global studies'**
+  String get courseIconPublic;
+
+  /// No description provided for @courseIconGavel.
+  ///
+  /// In en, this message translates to:
+  /// **'Law'**
+  String get courseIconGavel;
+
+  /// No description provided for @courseIconAccountBalance.
+  ///
+  /// In en, this message translates to:
+  /// **'Institutions'**
+  String get courseIconAccountBalance;
+
+  /// No description provided for @courseIconLightbulb.
+  ///
+  /// In en, this message translates to:
+  /// **'Ideas'**
+  String get courseIconLightbulb;
+
+  /// No description provided for @courseIconPalette.
+  ///
+  /// In en, this message translates to:
+  /// **'Art'**
+  String get courseIconPalette;
+
+  /// No description provided for @courseIconMusicNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Music'**
+  String get courseIconMusicNote;
+
+  /// No description provided for @courseIconCameraAlt.
+  ///
+  /// In en, this message translates to:
+  /// **'Photography'**
+  String get courseIconCameraAlt;
+
+  /// No description provided for @courseIconVideocam.
+  ///
+  /// In en, this message translates to:
+  /// **'Video'**
+  String get courseIconVideocam;
+
+  /// No description provided for @courseIconMic.
+  ///
+  /// In en, this message translates to:
+  /// **'Speaking'**
+  String get courseIconMic;
+
+  /// No description provided for @courseIconSportsBasketball.
+  ///
+  /// In en, this message translates to:
+  /// **'Basketball'**
+  String get courseIconSportsBasketball;
+
+  /// No description provided for @courseIconFitnessCenter.
+  ///
+  /// In en, this message translates to:
+  /// **'Fitness'**
+  String get courseIconFitnessCenter;
+
+  /// No description provided for @courseIconMedicalServices.
+  ///
+  /// In en, this message translates to:
+  /// **'Medicine'**
+  String get courseIconMedicalServices;
+
+  /// No description provided for @courseIconEco.
+  ///
+  /// In en, this message translates to:
+  /// **'Environment'**
+  String get courseIconEco;
+
+  /// No description provided for @courseIconGroups.
+  ///
+  /// In en, this message translates to:
+  /// **'Group work'**
+  String get courseIconGroups;
+
+  /// No description provided for @courseIconCampaign.
+  ///
+  /// In en, this message translates to:
+  /// **'Announcements'**
+  String get courseIconCampaign;
+
+  /// No description provided for @courseIconQuiz.
+  ///
+  /// In en, this message translates to:
+  /// **'Quiz'**
+  String get courseIconQuiz;
+
+  /// No description provided for @courseIconStar.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorite'**
+  String get courseIconStar;
 }
 
 class _AppLocalizationsDelegate

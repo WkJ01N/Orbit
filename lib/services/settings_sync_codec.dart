@@ -14,7 +14,11 @@ class SettingsSyncCodec {
       'colorScheme',
       'multicolor',
     ],
-    'colors': ['automaticCourseColorIds', 'courseColorOverrides'],
+    'colors': [
+      'automaticCourseColorIds',
+      'courseColorOverrides',
+      'courseIconOverrides',
+    ],
     'display': [
       'gridDefaultWeekMode',
       'weekStartDay',
@@ -143,6 +147,7 @@ class SettingsSyncCodec {
     final incoming = entity.payload;
     if (fields.containsKey(entity.id)) {
       for (final key in fields[entity.id]!) {
+        if (key == 'courseIconOverrides' && incoming[key] is! Map) continue;
         if (incoming.containsKey(key)) json[key] = incoming[key];
       }
     } else if (entity.id == 'reminders') {

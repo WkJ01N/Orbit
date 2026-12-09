@@ -19,6 +19,13 @@ import 'package:orbit/services/reminder_scheduler.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/providers/launch_providers.dart';
 
+export 'course_color_providers.dart'
+    show
+        CourseColorOverridesNotifier,
+        CourseIconOverridesNotifier,
+        courseColorOverridesProvider,
+        courseIconOverridesProvider;
+
 final reminderSchedulerProvider = Provider<ReminderScheduler>(
   (ref) => ReminderScheduler.shared,
 );
@@ -42,11 +49,6 @@ final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
 final themeStyleProvider = NotifierProvider<ThemeStyleNotifier, AppThemeStyle>(
   ThemeStyleNotifier.new,
 );
-
-final courseColorOverridesProvider =
-    NotifierProvider<CourseColorOverridesNotifier, Map<String, Color>>(
-      CourseColorOverridesNotifier.new,
-    );
 
 final colorSchemeProvider =
     NotifierProvider<ColorSchemeNotifier, AppColorScheme>(
@@ -189,50 +191,6 @@ class ThemeStyleNotifier extends Notifier<AppThemeStyle> {
     return _saves = _saves
         .catchError((Object _) {})
         .then((_) => service.saveThemeStyle(style));
-  }
-}
-
-class CourseColorOverridesNotifier extends Notifier<Map<String, Color>> {
-  int _loadGeneration = 0;
-  Future<void> _saves = Future.value();
-  late Future<void> _loading;
-
-  @override
-  Map<String, Color> build() {
-    ref.onDispose(() => _loadGeneration++);
-    _loading = _load();
-    return const {};
-  }
-
-  Future<void> _load() async {
-    final generation = ++_loadGeneration;
-    final saved = await ref
-        .read(settingsServiceProvider)
-        .loadCourseColorOverrides();
-    if (generation != _loadGeneration) {
-      return;
-    }
-    state = saved;
-  }
-
-  Future<void> setColor(String key, Color color) {
-    final service = ref.read(settingsServiceProvider);
-    return _saves = _saves.catchError((Object _) {}).then((_) async {
-      await _loading;
-      final updated = Map<String, Color>.from(state)..[key] = color;
-      await service.saveCourseColorOverrides(updated);
-      state = updated;
-    });
-  }
-
-  Future<void> clearColor(String key) {
-    final service = ref.read(settingsServiceProvider);
-    return _saves = _saves.catchError((Object _) {}).then((_) async {
-      await _loading;
-      final updated = Map<String, Color>.from(state)..remove(key);
-      await service.saveCourseColorOverrides(updated);
-      state = updated;
-    });
   }
 }
 

@@ -39,13 +39,19 @@ class _Api extends OrbitApiClient {
 
 class _Backend implements SyncBackend {
   List<SyncEntity> remote = [];
+  List<SyncEntity>? snapshotEntities;
+  int snapshots = 0;
   final sent = <SyncMutation>[];
   @override
   bool get configured => true;
   @override
   Future<void> deleteAccountData() async {}
   @override
-  Future<List<SyncEntity>> snapshot() async => remote;
+  Future<List<SyncEntity>> snapshot() async {
+    snapshots++;
+    return snapshotEntities ?? remote;
+  }
+
   @override
   Future<SyncPushResult> push(List<SyncMutation> mutations, int cursor) async {
     sent.addAll(mutations);
@@ -69,6 +75,75 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
+  test(
+    'upgrade backfills cloud icons before sending queued legacy colors',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'orbit_icon_sync_',
+      );
+      final db = await AppDatabase.open(directory.path);
+      addTearDown(() async {
+        await db.close();
+        await directory.delete(recursive: true);
+      });
+      const account = SyncAccount(uid: 'u', email: 'u@test');
+      await db.setActiveSyncAccount(account);
+      await db.setSyncCursor(account.uid, 10);
+
+      final settings = SettingsService();
+      await settings.saveLocalJson('sync_exams_v1_u', {'applied': true});
+      await settings.saveCourseIconOverrides({'LOCAL': 'palette'});
+      final legacy = SettingsSyncCodec.groups(
+        await settings.exportPortableSettings(),
+      )['colors']!..remove('courseIconOverrides');
+      await settings.saveLocalJson('sync_settings_u', {
+        'colors': canonicalSyncPayload(legacy),
+      });
+      await db.enqueueSyncEntity(
+        SyncEntity(
+          type: SyncEntityType.settingGroup,
+          id: 'colors',
+          payload: legacy,
+        ),
+      );
+
+      final backend = _Backend()
+        ..snapshotEntities = [
+          const SyncEntity(
+            type: SyncEntityType.settingGroup,
+            id: 'colors',
+            revision: 3,
+            payload: {
+              'courseIconOverrides': {'CLOUD': 'science'},
+            },
+          ),
+        ];
+      final coordinator = ScheduleSyncCoordinator(
+        database: db,
+        backend: backend,
+        settings: settings,
+        loadConfiguration: () async => const ImportConfiguration(),
+        saveConfiguration: (_) async {},
+        onCoursesChanged: () async {},
+      );
+
+      expect((await coordinator.synchronize()).phase, SyncPhase.idle);
+      expect(await settings.loadCourseIconOverrides(), {
+        'LOCAL': 'palette',
+        'CLOUD': 'science',
+      });
+      final sentColors = backend.sent.singleWhere(
+        (m) => m.entity.id == 'colors',
+      );
+      expect(sentColors.entity.payload['courseIconOverrides'], {
+        'LOCAL': 'palette',
+        'CLOUD': 'science',
+      });
+      await coordinator.synchronize();
+      expect(backend.snapshots, 1);
+    },
+  );
+
   test(
     'default categories keep strong reminders local and mode changes require an online save',
     () async {

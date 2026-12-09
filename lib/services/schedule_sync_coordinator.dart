@@ -3,9 +3,11 @@ import 'package:orbit/services/settings_sync_codec.dart';
 import 'package:orbit/models/sync_content.dart';
 import 'package:orbit/services/sync_scope_service.dart';
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/account_sync.dart';
+import 'package:orbit/models/portable_settings.dart';
 import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/services/account_sync_service.dart';
 
@@ -202,6 +204,7 @@ class ScheduleSyncCoordinator {
         await _scope.refresh();
         _selection = await _scope.safeSelection();
       }
+      var coursesChanged = await _backfillCourseIcons(account.uid);
       await captureSettingsChanges(account.uid);
       var cursor = await _database.syncCursor(account.uid);
       final capabilityKey = 'sync_exams_v1_${account.uid}';
@@ -209,7 +212,6 @@ class ScheduleSyncCoordinator {
           _settings != null &&
           (await _settings.loadLocalJson(capabilityKey)).isEmpty;
       if (firstExamSync) cursor = 0;
-      var coursesChanged = false;
       var receivedPull = false;
       var hasMore = true;
 
@@ -524,19 +526,78 @@ class ScheduleSyncCoordinator {
     for (final e in SettingsSyncCodec.groups(
       await _settings.exportPortableSettings(),
     ).entries) {
-      final hash = canonicalSyncPayload(e.value);
+      final payload = {...e.value};
+      if (e.key == 'colors' && _legacyColorsPayload(saved[e.key]) != null) {
+        // Preserve legacy outbox groups until cloud icon choices are backfilled.
+        payload.remove('courseIconOverrides');
+      }
+      final hash = canonicalSyncPayload(payload);
       if (saved[e.key] != hash) {
         await _database.enqueueSyncEntity(
           SyncEntity(
             type: SyncEntityType.settingGroup,
             id: e.key,
-            payload: e.value,
+            payload: payload,
           ),
         );
         saved[e.key] = hash;
       }
     }
     await _settings.saveLocalJson('sync_settings_$uid', saved);
+  }
+
+  static Map<String, dynamic>? _legacyColorsPayload(Object? hash) {
+    if (hash is! String) return null;
+    try {
+      final payload = jsonDecode(hash);
+      return payload is Map<String, dynamic> &&
+              !payload.containsKey('courseIconOverrides')
+          ? payload
+          : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<bool> _backfillCourseIcons(String uid) async {
+    if (_settings == null ||
+        (_scope != null && !_selection.enabled.contains(SyncCategory.colors))) {
+      return false;
+    }
+    final key = 'sync_settings_$uid';
+    final hashes = await _settings.loadLocalJson(key);
+    final legacy = _legacyColorsPayload(hashes['colors']);
+    if (legacy == null) return false;
+
+    // A device can already be past the cloud colors revision on its cursor.
+    // Read that group's icon map once without replaying unrelated settings.
+    final cloud = (await _backend.snapshot())
+        .where(
+          (entity) =>
+              entity.type == SyncEntityType.settingGroup &&
+              entity.id == 'colors' &&
+              !entity.deleted,
+        )
+        .firstOrNull;
+    final incoming = PortableSettings.parseCourseIconOverrides(
+      cloud?.payload['courseIconOverrides'],
+    );
+    final changed = await _settings.backfillCourseIconOverrides(incoming);
+    final pending = (await _database.pendingSyncMutations(
+      limit: 1,
+      settingGroups: ['colors'],
+    )).firstOrNull;
+    if (pending?.entity.payload.containsKey('courseIconOverrides') == false) {
+      // Force capture to replace a queued pre-upgrade payload.
+      hashes.remove('colors');
+    } else {
+      hashes['colors'] = canonicalSyncPayload({
+        ...legacy,
+        'courseIconOverrides': incoming,
+      });
+    }
+    await _settings.saveLocalJson(key, hashes);
+    return changed;
   }
 
   Future<InitialSyncPreview> previewCategories(SyncSelection target) async {

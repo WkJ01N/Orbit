@@ -38,6 +38,34 @@ class DeadlineText {
   String get reopen => pick('Mark incomplete', '标记未完成', '標記未完成');
   String get completed => pick('Completed', '已完成', '已完成');
   String get overdue => pick('Overdue', '已逾期', '已逾期');
+  String completedCount(int count) => '$completed ($count)';
+  String timeLeft(Duration remaining) {
+    if (remaining > const Duration(days: 1)) {
+      final days = remaining.inDays;
+      return pick(
+        days == 1 ? '1 day left' : '$days days left',
+        '剩 $days 天',
+        '剩 $days 天',
+      );
+    }
+    final minutes = (remaining.inMilliseconds / Duration.millisecondsPerMinute)
+        .ceil()
+        .clamp(1, 1440);
+    if (minutes >= 60) {
+      final hours = (minutes / 60).ceil();
+      return pick(
+        hours == 1 ? '1 hour left' : '$hours hours left',
+        '剩 $hours 小时',
+        '剩 $hours 小時',
+      );
+    }
+    return pick(
+      minutes == 1 ? '1 minute left' : '$minutes minutes left',
+      '剩 $minutes 分钟',
+      '剩 $minutes 分鐘',
+    );
+  }
+
   String get invalid => pick(
     'Enter a subject and task, choose a future deadline and at least one reminder.',
     '请填写科目和任务、选择未来截止时间及至少一个提醒。',

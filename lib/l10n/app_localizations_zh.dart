@@ -1055,6 +1055,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sessionColorShort => '顏色';
 
   @override
+  String get sessionAppearance => '顏色與圖示';
+
+  @override
+  String get courseAppearanceIconTab => '圖示';
+
+  @override
+  String get courseAppearanceReset => '恢復預設';
+
+  @override
+  String get courseAppearanceSaveFailed => '無法儲存課程外觀，請再試一次。';
+
+  @override
+  String sessionDurationMinutes(int minutes) {
+    return '$minutes 分鐘';
+  }
+
+  @override
   String get actionApply => '套用';
 
   @override
@@ -2498,6 +2515,114 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get androidReminderDiagnosticsEmpty => '尚未記錄原生提醒事件。';
+
+  @override
+  String get courseIconSchool => '學校';
+
+  @override
+  String get courseIconCalculate => '計算';
+
+  @override
+  String get courseIconFunctions => '數學';
+
+  @override
+  String get courseIconCode => '程式設計';
+
+  @override
+  String get courseIconTerminal => '終端機';
+
+  @override
+  String get courseIconMemory => '電腦硬體';
+
+  @override
+  String get courseIconScience => '實驗科學';
+
+  @override
+  String get courseIconBiotech => '生物科技';
+
+  @override
+  String get courseIconArchitecture => '建築';
+
+  @override
+  String get courseIconRocketLaunch => '航太';
+
+  @override
+  String get courseIconAnalytics => '資料分析';
+
+  @override
+  String get courseIconLaptopMac => '筆記型電腦';
+
+  @override
+  String get courseIconBuild => '工程';
+
+  @override
+  String get courseIconMenuBook => '教材';
+
+  @override
+  String get courseIconAutoStories => '文學';
+
+  @override
+  String get courseIconTranslate => '語言';
+
+  @override
+  String get courseIconHistoryEdu => '歷史';
+
+  @override
+  String get courseIconEditNote => '寫作';
+
+  @override
+  String get courseIconPsychology => '心理學';
+
+  @override
+  String get courseIconPublic => '國際研究';
+
+  @override
+  String get courseIconGavel => '法律';
+
+  @override
+  String get courseIconAccountBalance => '機構';
+
+  @override
+  String get courseIconLightbulb => '創意';
+
+  @override
+  String get courseIconPalette => '美術';
+
+  @override
+  String get courseIconMusicNote => '音樂';
+
+  @override
+  String get courseIconCameraAlt => '攝影';
+
+  @override
+  String get courseIconVideocam => '影像';
+
+  @override
+  String get courseIconMic => '演講';
+
+  @override
+  String get courseIconSportsBasketball => '籃球';
+
+  @override
+  String get courseIconFitnessCenter => '健身';
+
+  @override
+  String get courseIconMedicalServices => '醫學';
+
+  @override
+  String get courseIconEco => '環境';
+
+  @override
+  String get courseIconGroups => '小組合作';
+
+  @override
+  String get courseIconCampaign => '公告';
+
+  @override
+  String get courseIconQuiz => '測驗';
+
+  @override
+  String get courseIconStar => '收藏';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -3549,6 +3674,23 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get sessionColorShort => '颜色';
+
+  @override
+  String get sessionAppearance => '颜色与图标';
+
+  @override
+  String get courseAppearanceIconTab => '图标';
+
+  @override
+  String get courseAppearanceReset => '恢复默认';
+
+  @override
+  String get courseAppearanceSaveFailed => '无法保存课程外观，请重试。';
+
+  @override
+  String sessionDurationMinutes(int minutes) {
+    return '$minutes 分钟';
+  }
 
   @override
   String get actionApply => '应用';
@@ -4994,6 +5136,114 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get androidReminderDiagnosticsEmpty => '尚未记录原生提醒事件。';
+
+  @override
+  String get courseIconSchool => '学校';
+
+  @override
+  String get courseIconCalculate => '计算';
+
+  @override
+  String get courseIconFunctions => '数学';
+
+  @override
+  String get courseIconCode => '编程';
+
+  @override
+  String get courseIconTerminal => '终端';
+
+  @override
+  String get courseIconMemory => '计算机硬件';
+
+  @override
+  String get courseIconScience => '实验科学';
+
+  @override
+  String get courseIconBiotech => '生物技术';
+
+  @override
+  String get courseIconArchitecture => '建筑';
+
+  @override
+  String get courseIconRocketLaunch => '航空航天';
+
+  @override
+  String get courseIconAnalytics => '数据分析';
+
+  @override
+  String get courseIconLaptopMac => '笔记本电脑';
+
+  @override
+  String get courseIconBuild => '工程';
+
+  @override
+  String get courseIconMenuBook => '教材';
+
+  @override
+  String get courseIconAutoStories => '文学';
+
+  @override
+  String get courseIconTranslate => '语言';
+
+  @override
+  String get courseIconHistoryEdu => '历史';
+
+  @override
+  String get courseIconEditNote => '写作';
+
+  @override
+  String get courseIconPsychology => '心理学';
+
+  @override
+  String get courseIconPublic => '国际研究';
+
+  @override
+  String get courseIconGavel => '法律';
+
+  @override
+  String get courseIconAccountBalance => '机构';
+
+  @override
+  String get courseIconLightbulb => '创意';
+
+  @override
+  String get courseIconPalette => '美术';
+
+  @override
+  String get courseIconMusicNote => '音乐';
+
+  @override
+  String get courseIconCameraAlt => '摄影';
+
+  @override
+  String get courseIconVideocam => '影像';
+
+  @override
+  String get courseIconMic => '演讲';
+
+  @override
+  String get courseIconSportsBasketball => '篮球';
+
+  @override
+  String get courseIconFitnessCenter => '健身';
+
+  @override
+  String get courseIconMedicalServices => '医学';
+
+  @override
+  String get courseIconEco => '环境';
+
+  @override
+  String get courseIconGroups => '小组合作';
+
+  @override
+  String get courseIconCampaign => '公告';
+
+  @override
+  String get courseIconQuiz => '测验';
+
+  @override
+  String get courseIconStar => '收藏';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -6045,6 +6295,23 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get sessionColorShort => '顏色';
+
+  @override
+  String get sessionAppearance => '顏色與圖示';
+
+  @override
+  String get courseAppearanceIconTab => '圖示';
+
+  @override
+  String get courseAppearanceReset => '恢復預設';
+
+  @override
+  String get courseAppearanceSaveFailed => '無法儲存課程外觀，請再試一次。';
+
+  @override
+  String sessionDurationMinutes(int minutes) {
+    return '$minutes 分鐘';
+  }
 
   @override
   String get actionApply => '套用';
@@ -7490,4 +7757,112 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get androidReminderDiagnosticsEmpty => '尚未記錄原生提醒事件。';
+
+  @override
+  String get courseIconSchool => '學校';
+
+  @override
+  String get courseIconCalculate => '計算';
+
+  @override
+  String get courseIconFunctions => '數學';
+
+  @override
+  String get courseIconCode => '程式設計';
+
+  @override
+  String get courseIconTerminal => '終端機';
+
+  @override
+  String get courseIconMemory => '電腦硬體';
+
+  @override
+  String get courseIconScience => '實驗科學';
+
+  @override
+  String get courseIconBiotech => '生物科技';
+
+  @override
+  String get courseIconArchitecture => '建築';
+
+  @override
+  String get courseIconRocketLaunch => '航太';
+
+  @override
+  String get courseIconAnalytics => '資料分析';
+
+  @override
+  String get courseIconLaptopMac => '筆記型電腦';
+
+  @override
+  String get courseIconBuild => '工程';
+
+  @override
+  String get courseIconMenuBook => '教材';
+
+  @override
+  String get courseIconAutoStories => '文學';
+
+  @override
+  String get courseIconTranslate => '語言';
+
+  @override
+  String get courseIconHistoryEdu => '歷史';
+
+  @override
+  String get courseIconEditNote => '寫作';
+
+  @override
+  String get courseIconPsychology => '心理學';
+
+  @override
+  String get courseIconPublic => '國際研究';
+
+  @override
+  String get courseIconGavel => '法律';
+
+  @override
+  String get courseIconAccountBalance => '機構';
+
+  @override
+  String get courseIconLightbulb => '創意';
+
+  @override
+  String get courseIconPalette => '美術';
+
+  @override
+  String get courseIconMusicNote => '音樂';
+
+  @override
+  String get courseIconCameraAlt => '攝影';
+
+  @override
+  String get courseIconVideocam => '影像';
+
+  @override
+  String get courseIconMic => '演講';
+
+  @override
+  String get courseIconSportsBasketball => '籃球';
+
+  @override
+  String get courseIconFitnessCenter => '健身';
+
+  @override
+  String get courseIconMedicalServices => '醫學';
+
+  @override
+  String get courseIconEco => '環境';
+
+  @override
+  String get courseIconGroups => '小組合作';
+
+  @override
+  String get courseIconCampaign => '公告';
+
+  @override
+  String get courseIconQuiz => '測驗';
+
+  @override
+  String get courseIconStar => '收藏';
 }

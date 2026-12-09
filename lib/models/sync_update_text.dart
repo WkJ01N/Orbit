@@ -19,7 +19,7 @@ class SyncUpdateText extends OrbitFeatureText {
       '外观与语言',
       '外觀與語言',
     ),
-    SyncCategory.colors => pick('Course colors', '课程配色', '課程配色'),
+    SyncCategory.colors => pick('Course appearance', '课程外观', '課程外觀'),
     SyncCategory.display => pick('Timetable display', '课表展示', '課表顯示'),
     SyncCategory.reminders => pick(
       'Ordinary reminders and rules',

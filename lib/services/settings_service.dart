@@ -20,6 +20,7 @@ import 'package:orbit/models/wemust_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SettingsService {
+  Future<void> _courseAppearanceTail = Future.value();
   static const _themeColorKey = 'theme_color';
   static const _themeModeKey = 'theme_mode';
   static const _themeStyleKey = 'app_theme_style';
@@ -44,6 +45,7 @@ class SettingsService {
   static const _weekStartDayKey = 'week_start_day';
   static const _gridDensityKey = 'grid_density';
   static const _courseColorOverridesKey = 'course_color_overrides';
+  static const _courseIconOverridesKey = 'course_icon_overrides';
   static const _scheduleMultiDayCountKey = 'schedule_multi_day_count';
   static const _scheduleNarrowLayoutKey = 'schedule_narrow_layout';
   static const _scheduleVerticalScaleKey = 'schedule_vertical_scale_percent';
@@ -680,7 +682,10 @@ class SettingsService {
     }
   }
 
-  Future<Map<String, Color>> loadCourseColorOverrides() async {
+  Future<Map<String, Color>> loadCourseColorOverrides() =>
+      _serializeCourseAppearance(_loadCourseColorOverrides);
+
+  Future<Map<String, Color>> _loadCourseColorOverrides() async {
     final prefs = await _prefsInstance();
     final raw = prefs.getString(_courseColorOverridesKey);
     if (raw == null || raw.isEmpty) {
@@ -694,18 +699,90 @@ class SettingsService {
     }
   }
 
-  Future<void> saveCourseColorOverrides(Map<String, Color> overrides) async {
+  Future<void> saveCourseColorOverrides(Map<String, Color> overrides) =>
+      saveCourseAppearanceOverrides(colors: overrides);
+
+  Future<Map<String, String>> loadCourseIconOverrides() =>
+      _serializeCourseAppearance(_loadCourseIconOverrides);
+
+  Future<Map<String, String>> _loadCourseIconOverrides() async {
     final prefs = await _prefsInstance();
-    if (overrides.isEmpty) {
-      await prefs.remove(_courseColorOverridesKey);
-      return;
+    final raw = prefs.get(_courseIconOverridesKey);
+    if (raw is! String || raw.isEmpty) return {};
+    try {
+      return PortableSettings.parseCourseIconOverrides(jsonDecode(raw));
+    } on FormatException {
+      return {};
     }
-    final encoded = jsonEncode(
-      overrides.map((key, value) => MapEntry(key, value.toARGB32())),
-    );
-    if (!await prefs.setString(_courseColorOverridesKey, encoded)) {
-      throw StateError("Could not save settings");
+  }
+
+  Future<void> saveCourseIconOverrides(Map<String, String> overrides) =>
+      saveCourseAppearanceOverrides(icons: overrides);
+
+  Future<void> saveCourseAppearanceOverrides({
+    Map<String, Color>? colors,
+    Map<String, String>? icons,
+  }) => _serializeCourseAppearance(
+    () => _writeCourseAppearanceOverrides(colors: colors, icons: icons),
+  );
+
+  Future<bool> backfillCourseIconOverrides(Map<String, String> incoming) =>
+      _serializeCourseAppearance(() async {
+        final local = await _loadCourseIconOverrides();
+        final merged = {...incoming, ...local};
+        if (merged.length == local.length) return false;
+        await _writeCourseAppearanceOverrides(icons: merged);
+        return true;
+      });
+
+  Future<void> _writeCourseAppearanceOverrides({
+    Map<String, Color>? colors,
+    Map<String, String>? icons,
+  }) async {
+    final prefs = await _prefsInstance();
+    final validIcons = PortableSettings.parseCourseIconOverrides(icons);
+    final next = {
+      if (colors != null)
+        _courseColorOverridesKey: colors.isEmpty
+            ? null
+            : jsonEncode(
+                colors.map((key, value) => MapEntry(key, value.toARGB32())),
+              ),
+      if (icons != null)
+        _courseIconOverridesKey: validIcons.isEmpty
+            ? null
+            : jsonEncode(validIcons),
+    };
+    final previous = {for (final key in next.keys) key: prefs.get(key)};
+    try {
+      for (final MapEntry(:key, :value) in next.entries) {
+        await _saveCourseOverride(prefs, key, value);
+      }
+    } catch (_) {
+      // SharedPreferences updates its cache before completing each write.
+      await Future.wait([
+        for (final MapEntry(:key, :value) in previous.entries)
+          _saveCourseOverride(prefs, key, value is String ? value : null),
+      ]);
+      rethrow;
     }
+  }
+
+  Future<T> _serializeCourseAppearance<T>(Future<T> Function() operation) {
+    final result = _courseAppearanceTail.then((_) => operation());
+    _courseAppearanceTail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<void> _saveCourseOverride(
+    SharedPreferences prefs,
+    String key,
+    String? value,
+  ) async {
+    final saved = value == null
+        ? await prefs.remove(key)
+        : await prefs.setString(key, value);
+    if (!saved) throw StateError('Could not save $key');
   }
 
   Future<ArchiveSettings> loadArchiveSettings() async {
@@ -739,7 +816,10 @@ class SettingsService {
     final gridMode = await loadGridDefaultWeekMode();
     final weekStart = await loadWeekStartDay();
     final density = await loadGridDensity();
-    final colors = await loadCourseColorOverrides();
+    final (colors, icons) = await _serializeCourseAppearance(
+      () async =>
+          (await _loadCourseColorOverrides(), await _loadCourseIconOverrides()),
+    );
     final prefs = await _prefsInstance();
     return PortableSettings(
       sourcePlatform: Platform.operatingSystem,
@@ -766,6 +846,7 @@ class SettingsService {
       courseColorOverrides: colors.map(
         (key, value) => MapEntry(key, value.toARGB32()),
       ),
+      courseIconOverrides: icons,
       importConfiguration: await loadImportConfiguration(),
       autoSyncSettings: await loadAutoSyncSettings(),
       archive: await loadArchiveSettings(),
@@ -880,10 +961,13 @@ class SettingsService {
     }
     await save(snapshot.reminders);
     await saveScheduleDisplaySettings(snapshot.scheduleDisplay);
-    await saveCourseColorOverrides(
-      snapshot.courseColorOverrides.map(
+    await saveCourseAppearanceOverrides(
+      colors: snapshot.courseColorOverrides.map(
         (key, value) => MapEntry(key, Color(value)),
       ),
+      icons: snapshot.hasCourseIconOverrides
+          ? snapshot.courseIconOverrides
+          : null,
     );
   }
 

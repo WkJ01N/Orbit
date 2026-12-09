@@ -405,6 +405,7 @@ Future<void> restoreFromBackup(BuildContext context, WidgetRef ref) async {
       ref.invalidate(multicolorSettingsProvider);
       ref.invalidate(automaticCourseColorIdsProvider);
       ref.invalidate(courseColorOverridesProvider);
+      ref.invalidate(courseIconOverridesProvider);
       ref.invalidate(gridDefaultWeekModeProvider);
       ref.invalidate(weekStartDayProvider);
       ref.invalidate(gridDensityProvider);
