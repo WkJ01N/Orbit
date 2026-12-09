@@ -29,6 +29,8 @@ const _password = 'example-password';
 const _cachedMoodleToken = 'example-cached-moodle-token';
 const _freshMoodleToken = 'example-fresh-moodle-token';
 const _timetableToken = 'example-timetable-token';
+const _actionFunction = 'core_calendar_get_action_events_by_timesort';
+const _upcomingFunction = 'core_calendar_get_calendar_upcoming_view';
 const _term = '2609';
 final _now = DateTime(2026, 9, 8, 10);
 final _windowStart = _now.subtract(const Duration(days: 7));
@@ -80,6 +82,39 @@ class _Database implements AppDatabase {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError(invocation.memberName.toString());
+}
+
+class _UpcomingViewTransport implements WemustHttpTransport {
+  _UpcomingViewTransport(this.dueAt);
+
+  final DateTime dueAt;
+  final functions = <String?>[];
+
+  @override
+  Future<WemustHttpResponse> send(WemustHttpRequest request) async {
+    final form = Uri.splitQueryString(request.body!);
+    expect(form['wstoken'], _cachedMoodleToken);
+    final function = form['wsfunction'];
+    functions.add(function);
+    final payload = switch (function) {
+      _actionFunction => {
+        'exception': 'fixture_exception',
+        'errorcode': 'invalidfunction',
+      },
+      _upcomingFunction => {
+        'events': [
+          {
+            'id': 17,
+            'name': 'Submit exercise',
+            'eventtype': 'due',
+            'timestart': dueAt.millisecondsSinceEpoch ~/ 1000,
+          },
+        ],
+      },
+      _ => throw StateError('Unexpected Moodle function $function'),
+    };
+    return WemustHttpResponse(statusCode: 200, body: jsonEncode(payload));
+  }
 }
 
 class _MoodleClient implements MoodleDeadlineClient {
@@ -205,7 +240,7 @@ class _Locale extends LocaleNotifier {
 class _Harness {
   _Harness({required this.client, required this.database});
 
-  final _MoodleClient client;
+  final MoodleDeadlineClient client;
   final _Database database;
   final secure = _MemorySecureStore();
   final timetable = _TimetableService();
@@ -589,6 +624,32 @@ void main() {
         expect(database.saves, hasLength(1));
       },
     );
+
+    test('imports an upcoming due event without action as pending', () async {
+      final dueAt = _now.add(const Duration(hours: 1));
+      final transport = _UpcomingViewTransport(dueAt);
+      final client = MoodleDeadlineClient(
+        transport: transport,
+        now: () => _now,
+      );
+      addTearDown(client.close);
+      final database = _Database();
+      final harness = _Harness(client: client, database: database);
+      await harness.store.saveMoodleToken(_cachedMoodleToken);
+
+      final result = await harness.service.sync(
+        settings: const WemustSyncSettings(),
+      );
+
+      expect(transport.functions, [_actionFunction, _upcomingFunction]);
+      expect(result.summary.added, 1);
+      expect(result.summary.completed, 0);
+      final deadline = database.deadlines.values.single;
+      expect(deadline.id, 'moodle:17');
+      expect(deadline.title, 'Submit exercise');
+      expect(deadline.dueAt, dueAt);
+      expect(deadline.completed, isFalse);
+    });
 
     test(
       'upcoming view keeps previous action IDs and never marks completion',

@@ -280,7 +280,11 @@ class MoodleDeadlineClient {
       }
       final payload = await call(_upcomingEvents, const {});
       events.clear();
-      _appendEvents(events, _eventItems(payload));
+      _appendEvents(
+        events,
+        _eventItems(payload),
+        defaultActionableWhenMissing: true,
+      );
       usedActionEventsApi = false;
     }
     return MoodleDeadlineFetchResult(
@@ -473,10 +477,14 @@ List<dynamic> _eventItems(Map<String, dynamic> payload) {
 
 void _appendEvents(
   Map<String, MoodleDeadlineEvent> events,
-  List<dynamic> items,
-) {
+  List<dynamic> items, {
+  bool defaultActionableWhenMissing = false,
+}) {
   for (final item in items.whereType<Map<String, dynamic>>()) {
-    final event = _parseEvent(item);
+    final event = _parseEvent(
+      item,
+      defaultActionableWhenMissing: defaultActionableWhenMissing,
+    );
     if (event != null) events.putIfAbsent(event.eventId, () => event);
   }
 }
@@ -499,7 +507,10 @@ final _openingTitle = RegExp(
   caseSensitive: false,
 );
 
-MoodleDeadlineEvent? _parseEvent(Map<String, dynamic> event) {
+MoodleDeadlineEvent? _parseEvent(
+  Map<String, dynamic> event, {
+  bool defaultActionableWhenMissing = false,
+}) {
   final id = event['id'] ?? event['eventid'];
   final eventId = id is int && id > 0 ? id.toString() : _text(id);
   final title = _text(event['name']) ?? _text(event['title']);
@@ -510,15 +521,18 @@ MoodleDeadlineEvent? _parseEvent(Map<String, dynamic> event) {
   final eventType = _text(event['eventtype'])?.toLowerCase() ?? '';
   if (_nonDeadlineTypes.contains(eventType)) return null;
 
+  final isDeadline = _deadlineTypes.contains(eventType);
   final action = event['action'];
-  final actionable =
-      action is Map &&
-      switch (action['actionable']) {
-        true || 1 || '1' || 'true' => true,
-        _ => false,
-      };
+  final actionable = switch (action) {
+    Map metadata => switch (metadata['actionable']) {
+      true || 1 || '1' || 'true' => true,
+      _ => false,
+    },
+    null => defaultActionableWhenMissing && isDeadline,
+    _ => false,
+  };
   final moduleName = _text(event['modulename']) ?? '';
-  if (!_deadlineTypes.contains(eventType) &&
+  if (!isDeadline &&
       (!actionable ||
           _nonDeadlineTypes.contains(moduleName.toLowerCase()) ||
           _openingTitle.hasMatch(title))) {

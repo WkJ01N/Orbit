@@ -119,7 +119,7 @@ Map<String, Object?> _event(
   int id, {
   String eventType = 'due',
   String title = 'Fixture deadline',
-  bool actionable = true,
+  bool? actionable = true,
   int? timesort,
   int? timestart,
 }) => {
@@ -131,7 +131,7 @@ Map<String, Object?> _event(
   'timesort': timesort ?? _dueSeconds,
   'timestart': timestart ?? _dueSeconds - 3600,
   'url': '$_site/mod/assign/view.php?id=$id',
-  'action': {'actionable': actionable},
+  if (actionable != null) 'action': {'actionable': actionable},
 };
 
 List<Map<String, Object?>> _page(int firstId) =>
@@ -444,6 +444,37 @@ void main() {
     }
 
     test(
+      'infers actionability for upcoming deadlines without action',
+      () async {
+        final transport = _MockTransport([
+          _json(_errorBody('invalidfunction')),
+          _json({
+            'events': [
+              _event(1, actionable: null),
+              _event(2, eventType: 'close', actionable: null),
+              _event(3, eventType: 'expectcompletionon', actionable: null),
+              _event(4, actionable: false),
+              _event(5, eventType: 'custom', actionable: null),
+              {..._event(6), 'action': 'malformed'},
+            ],
+          }),
+        ]);
+
+        final result = await _client(transport).fetchDeadlinesWithToken(_token);
+
+        expect(result.usedActionEventsApi, isFalse);
+        expect(result.hasCompleteActionEvents, isFalse);
+        expect(
+          {for (final event in result.events) event.eventId: event.actionable},
+          {'1': true, '2': true, '3': true, '4': false, '6': false},
+        );
+        expect(transport.requests, hasLength(2));
+        _restForm(transport.requests[0], _actionFunction);
+        _restForm(transport.requests[1], _upcomingFunction);
+      },
+    );
+
+    test(
       'maps deadline timestamps and entities while filtering calendar noise',
       () async {
         final transport = _MockTransport([
@@ -477,6 +508,7 @@ void main() {
               _event(9, eventType: 'custom', actionable: false),
               _event(10, timesort: 0, timestart: -1),
               _event(11, eventType: 'custom', title: 'Assignment opens'),
+              _event(12, actionable: null),
             ],
           }),
         ]);
@@ -487,7 +519,11 @@ void main() {
 
         expect(
           events.map((event) => event.eventId),
-          unorderedEquals(['1', '6', '7', '8']),
+          unorderedEquals(['1', '6', '7', '8', '12']),
+        );
+        expect(
+          events.singleWhere((event) => event.eventId == '12').actionable,
+          isFalse,
         );
         final due = events.singleWhere((event) => event.eventId == '1');
         expect(due.title, 'Submit "<Draft>" & review \'notes\'');
