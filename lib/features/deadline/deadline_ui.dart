@@ -935,7 +935,9 @@ class _DeadlineDetails extends ConsumerWidget {
             ),
           if (deadline.completed)
             Text(text.completed)
-          else if (deadline.dueAt.isBefore(DateTime.now()))
+          else if (deadline.dueAt.isBefore(
+            ref.read(currentTimeClockProvider)(),
+          ))
             Text(text.overdue),
         ],
       ),

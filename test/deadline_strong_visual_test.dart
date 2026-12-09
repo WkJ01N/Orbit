@@ -18,9 +18,11 @@ import 'package:orbit/services/grid_builder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'support/visual_fonts.dart';
 
+final _visualTime = DateTime(2026, 11, 2, 9);
+
 class _Time extends CurrentTimeNotifier {
   @override
-  DateTime build() => DateTime(2026, 11, 2, 9);
+  DateTime build() => _visualTime;
 }
 
 class _Display extends ScheduleDisplaySettingsNotifier {
@@ -92,6 +94,7 @@ void main() {
             sessionsProvider.overrideWith((_) async => []),
             deadlinesProvider.overrideWith((_) async => _deadlines),
             strongCourseIdsProvider.overrideWith((_) async => {}),
+            currentTimeClockProvider.overrideWithValue(() => _visualTime),
             currentTimeProvider.overrideWith(_Time.new),
             scheduleDisplaySettingsProvider.overrideWith(_Display.new),
             selectedScheduleDateProvider.overrideWith(

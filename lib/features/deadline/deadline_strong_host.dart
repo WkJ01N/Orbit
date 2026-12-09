@@ -249,7 +249,7 @@ class _DeadlineReminderManagementState
                 ids.contains(d.id) && !d.completed && !d.deleted && !d.archived,
           )
           .toList();
-      final now = DateTime.now();
+      final now = ref.read(currentTimeClockProvider)();
       for (final d in values) {
         _options[d.id] = d.leadMinutes
             .where(
