@@ -2767,4 +2767,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get courseIconStar => 'Favorite';
+
+  @override
+  String get backgroundLightFade => 'Light mode fade';
+
+  @override
+  String get backgroundDarkDimming => 'Dark mode dimming';
+
+  @override
+  String get backgroundTextProtectionHint =>
+      'Adds soft text shadows when the wallpaper overlay is below 30%.';
 }

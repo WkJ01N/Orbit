@@ -1297,5 +1297,8 @@
   "courseIconGroups": "Group work",
   "courseIconCampaign": "Announcements",
   "courseIconQuiz": "Quiz",
-  "courseIconStar": "Favorite"
+  "courseIconStar": "Favorite",
+  "backgroundLightFade": "Light mode fade",
+  "backgroundDarkDimming": "Dark mode dimming",
+  "backgroundTextProtectionHint": "Adds soft text shadows when the wallpaper overlay is below 30%."
 }

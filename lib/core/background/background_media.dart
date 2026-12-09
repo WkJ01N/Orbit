@@ -236,6 +236,10 @@ class _BackgroundMediaState extends State<BackgroundMedia>
             future: _file,
             builder: (context, snapshot) {
               if (!snapshot.hasData) return const SizedBox.expand();
+              final brightness = Theme.of(context).brightness;
+              final overlay = brightness == Brightness.light
+                  ? Colors.white
+                  : Colors.black;
               final size = box.biggest;
               final rect = backgroundRect(
                 size,
@@ -275,7 +279,9 @@ class _BackgroundMediaState extends State<BackgroundMedia>
                     ),
                   ),
                   ColoredBox(
-                    color: Colors.black.withValues(alpha: widget.framing.dim),
+                    color: overlay.withValues(
+                      alpha: widget.framing.overlayOpacity(brightness),
+                    ),
                   ),
                 ],
               );

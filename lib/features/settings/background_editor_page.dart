@@ -17,6 +17,7 @@ import 'package:orbit/features/grid/grid_page.dart';
 import 'package:orbit/features/import/import_page.dart';
 import 'package:orbit/features/settings/settings_page.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/background_text.dart';
 import 'package:orbit/providers/background_providers.dart';
@@ -912,6 +913,9 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
   );
 
   Widget _controls(BackgroundText t) {
+    final l10n = AppLocalizations.of(context)!;
+    final brightness = Theme.of(context).brightness;
+    final light = brightness == Brightness.light;
     final value = _draft.page(_page);
     final effective = _draft.resolved(_page);
     final frame = effective.framing;
@@ -947,10 +951,17 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
               canFrame ? (v) => _updateFrame(frame.copyWith(blur: v)) : null,
             ),
             _slider(
-              t.t('Background dimming', '背景暗化', '背景暗化'),
-              frame.dim,
-              .9,
-              canFrame ? (v) => _updateFrame(frame.copyWith(dim: v)) : null,
+              light ? l10n.backgroundLightFade : l10n.backgroundDarkDimming,
+              frame.overlayOpacity(brightness),
+              BackgroundFraming.maxOverlayOpacity,
+              canFrame
+                  ? (v) => _updateFrame(
+                      light
+                          ? frame.copyWith(lightFade: v)
+                          : frame.copyWith(dim: v),
+                    )
+                  : null,
+              key: const Key('background-overlay-slider'),
             ),
             _slider(
               t.t('Card opacity', '底板不透明度', '底板不透明度'),
@@ -1139,13 +1150,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
                 title: Text(
                   t.t('Automatic text protection', '自动文字保护', '自動文字保護'),
                 ),
-                subtitle: Text(
-                  t.t(
-                    'Soft text shadows below 30% dimming',
-                    '暗化低于30%时添加柔和文字阴影',
-                    '暗化低於30%時加入柔和文字陰影',
-                  ),
-                ),
+                subtitle: Text(l10n.backgroundTextProtectionHint),
                 value: value.autoTextProtection,
                 onChanged: _busy
                     ? null
@@ -1167,8 +1172,9 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
     String title,
     double value,
     double max,
-    ValueChanged<double>? changed,
-  ) => Row(
+    ValueChanged<double>? changed, {
+    Key? key,
+  }) => Row(
     children: [
       SizedBox(
         width: 130,
@@ -1177,6 +1183,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
       Expanded(
         child: PageModule(
           child: Slider(
+            key: key,
             value: value,
             max: max,
             onChanged: _busy ? null : changed,

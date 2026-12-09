@@ -672,7 +672,6 @@ class _AccountHeading extends StatelessWidget {
       builder: (context, constraints) {
         final inline = constraints.maxWidth >= 360 && !_largeText(context);
         return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 12,
           children: [
             ExcludeSemantics(
@@ -794,6 +793,10 @@ class _Notice extends StatelessWidget {
     final foreground = warning
         ? colors.onTertiaryContainer
         : colors.onErrorContainer;
+    final style = theme.textTheme.bodyMedium?.copyWith(color: foreground);
+    final firstLineHeight =
+        MediaQuery.textScalerOf(context).scale(style?.fontSize ?? 14) *
+        (style?.height ?? 1.4);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: warning ? colors.tertiaryContainer : colors.errorContainer,
@@ -806,12 +809,17 @@ class _Notice extends StatelessWidget {
           spacing: 8,
           children: [
             ExcludeSemantics(
-              child: Icon(
-                warning
-                    ? Icons.warning_amber_rounded
-                    : Icons.error_outline_rounded,
-                color: foreground,
-                size: 20,
+              child: SizedBox(
+                height: firstLineHeight,
+                child: Center(
+                  child: Icon(
+                    warning
+                        ? Icons.warning_amber_rounded
+                        : Icons.error_outline_rounded,
+                    color: foreground,
+                    size: 20,
+                  ),
+                ),
               ),
             ),
             Expanded(
@@ -820,12 +828,7 @@ class _Notice extends StatelessWidget {
                 children: [
                   Semantics(
                     liveRegion: true,
-                    child: Text(
-                      message,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: foreground,
-                      ),
-                    ),
+                    child: Text(message, style: style),
                   ),
                   ?action,
                 ],

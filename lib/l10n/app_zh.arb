@@ -954,5 +954,8 @@
   "courseIconGroups": "小組合作",
   "courseIconCampaign": "公告",
   "courseIconQuiz": "測驗",
-  "courseIconStar": "收藏"
+  "courseIconStar": "收藏",
+  "backgroundLightFade": "淺色背景淡化",
+  "backgroundDarkDimming": "深色背景壓暗",
+  "backgroundTextProtectionHint": "背景遮罩低於 30% 時，加入柔和文字陰影。"
 }

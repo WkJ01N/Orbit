@@ -21,7 +21,7 @@ BackgroundSettings sample() => BackgroundSettings(
   pages: {
     BackgroundPage.grid: PageBackgroundSettings(
       assetId: asset.id,
-      framing: const BackgroundFraming(zoom: 2, x: .1),
+      framing: const BackgroundFraming(zoom: 2, x: .1, lightFade: .72),
     ),
     BackgroundPage.upcoming: const PageBackgroundSettings(followGrid: true),
   },
@@ -79,7 +79,7 @@ void main() {
       expect(protected.page(BackgroundPage.grid).framing.zoom, 2);
       settings = settings.setFraming(
         BackgroundPage.grid,
-        const BackgroundFraming(zoom: 3, dim: .9, blur: .5),
+        const BackgroundFraming(zoom: 3, dim: .9, lightFade: .64, blur: .5),
       );
       expect(settings.page(BackgroundPage.grid).framing.zoom, 3);
       settings = settings.detach(BackgroundPage.upcoming);
@@ -89,6 +89,7 @@ void main() {
       );
       expect(settings.resolved(BackgroundPage.upcoming).assetId, asset.id);
       expect(settings.resolved(BackgroundPage.upcoming).framing.zoom, 3);
+      expect(settings.resolved(BackgroundPage.upcoming).framing.lightFade, .64);
       expect(
         settings.continuityKey(BackgroundPage.upcoming),
         isNot(settings.continuityKey(BackgroundPage.grid)),
@@ -155,6 +156,23 @@ void main() {
       expect(PageBackgroundSettings.fromJson({}).autoTextProtection, true);
     },
   );
+
+  test('light fade defaults independently of saved dimming and is bounded', () {
+    final legacy = BackgroundFraming.fromJson({'dim': .37});
+    expect(legacy.overlayOpacity(Brightness.light), .58);
+    expect(legacy.overlayOpacity(Brightness.dark), .37);
+    final adjusted = legacy.copyWith(lightFade: .68);
+    final restored = BackgroundFraming.fromJson(adjusted.toJson());
+    expect(restored.overlayOpacity(Brightness.light), .68);
+    expect(restored.overlayOpacity(Brightness.dark), .37);
+
+    expect(BackgroundFraming.fromJson({'lightFade': -1}).lightFade, 0);
+    expect(BackgroundFraming.fromJson({'lightFade': 2}).lightFade, .9);
+    expect(
+      BackgroundFraming.fromJson({'lightFade': double.nan}).lightFade,
+      .58,
+    );
+  });
 
   test('non-finite framing is normalized and managed paths cannot escape', () {
     final frame = BackgroundFraming.fromJson({

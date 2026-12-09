@@ -35,7 +35,7 @@ final _settings = BackgroundSettings(
   pages: {
     BackgroundPage.grid: PageBackgroundSettings(
       assetId: _asset.id,
-      framing: const BackgroundFraming(dim: 0),
+      framing: const BackgroundFraming(dim: 0, lightFade: 0),
       regions: const {BackgroundRegionId.header, BackgroundRegionId.content},
     ),
     BackgroundPage.settings: const PageBackgroundSettings(followGrid: true),

@@ -600,8 +600,11 @@ void main() {
           appDatabaseProvider.overrideWithValue(database),
           settingsServiceProvider.overrideWithValue(SettingsService()),
           accountServiceProvider.overrideWithValue(
-            _FailingRestoreAccountService(
-              const AccountSyncException('http_502', 'upstream unavailable'),
+            _RestoringAccountService(
+              () async => throw const AccountSyncException(
+                'http_502',
+                'upstream unavailable',
+              ),
             ),
           ),
         ],
@@ -621,8 +624,11 @@ void main() {
           appDatabaseProvider.overrideWithValue(database),
           settingsServiceProvider.overrideWithValue(SettingsService()),
           accountServiceProvider.overrideWithValue(
-            _FailingRestoreAccountService(
-              const AccountSyncException('session_invalid', 'revoked'),
+            _RestoringAccountService(
+              () async => throw const AccountSyncException(
+                'session_invalid',
+                'revoked',
+              ),
             ),
           ),
         ],
@@ -636,6 +642,51 @@ void main() {
       expect(await database.activeSyncAccount(), isNull);
     },
   );
+
+  test('session loss during startup sync shows local statistics', () async {
+    SharedPreferences.setMockInitialValues({});
+    const stored = SyncAccount(uid: 'user-1', email: 'one@example.com');
+    await database.setActiveSyncAccount(stored);
+    await database.applyRemoteEntities([
+      const SyncEntity(
+        type: SyncEntityType.statistic,
+        id: 'day|2026-09-21',
+        payload: {
+          'kind': 'day',
+          'date': '2026-09-21',
+          'updatedAt': '2026-09-21T08:00:00Z',
+        },
+      ),
+    ]);
+    final backend = _MemoryBackend(
+      pullError: const AccountSyncException('session_invalid'),
+    );
+    final coordinator = ScheduleSyncCoordinator(
+      database: database,
+      backend: backend,
+      loadConfiguration: () async => const ImportConfiguration(),
+      saveConfiguration: (_) async {},
+      onCoursesChanged: () async {},
+    );
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(database),
+        settingsServiceProvider.overrideWithValue(SettingsService()),
+        accountServiceProvider.overrideWithValue(
+          _RestoringAccountService(() async => stored),
+        ),
+        scheduleSyncCoordinatorProvider.overrideWithValue(coordinator),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final status = await container.read(accountSyncProvider.future);
+    expect(backend.pullCursors, [0]);
+    expect(status.signedIn, isFalse);
+    expect(await database.activeSyncAccount(), isNull);
+    expect(await database.boundSyncAccountUid(), stored.uid);
+    expect((await database.statisticsRecords()).single['id'], 'day|2026-09-21');
+  });
 
   test(
     'applyRemoteEntities targets explicit accountUid and does not leak statistics into guest',
@@ -661,19 +712,19 @@ void main() {
   );
 }
 
-class _FailingRestoreAccountService implements AccountService {
-  _FailingRestoreAccountService(this.error);
+class _RestoringAccountService implements AccountService {
+  _RestoringAccountService(this._restore);
 
-  final Object error;
+  final Future<SyncAccount?> Function() _restore;
 
   @override
   bool get configured => true;
 
   @override
-  Future<SyncAccount?> restoreSession() async => throw error;
+  Future<SyncAccount?> restoreSession() => _restore();
 
   @override
-  Future<SyncAccount> refreshAccount() async => throw error;
+  Future<SyncAccount> refreshAccount() async => throw UnimplementedError();
 
   @override
   Future<SyncAccount> signIn(String email, String password) async =>
@@ -722,10 +773,11 @@ class _BisectingBackend extends _MemoryBackend {
 }
 
 class _MemoryBackend implements SyncBackend {
-  _MemoryBackend({this.pulled, this.snapshotValues = const []});
+  _MemoryBackend({this.pulled, this.snapshotValues = const [], this.pullError});
 
   final SyncEntity? pulled;
   final List<SyncEntity> snapshotValues;
+  final Object? pullError;
   final List<int> pullCursors = [];
   final List<int> pushBatchSizes = [];
   final List<SyncOperation> pushedOperations = [];
@@ -740,6 +792,7 @@ class _MemoryBackend implements SyncBackend {
   @override
   Future<SyncPullResult> pull(int cursor, {int limit = 200}) async {
     pullCursors.add(cursor);
+    if (pullError case final error?) throw error;
     if (_returned || pulled == null) {
       return SyncPullResult(cursor: cursor);
     }

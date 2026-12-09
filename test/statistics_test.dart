@@ -245,7 +245,7 @@ void main() {
     },
   );
   test(
-    'guest merge is explicit and account statistics remain isolated',
+    'guest merge is explicit, signed-in stats are isolated, and offline activity is deduplicated',
     () async {
       await db.refreshStatistics(
         now: DateTime(2025, 1, 1),
@@ -270,13 +270,127 @@ void main() {
         now: DateTime(2025, 1, 3),
         recordActivity: true,
       );
+      await db.refreshStatistics(
+        now: DateTime(2025, 1, 2),
+        recordActivity: true,
+      );
       await db.setActiveSyncAccount(
         const SyncAccount(uid: 'one', email: 'a@b.c'),
         resetState: true,
       );
       expect((await stats()).activeDays, 2);
       await db.setActiveSyncAccount(null);
-      expect((await stats()).activeDays, 0);
+      expect((await stats()).activeDays, 3);
+      expect((await stats()).firstUsedDate, '2025-01-01');
+      expect(await db.localStatisticsSyncEntities(), isEmpty);
+    },
+  );
+  test(
+    'sign-out retains history and queues offline statistic changes for the same account',
+    () async {
+      const account = SyncAccount(uid: 'one', email: 'a@b.c');
+      final firstDay = DateTime(2025, 1, 1, 9);
+      final later = DateTime(2099, 5, 2, 9);
+      Deadline completedDdl(String id, {bool counts = true}) => Deadline(
+        id: id,
+        subject: 'Math',
+        title: id,
+        dueAt: firstDay,
+        leadMinutes: const [60],
+        completedAt: firstDay,
+        countsTowardStatistics: counts,
+      );
+      final pendingDdl = Deadline(
+        id: 'pending-ddl',
+        subject: 'Math',
+        title: 'Pending homework',
+        dueAt: later,
+        leadMinutes: const [60],
+      );
+      await db.setActiveSyncAccount(account);
+      await db.upsertSessions([
+        lesson('old-course', firstDay),
+        lesson('old-exam', firstDay).copyWith(kind: SessionKind.exam),
+        lesson('pending-course', later),
+      ]);
+      await db.saveDeadline(completedDdl('old-ddl'));
+      await db.applyRemoteEntities([
+        SyncEntity(
+          type: SyncEntityType.deadline,
+          id: pendingDdl.id,
+          payload: pendingDdl.toSyncPayload(),
+        ),
+      ], accountUid: account.uid);
+      await db.refreshStatistics(
+        now: firstDay.add(const Duration(hours: 2)),
+        recordActivity: true,
+      );
+
+      await db.setActiveSyncAccount(null);
+      final history = await stats();
+      expect(history.activeDays, 1);
+      expect(history.attendedSessions, 1);
+      expect(history.completedExams, 1);
+      expect(history.completedDeadlines, 1);
+
+      await db.upsertSessions([
+        lesson('offline-course', firstDay.add(const Duration(days: 1))),
+      ]);
+      await db.saveDeadlines([
+        pendingDdl.copyWith(completedAt: later),
+        completedDdl('offline-ddl'),
+        completedDdl('not-counted', counts: false),
+      ]);
+      await db.refreshStatistics(
+        now: later.add(const Duration(days: 1)),
+        recordActivity: true,
+      );
+      final offline = await stats();
+      expect(offline.activeDays, 2);
+      expect(offline.attendedSessions, 3);
+      expect(offline.classMinutes, 270);
+      expect(offline.completedExams, 1);
+      expect(offline.completedDeadlines, 3);
+      expect(await db.hasGuestStatistics(), isFalse);
+      final pendingStatistics = (await db.pendingSyncMutations())
+          .where((m) => m.entity.type == SyncEntityType.statistic)
+          .map((m) => m.entity.id);
+      expect(
+        pendingStatistics,
+        containsAll([
+          'course|pending-course',
+          'course|offline-course',
+          'ddl|pending-ddl',
+          'ddl|offline-ddl',
+        ]),
+      );
+
+      await db.setActiveSyncAccount(account);
+      await db.refreshStatistics(now: later.add(const Duration(days: 1)));
+      expect((await stats()).records, unorderedEquals(offline.records));
+    },
+  );
+  test(
+    'offline reconciliation can update a historical claim after its binding is cleared',
+    () async {
+      const account = SyncAccount(uid: 'one', email: 'a@b.c');
+      await db.setActiveSyncAccount(account);
+      await db.upsertSessions([lesson('upcoming', DateTime(2099, 5, 1, 9))]);
+      await db.refreshStatistics(now: DateTime(2099, 5, 1));
+      await db.setActiveSyncAccount(null, clearBinding: true);
+      await db.refreshStatistics(now: DateTime(2099, 5, 2));
+      expect((await stats()).attendedSessions, 1);
+      expect(
+        (await db.statisticsRecords(owner: account.uid)).single['counted'],
+        isTrue,
+      );
+      expect(await db.statisticsRecords(owner: 'guest'), isEmpty);
+      expect(await db.pendingSyncMutations(), isEmpty);
+
+      await db.deleteSessionById('upcoming', deleteStatistics: true);
+      expect((await stats()).attendedSessions, 0);
+      await db.restoreDeletedSessionIds(['upcoming']);
+      expect((await stats()).attendedSessions, 1);
     },
   );
   test(

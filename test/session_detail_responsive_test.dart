@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,7 +56,12 @@ void main() {
             data: MediaQuery.of(
               context,
             ).copyWith(textScaler: TextScaler.linear(scale)),
-            child: child!,
+            child: DefaultTextHeightBehavior(
+              textHeightBehavior: const TextHeightBehavior(
+                leadingDistribution: TextLeadingDistribution.even,
+              ),
+              child: child!,
+            ),
           ),
           home: Scaffold(
             body: Builder(
@@ -82,6 +88,35 @@ void main() {
       final value = tester.widget<Text>(find.text(label));
       expect(value.overflow, isNot(TextOverflow.ellipsis));
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('detail icons align to the first line at 320dp and 1.8× text', (
+    tester,
+  ) async {
+    const room = 'A1';
+    await open(tester, 320, 1.8, detail: session.copyWith(room: room));
+
+    void expectAligned(IconData icon, String value, {required bool wraps}) {
+      final text = find.text(value);
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      final painter = TextPainter(
+        text: paragraph.text,
+        textDirection: paragraph.textDirection,
+        textScaler: paragraph.textScaler,
+        textHeightBehavior: paragraph.textHeightBehavior,
+      )..layout(maxWidth: paragraph.constraints.maxWidth);
+      final lines = painter.computeLineMetrics();
+      painter.dispose();
+      expect(lines.length > 1, wraps);
+      expect(
+        tester.getCenter(find.byIcon(icon)).dy,
+        closeTo(tester.getTopLeft(text).dy + lines.first.height / 2, .75),
+      );
+    }
+
+    expectAligned(Icons.room_outlined, room, wraps: false);
+    expectAligned(Icons.notes_rounded, session.note!, wraps: true);
     expect(tester.takeException(), isNull);
   });
 

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:orbit/models/typography_settings.dart';
+import 'package:orbit/services/font_metrics_normalizer.dart';
 
 typedef RegisterFont =
     Future<void> Function(String family, List<Uint8List> bytes);
@@ -125,7 +126,7 @@ class FontService {
         if (sha256.convert(data).toString() != id) {
           throw const FormatException('Font hash mismatch');
         }
-        bytes = [data];
+        bytes = [normalizeFontMetrics(data)];
       }
       await _register(FontCatalog.family(id), bytes);
     }();

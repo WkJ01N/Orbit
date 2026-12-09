@@ -211,18 +211,22 @@ class _BackgroundRegionState extends State<BackgroundRegion> {
     if (scope == null || scope.settings.asset(scope.owner) == null) {
       return widget.child;
     }
+    final theme = Theme.of(context);
     return Material(
       color: BackgroundPageScope.color(
         context,
         widget.region,
-        Theme.of(context).colorScheme.surface,
+        theme.colorScheme.surface,
       ),
       surfaceTintColor: Colors.transparent,
       child: BackgroundTextProtection(
         enabled:
             scope.visible(widget.region) &&
             scope.settings.page(scope.owner).autoTextProtection,
-        dim: scope.settings.resolved(scope.owner).framing.dim,
+        dim: scope.settings
+            .resolved(scope.owner)
+            .framing
+            .overlayOpacity(theme.brightness),
         child: widget.child,
       ),
     );
@@ -238,6 +242,8 @@ class BackgroundTextProtection extends StatelessWidget {
     super.key,
   });
   final bool enabled;
+
+  /// Opacity of the wallpaper overlay in the active theme.
   final double dim;
   final Widget child;
   @override

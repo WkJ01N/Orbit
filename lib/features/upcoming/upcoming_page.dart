@@ -968,7 +968,6 @@ class _SessionCard extends ConsumerWidget {
       colors.surfaceContainerHigh,
     );
     final details = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DecoratedBox(
           decoration: BoxDecoration(

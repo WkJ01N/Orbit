@@ -88,26 +88,31 @@ class OrbitApp extends ConsumerWidget {
         _backgroundRoutes,
         pageEntranceRoutes,
       ],
-      builder: (context, child) => BackgroundHost(
-        routes: _backgroundRoutes,
-        child: AppScaffoldMessenger(
-          routeObserver: _messageRouteObserver,
-          child: DeadlineStrongHost(
-            navigatorKey: _navigatorKey,
-            child: StrongReminderHost(
+      builder: (context, child) => DefaultTextHeightBehavior(
+        textHeightBehavior: const TextHeightBehavior(
+          leadingDistribution: TextLeadingDistribution.even,
+        ),
+        child: BackgroundHost(
+          routes: _backgroundRoutes,
+          child: AppScaffoldMessenger(
+            routeObserver: _messageRouteObserver,
+            child: DeadlineStrongHost(
               navigatorKey: _navigatorKey,
-              child: UpdateHost(
+              child: StrongReminderHost(
                 navigatorKey: _navigatorKey,
-                child: ArchiveLifecycleHost(
-                  child: StatisticsLifecycleHost(
-                    child: _AccountSyncLifecycleHost(
-                      child: _WemustAutoSyncLifecycleHost(
-                        child: AndroidWidgetLifecycleHost(
-                          child: NotificationPermissionHost(
-                            navigatorKey: _navigatorKey,
-                            child: TypographyWarningHost(
+                child: UpdateHost(
+                  navigatorKey: _navigatorKey,
+                  child: ArchiveLifecycleHost(
+                    child: StatisticsLifecycleHost(
+                      child: _AccountSyncLifecycleHost(
+                        child: _WemustAutoSyncLifecycleHost(
+                          child: AndroidWidgetLifecycleHost(
+                            child: NotificationPermissionHost(
                               navigatorKey: _navigatorKey,
-                              child: child!,
+                              child: TypographyWarningHost(
+                                navigatorKey: _navigatorKey,
+                                child: child!,
+                              ),
                             ),
                           ),
                         ),

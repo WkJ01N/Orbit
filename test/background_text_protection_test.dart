@@ -5,7 +5,7 @@ import 'package:orbit/models/background_settings.dart';
 
 void main() {
   testWidgets(
-    'text protection is region scoped, fades with dimming and does not enter dialogs',
+    'text protection responds to the active wallpaper overlay and stays out of dialogs',
     (tester) async {
       final asset = BackgroundAsset(
         id: 'a' * 64,
@@ -15,7 +15,7 @@ void main() {
         height: 100,
       );
       Widget app(
-        double dim, {
+        double overlay, {
         bool protect = true,
         Brightness brightness = Brightness.light,
       }) => MaterialApp(
@@ -29,7 +29,9 @@ void main() {
               BackgroundPage.grid: PageBackgroundSettings(
                 assetId: asset.id,
                 regions: {BackgroundRegionId.header},
-                framing: BackgroundFraming(dim: dim),
+                framing: brightness == Brightness.light
+                    ? BackgroundFraming(lightFade: overlay, dim: .9)
+                    : BackgroundFraming(dim: overlay),
                 autoTextProtection: protect,
               ),
             },

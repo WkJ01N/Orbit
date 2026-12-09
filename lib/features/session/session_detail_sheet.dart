@@ -216,7 +216,6 @@ class _SessionHeading extends ConsumerWidget {
     final section = session.section.trim();
 
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DecoratedBox(
           decoration: BoxDecoration(
@@ -346,25 +345,28 @@ class _DetailRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final style = theme.textTheme.bodyMedium;
+    final firstLineHeight =
+        MediaQuery.textScalerOf(context).scale(style?.fontSize ?? 14) *
+        (style?.height ?? 1.4);
     return Semantics(
       label: label,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: Icon(
-              icon,
-              size: 18,
-              color: theme.colorScheme.onSurfaceVariant,
+          SizedBox(
+            height: firstLineHeight,
+            child: Center(
+              child: Icon(
+                icon,
+                size: 18,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
           const SizedBox(width: 9),
           Expanded(
-            child: DefaultTextStyle.merge(
-              style: theme.textTheme.bodyMedium,
-              child: child,
-            ),
+            child: DefaultTextStyle.merge(style: style, child: child),
           ),
         ],
       ),

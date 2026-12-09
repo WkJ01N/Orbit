@@ -177,7 +177,7 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
       }
       _suppressLocalTrigger = true;
       try {
-        return await ref.read(scheduleSyncCoordinatorProvider).synchronize();
+        return await _synchronizeAccount();
       } finally {
         _suppressLocalTrigger = false;
       }
@@ -332,6 +332,15 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
     } while (_syncQueued);
   }
 
+  Future<SyncStatus> _synchronizeAccount() async {
+    final status = await ref
+        .read(scheduleSyncCoordinatorProvider)
+        .synchronize();
+    if (status.message != 'session_invalid') return status;
+    await ref.read(appDatabaseProvider).setActiveSyncAccount(null);
+    return const SyncStatus();
+  }
+
   Future<void> _performSync() async {
     final current = state.value;
     if (current == null ||
@@ -342,16 +351,11 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
     state = AsyncData(current.copyWith(phase: SyncPhase.syncing));
     _suppressLocalTrigger = true;
     try {
-      final synchronized = await ref
-          .read(scheduleSyncCoordinatorProvider)
-          .synchronize();
-      if (synchronized.message == 'session_invalid') {
-        await ref.read(appDatabaseProvider).setActiveSyncAccount(null);
-        state = const AsyncData(SyncStatus());
-        return;
-      }
+      final synchronized = await _synchronizeAccount();
       state = AsyncData(synchronized);
-      ref.read(importConfigurationRefreshProvider.notifier).state++;
+      if (synchronized.signedIn) {
+        ref.read(importConfigurationRefreshProvider.notifier).state++;
+      }
     } catch (error) {
       final message = '$error';
       final offline = isAccountNetworkError(error);

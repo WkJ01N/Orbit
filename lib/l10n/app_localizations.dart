@@ -4957,6 +4957,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Favorite'**
   String get courseIconStar;
+
+  /// No description provided for @backgroundLightFade.
+  ///
+  /// In en, this message translates to:
+  /// **'Light mode fade'**
+  String get backgroundLightFade;
+
+  /// No description provided for @backgroundDarkDimming.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark mode dimming'**
+  String get backgroundDarkDimming;
+
+  /// No description provided for @backgroundTextProtectionHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Adds soft text shadows when the wallpaper overlay is below 30%.'**
+  String get backgroundTextProtectionHint;
 }
 
 class _AppLocalizationsDelegate

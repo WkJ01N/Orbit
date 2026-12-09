@@ -15,7 +15,8 @@ extension BackupDatabase on AppDatabase {
   }) async {
     await refreshStatistics();
     await _db.transaction((txn) async {
-      final owner = await _statisticsOwner(txn);
+      final offline = await _statisticsOwner(txn) == 'guest';
+      final owner = await _statisticsOwner(txn, includeBound: true);
       if (sessions != null) {
         final existing = await txn.query('course_sessions');
         final importedIds = sessions.map((s) => s.id).toSet();
@@ -128,16 +129,18 @@ extension BackupDatabase on AppDatabase {
         if (replace) {
           for (final row in await txn.query(
             'statistics_records',
-            where: 'owner=?',
-            whereArgs: [owner],
+            where: offline ? null : 'owner=?',
+            whereArgs: offline ? null : [owner],
           )) {
             final r = Map<String, dynamic>.from(
               jsonDecode(row['payload'] as String) as Map,
             )..remove('updatedAt');
-            await _writeStatistic(txn, owner, row['id'] as String, {
-              ...r,
-              'excluded': true,
-            });
+            await _writeStatistic(
+              txn,
+              row['owner'] as String,
+              row['id'] as String,
+              {...r, 'excluded': true},
+            );
           }
         }
         for (final r in statistics) {

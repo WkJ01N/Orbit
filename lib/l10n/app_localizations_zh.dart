@@ -2637,6 +2637,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get courseIconStar => '收藏';
+
+  @override
+  String get backgroundLightFade => '淺色背景淡化';
+
+  @override
+  String get backgroundDarkDimming => '深色背景壓暗';
+
+  @override
+  String get backgroundTextProtectionHint => '背景遮罩低於 30% 時，加入柔和文字陰影。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -5272,6 +5281,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get courseIconStar => '收藏';
+
+  @override
+  String get backgroundLightFade => '浅色背景淡化';
+
+  @override
+  String get backgroundDarkDimming => '深色背景压暗';
+
+  @override
+  String get backgroundTextProtectionHint => '背景遮罩低于 30% 时，添加柔和文字阴影。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -7907,4 +7925,13 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get courseIconStar => '收藏';
+
+  @override
+  String get backgroundLightFade => '淺色背景淡化';
+
+  @override
+  String get backgroundDarkDimming => '深色背景壓暗';
+
+  @override
+  String get backgroundTextProtectionHint => '背景遮罩低於 30% 時，加入柔和文字陰影。';
 }

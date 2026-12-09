@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/background/background_host.dart';
+import 'package:orbit/core/background/background_media.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/features/settings/background_editor_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -361,6 +362,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
+            darkTheme: ThemeData.dark(),
             builder: (context, child) => ValueListenableBuilder<double>(
               valueListenable: textScale,
               builder: (context, scale, _) => MediaQuery(
@@ -491,6 +493,56 @@ void main() {
       await next();
       expect(scope().owner, BackgroundPage.grid);
       expect(find.text('Apply to other pages?'), findsNothing);
+      await resize(const Size(320, 650));
+      textScale.value = 1.6;
+      await tester.pumpAndSettle();
+      final overlaySlider = find.byKey(const Key('background-overlay-slider'));
+      double sliderValue() => tester.widget<Slider>(overlaySlider).value;
+      BackgroundFraming previewFrame() =>
+          tester.widget<BackgroundMedia>(find.byType(BackgroundMedia)).framing;
+      void expectOverlay(Color color) => expect(
+        find.descendant(
+          of: find.byType(BackgroundMedia),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ColoredBox && widget.color == color,
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.ensureVisible(overlaySlider);
+      expect(tester.widget<Slider>(overlaySlider).max, .9);
+      expect(sliderValue(), .58);
+      expect(find.text('Light mode fade 58%'), findsOneWidget);
+      expectOverlay(Colors.white.withValues(alpha: .58));
+      await tester.tap(overlaySlider);
+      await tester.pumpAndSettle();
+      final lightFade = sliderValue();
+      expect(lightFade, closeTo(.45, .02));
+      expect(previewFrame().lightFade, lightFade);
+      expectOverlay(Colors.white.withValues(alpha: lightFade));
+      expect(previewFrame().dim, .2);
+
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(overlaySlider);
+      expect(sliderValue(), .2);
+      expect(find.text('Dark mode dimming 20%'), findsOneWidget);
+      expectOverlay(Colors.black.withValues(alpha: .2));
+      await tester.tapAt(tester.getCenter(overlaySlider) + const Offset(28, 0));
+      await tester.pumpAndSettle();
+      final dim = sliderValue();
+      expect(dim, greaterThan(lightFade));
+      expectOverlay(Colors.black.withValues(alpha: dim));
+      expect(previewFrame().lightFade, lightFade);
+
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      await resize(const Size(400, 900));
+      textScale.value = 1;
+      await tester.pumpAndSettle();
+      expect(sliderValue(), lightFade);
+      expect(tester.takeException(), isNull);
       await capture('mobile');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
@@ -505,6 +557,8 @@ void main() {
       expect(saved.resolved(BackgroundPage.grid).assetId, 'b' * 64);
       expect(saved.page(BackgroundPage.upcoming).assetId, isNull);
       expect(saved.resolved(BackgroundPage.grid).framing.zoom, greaterThan(1));
+      expect(saved.resolved(BackgroundPage.grid).framing.lightFade, lightFade);
+      expect(saved.resolved(BackgroundPage.grid).framing.dim, dim);
       await tester.tap(find.text('Open backgrounds'));
       await tester.pumpAndSettle();
       expect(find.text('Choose a page'), findsOneWidget);

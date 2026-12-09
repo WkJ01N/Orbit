@@ -21,28 +21,42 @@ Future<void> _createStatisticsSchema(DatabaseExecutor db) async {
 }
 
 extension StatisticsDatabase on AppDatabase {
-  Future<String> _statisticsOwner(DatabaseExecutor db) async {
+  Future<String> _statisticsOwner(
+    DatabaseExecutor db, {
+    bool includeBound = false,
+  }) async {
     final rows = await db.query(
       'sync_metadata',
-      where: 'key=?',
-      whereArgs: ['active_account_uid'],
+      columns: ['value'],
+      where: includeBound ? 'key IN (?, ?)' : 'key=?',
+      whereArgs: ['active_account_uid', if (includeBound) 'bound_account_uid'],
+      orderBy: 'key',
+      limit: 1,
     );
     return rows.isEmpty ? 'guest' : rows.first['value'] as String;
   }
 
+  /// Shows the cached history of this device while signed out. An explicit
+  /// owner restricts the read to that owner for account synchronization.
   Future<List<Map<String, dynamic>>> statisticsRecords({String? owner}) async {
-    owner ??= await _statisticsOwner(_db);
-    return (await _db.query(
-          'statistics_records',
-          where: 'owner=?',
-          whereArgs: [owner],
-        ))
-        .map(
-          (r) => Map<String, dynamic>.from(
-            jsonDecode(r['payload'] as String) as Map,
-          )..['id'] = r['id'],
-        )
-        .toList();
+    final active = owner ?? await _statisticsOwner(_db);
+    final offline = owner == null && active == 'guest';
+    final rows = await _db.query(
+      'statistics_records',
+      where: offline ? null : 'owner=?',
+      whereArgs: offline ? null : [active],
+    );
+    final records = <String, Map<String, dynamic>>{};
+    for (final row in rows) {
+      final id = row['id'] as String;
+      records[id] = _mergeStatisticValues(
+        records[id],
+        Map<String, dynamic>.from(jsonDecode(row['payload'] as String) as Map),
+      );
+    }
+    return [
+      for (final entry in records.entries) {...entry.value, 'id': entry.key},
+    ];
   }
 
   Future<bool> hasGuestStatistics() async =>
@@ -87,7 +101,9 @@ extension StatisticsDatabase on AppDatabase {
       'id': id,
       'payload': jsonEncode(next),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
-    if (queue && owner != 'guest' && owner == await _statisticsOwner(txn)) {
+    if (queue &&
+        owner != 'guest' &&
+        owner == await _statisticsOwner(txn, includeBound: true)) {
       await AppDatabase._queueSyncEntity(
         txn,
         SyncEntity(type: SyncEntityType.statistic, id: id, payload: next),
@@ -97,11 +113,12 @@ extension StatisticsDatabase on AppDatabase {
     return true;
   }
 
-  Future<bool> _claimStatistic(
+  Future<String?> _claimStatistic(
     DatabaseExecutor txn,
     String id,
-    String owner,
-  ) async {
+    String owner, {
+    required bool offline,
+  }) async {
     final rows = await txn.query(
       'statistics_sources',
       where: 'id=?',
@@ -109,9 +126,9 @@ extension StatisticsDatabase on AppDatabase {
     );
     if (rows.isNotEmpty) {
       final existingOwner = rows.first['owner'] as String;
-      if (existingOwner == owner) return true;
-      // Never let the guest fallback hijack items claimed by a real account.
-      if (owner == 'guest' && existingOwner != 'guest') return false;
+      if (existingOwner == owner) return owner;
+      // Offline reconciliation updates a claimed source in place.
+      if (offline) return existingOwner;
       if (owner != 'guest' && existingOwner == 'guest') {
         final owned = await txn.query(
           'statistics_records',
@@ -127,7 +144,7 @@ extension StatisticsDatabase on AppDatabase {
             where: 'id=?',
             whereArgs: [id],
           );
-          return true;
+          return owner;
         }
       }
       final previous = await txn.query(
@@ -143,7 +160,7 @@ extension StatisticsDatabase on AppDatabase {
             where: 'id=?',
             whereArgs: [id],
           );
-          return true;
+          return owner;
         }
         if (previous.isNotEmpty) {
           final old = Map<String, dynamic>.from(
@@ -156,14 +173,14 @@ extension StatisticsDatabase on AppDatabase {
               where: 'id=?',
               whereArgs: [id],
             );
-            return true;
+            return owner;
           }
         }
       }
-      return false;
+      return null;
     }
     await txn.insert('statistics_sources', {'id': id, 'owner': owner});
-    return true;
+    return owner;
   }
 
   Future<void> refreshStatistics({
@@ -173,7 +190,8 @@ extension StatisticsDatabase on AppDatabase {
     final at = now ?? DateTime.now();
     var changed = false;
     await _db.transaction((txn) async {
-      final owner = await _statisticsOwner(txn);
+      final offline = await _statisticsOwner(txn) == 'guest';
+      final owner = await _statisticsOwner(txn, includeBound: true);
       if (recordActivity) {
         final date = AppDatabase._dateKey(at);
         changed |= await _writeStatistic(txn, owner, 'day|$date', {
@@ -216,11 +234,17 @@ extension StatisticsDatabase on AppDatabase {
         final s = CourseSession.fromMap(row);
         final id = '${s.isExam ? 'exam' : 'course'}|${aliases[s.id] ?? s.id}';
         activeSources.add(id);
-        if (!await _claimStatistic(txn, id, owner)) continue;
+        final sourceOwner = await _claimStatistic(
+          txn,
+          id,
+          owner,
+          offline: offline,
+        );
+        if (sourceOwner == null) continue;
         final previous = await txn.query(
           'statistics_records',
           where: 'owner=? AND id=?',
-          whereArgs: [owner, id],
+          whereArgs: [sourceOwner, id],
         );
         final old = previous.isEmpty
             ? <String, dynamic>{}
@@ -235,15 +259,17 @@ extension StatisticsDatabase on AppDatabase {
           at: s.startAt,
         )!;
         if (old['counted'] == true) {
-          if (old['semesterId'] == null) {
-            changed |= await _writeStatistic(txn, owner, id, {
-              ...old..remove('updatedAt'),
-              'semesterId': semester.id,
+          if (old['semesterId'] == null || old['withdrawn'] == true) {
+            changed |= await _writeStatistic(txn, sourceOwner, id, {
+              ...old
+                ..remove('updatedAt')
+                ..remove('withdrawn'),
+              'semesterId': old['semesterId'] ?? semester.id,
             });
           }
           continue;
         }
-        changed |= await _writeStatistic(txn, owner, id, {
+        changed |= await _writeStatistic(txn, sourceOwner, id, {
           'kind': s.isExam ? 'exam' : 'course',
           'semesterId': semester.id,
           'name': s.courseName,
@@ -259,8 +285,9 @@ extension StatisticsDatabase on AppDatabase {
       // snapshots too, so absent future lessons cannot block course completion.
       for (final row in await txn.query(
         'statistics_records',
-        where: "owner=? AND (id LIKE 'course|%' OR id LIKE 'exam|%')",
-        whereArgs: [owner],
+        where:
+            "${offline ? '' : 'owner=? AND '}(id LIKE 'course|%' OR id LIKE 'exam|%')",
+        whereArgs: offline ? null : [owner],
       )) {
         final value = Map<String, dynamic>.from(
           jsonDecode(row['payload'] as String) as Map,
@@ -269,10 +296,12 @@ extension StatisticsDatabase on AppDatabase {
             !activeSources.contains(row['id']) &&
             value['withdrawn'] != true) {
           value.remove('updatedAt');
-          changed |= await _writeStatistic(txn, owner, row['id'] as String, {
-            ...value,
-            'withdrawn': true,
-          });
+          changed |= await _writeStatistic(
+            txn,
+            row['owner'] as String,
+            row['id'] as String,
+            {...value, 'withdrawn': true},
+          );
         }
       }
       for (final row in await txn.query(
@@ -280,25 +309,39 @@ extension StatisticsDatabase on AppDatabase {
         where:
             'deleted_at IS NULL AND completed_at IS NOT NULL AND counts_toward_statistics=1',
       )) {
-        final d = Deadline.fromMap(row);
-        final id = 'ddl|${d.id}';
-        if (await _claimStatistic(txn, id, owner)) {
-          final exists = await txn.query(
-            'statistics_records',
-            where: 'owner=? AND id=?',
-            whereArgs: [owner, id],
-          );
-          if (exists.isEmpty) {
-            changed |= await _writeStatistic(txn, owner, id, {
-              'kind': 'ddl',
-              'name': d.title,
-              'completedAt': d.completedAt!.toUtc().toIso8601String(),
-            });
-          }
-        }
+        changed |= await _recordCompletedDeadlineStatistic(
+          txn,
+          Deadline.fromMap(row),
+          owner,
+          offline: offline,
+        );
       }
     });
     if (changed) _syncChanges.add(null);
+  }
+
+  Future<bool> _recordCompletedDeadlineStatistic(
+    DatabaseExecutor txn,
+    Deadline deadline,
+    String owner, {
+    required bool offline,
+  }) async {
+    final id = 'ddl|${deadline.id}';
+    final sourceOwner = await _claimStatistic(txn, id, owner, offline: offline);
+    if (sourceOwner == null) return false;
+    final exists = await txn.query(
+      'statistics_records',
+      columns: ['id'],
+      where: 'owner=? AND id=?',
+      whereArgs: [sourceOwner, id],
+      limit: 1,
+    );
+    if (exists.isNotEmpty) return false;
+    return _writeStatistic(txn, sourceOwner, id, {
+      'kind': 'ddl',
+      'name': deadline.title,
+      'completedAt': deadline.completedAt!.toUtc().toIso8601String(),
+    });
   }
 
   Future<void> assignSemester(
@@ -319,6 +362,7 @@ extension StatisticsDatabase on AppDatabase {
     String name,
   ) async {
     final owner = await _statisticsOwner(txn);
+    final offline = owner == 'guest';
     for (final id in sessionIds.toSet()) {
       final rows = await txn.query(
         'course_sessions',
@@ -349,14 +393,14 @@ extension StatisticsDatabase on AppDatabase {
           '${session.isExam ? 'exam' : 'course'}|${alias.isEmpty ? id : alias.first['stable_id']}';
       final snapshots = await txn.query(
         'statistics_records',
-        where: 'owner=? AND id=?',
-        whereArgs: [owner, key],
+        where: offline ? 'id=?' : 'owner=? AND id=?',
+        whereArgs: [if (!offline) owner, key],
       );
-      if (snapshots.isNotEmpty) {
+      for (final snapshot in snapshots) {
         final value = Map<String, dynamic>.from(
-          jsonDecode(snapshots.first['payload'] as String) as Map,
+          jsonDecode(snapshot['payload'] as String) as Map,
         )..remove('updatedAt');
-        await _writeStatistic(txn, owner, key, {
+        await _writeStatistic(txn, snapshot['owner'] as String, key, {
           ...value,
           'semesterId': semesterId,
           'semester': name,
@@ -376,10 +420,11 @@ extension StatisticsDatabase on AppDatabase {
   }) async {
     await _db.transaction((txn) async {
       final owner = await _statisticsOwner(txn);
+      final offline = owner == 'guest';
       for (final row in await txn.query(
         'statistics_records',
-        where: 'owner=?',
-        whereArgs: [owner],
+        where: offline ? null : 'owner=?',
+        whereArgs: offline ? null : [owner],
       )) {
         final value = Map<String, dynamic>.from(
           jsonDecode(row['payload'] as String) as Map,
@@ -397,11 +442,12 @@ extension StatisticsDatabase on AppDatabase {
           continue;
         }
         value.remove('updatedAt');
-        await _writeStatistic(txn, owner, row['id'] as String, {
-          ...value,
-          'semesterId': id,
-          'semester': name,
-        });
+        await _writeStatistic(
+          txn,
+          row['owner'] as String,
+          row['id'] as String,
+          {...value, 'semesterId': id, 'semester': name},
+        );
       }
     });
     _syncChanges.add(null);
@@ -415,7 +461,7 @@ extension StatisticsDatabase on AppDatabase {
     await _db.transaction(
       (txn) async => _writeStatistic(
         txn,
-        await _statisticsOwner(txn),
+        await _statisticsOwner(txn, includeBound: true),
         'profile',
         {'kind': 'profile', 'firstUsedDate': AppDatabase._dateKey(day)},
       ),
@@ -429,6 +475,7 @@ extension StatisticsDatabase on AppDatabase {
     bool excluded,
   ) async {
     final owner = await _statisticsOwner(txn);
+    final offline = owner == 'guest';
     for (final source in ids) {
       final aliases = await txn.query(
         'reminder_session_alias',
@@ -439,20 +486,21 @@ extension StatisticsDatabase on AppDatabase {
           '${source.startsWith('exam|') ? 'exam' : 'course'}|${aliases.isEmpty ? source : aliases.first['stable_id']}';
       final rows = await txn.query(
         'statistics_records',
-        where: 'owner=? AND id=?',
-        whereArgs: [owner, id],
+        where: offline ? 'id=?' : 'owner=? AND id=?',
+        whereArgs: [if (!offline) owner, id],
       );
-      if (rows.isEmpty) continue;
-      final value = Map<String, dynamic>.from(
-        jsonDecode(rows.first['payload'] as String) as Map,
-      )..remove('updatedAt');
-      if (excluded) {
-        value['excluded'] = true;
-      } else {
-        value.remove('excluded');
-        value.remove('withdrawn');
+      for (final row in rows) {
+        final value = Map<String, dynamic>.from(
+          jsonDecode(row['payload'] as String) as Map,
+        )..remove('updatedAt');
+        if (excluded) {
+          value['excluded'] = true;
+        } else {
+          value.remove('excluded');
+          value.remove('withdrawn');
+        }
+        await _writeStatistic(txn, row['owner'] as String, id, value);
       }
-      await _writeStatistic(txn, owner, id, value);
     }
   }
 
@@ -461,6 +509,7 @@ extension StatisticsDatabase on AppDatabase {
     Iterable<String> ids,
   ) async {
     final owner = await _statisticsOwner(txn);
+    final offline = owner == 'guest';
     for (final source in ids) {
       final alias = await txn.query(
         'reminder_session_alias',
@@ -471,16 +520,20 @@ extension StatisticsDatabase on AppDatabase {
           '${source.startsWith('exam|') ? 'exam' : 'course'}|${alias.isEmpty ? source : alias.first['stable_id']}';
       final rows = await txn.query(
         'statistics_records',
-        where: 'owner=? AND id=?',
-        whereArgs: [owner, id],
+        where: offline ? 'id=?' : 'owner=? AND id=?',
+        whereArgs: [if (!offline) owner, id],
       );
-      if (rows.isEmpty) continue;
-      final value = Map<String, dynamic>.from(
-        jsonDecode(rows.first['payload'] as String) as Map,
-      );
-      if (value['counted'] != true) {
-        value.remove('updatedAt');
-        await _writeStatistic(txn, owner, id, {...value, 'withdrawn': true});
+      for (final row in rows) {
+        final value = Map<String, dynamic>.from(
+          jsonDecode(row['payload'] as String) as Map,
+        );
+        if (value['counted'] != true) {
+          value.remove('updatedAt');
+          await _writeStatistic(txn, row['owner'] as String, id, {
+            ...value,
+            'withdrawn': true,
+          });
+        }
       }
     }
   }
@@ -542,12 +595,25 @@ extension StatisticsDatabase on AppDatabase {
       whereArgs: [owner, id],
     );
     final old = rows.isEmpty
-        ? <String, dynamic>{}
+        ? null
         : Map<String, dynamic>.from(
             jsonDecode(rows.first['payload'] as String) as Map,
           );
+    await _writeStatistic(
+      txn,
+      owner,
+      id,
+      _mergeStatisticValues(old, incoming),
+      queue: false,
+    );
+  }
+
+  Map<String, dynamic> _mergeStatisticValues(
+    Map<String, dynamic>? old,
+    Map<String, dynamic> incoming,
+  ) {
     var value = incoming;
-    if (old.isNotEmpty) {
+    if (old != null && old.isNotEmpty) {
       final comparison = DateTime.parse(
         incoming['updatedAt'] as String,
       ).compareTo(DateTime.parse(old['updatedAt'] as String));
@@ -579,10 +645,11 @@ extension StatisticsDatabase on AppDatabase {
         }
       }
     }
-    await _writeStatistic(txn, owner, id, value, queue: false);
+    return value;
   }
 
   Future<List<SyncEntity>> localStatisticsSyncEntities({String? owner}) async {
+    owner ??= await _statisticsOwner(_db);
     final revisions = await _syncRevisionMap();
     return [
       for (final r in await statisticsRecords(owner: owner))

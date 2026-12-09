@@ -80,22 +80,12 @@ mixin _AppDatabaseDeadlinesMixin on _AppDatabaseBase {
           SyncOperation.upsert,
         );
         if (value.completed && value.countsTowardStatistics) {
-          final owner = await _self._statisticsOwner(txn);
-          final id = 'ddl|${value.id}';
-          if (await _self._claimStatistic(txn, id, owner)) {
-            final exists = await txn.query(
-              'statistics_records',
-              where: 'owner=? AND id=?',
-              whereArgs: [owner, id],
-            );
-            if (exists.isEmpty) {
-              await _self._writeStatistic(txn, owner, id, {
-                'kind': 'ddl',
-                'name': value.title,
-                'completedAt': value.completedAt!.toUtc().toIso8601String(),
-              });
-            }
-          }
+          await _self._recordCompletedDeadlineStatistic(
+            txn,
+            value,
+            await _self._statisticsOwner(txn, includeBound: true),
+            offline: await _self._statisticsOwner(txn) == 'guest',
+          );
         }
       }
     });

@@ -112,11 +112,18 @@ class BackgroundFraming {
     this.allowEdges = false,
     this.fill = BackgroundEdgeFill.theme,
     this.dim = .2,
+    this.lightFade = defaultLightFade,
     this.blur = 0,
-  });
-  final double zoom, x, y, dim, blur;
+  }) : assert(lightFade >= 0 && lightFade <= maxOverlayOpacity);
+  static const double defaultLightFade = .58;
+  static const double maxOverlayOpacity = .9;
+  final double zoom, x, y, dim, lightFade, blur;
   final bool allowEdges;
   final BackgroundEdgeFill fill;
+
+  double overlayOpacity(Brightness brightness) =>
+      brightness == Brightness.light ? lightFade : dim;
+
   BackgroundFraming copyWith({
     double? zoom,
     double? x,
@@ -124,6 +131,7 @@ class BackgroundFraming {
     bool? allowEdges,
     BackgroundEdgeFill? fill,
     double? dim,
+    double? lightFade,
     double? blur,
   }) => BackgroundFraming(
     zoom: zoom ?? this.zoom,
@@ -132,6 +140,7 @@ class BackgroundFraming {
     allowEdges: allowEdges ?? this.allowEdges,
     fill: fill ?? this.fill,
     dim: dim ?? this.dim,
+    lightFade: lightFade ?? this.lightFade,
     blur: blur ?? this.blur,
   );
   Map<String, dynamic> toJson() => {
@@ -141,6 +150,7 @@ class BackgroundFraming {
     'allowEdges': allowEdges,
     'fill': fill.name,
     'dim': dim,
+    'lightFade': lightFade,
     'blur': blur,
   };
   factory BackgroundFraming.fromJson(Map<String, dynamic> j) =>
@@ -152,7 +162,13 @@ class BackgroundFraming {
         fill: j['fill'] == 'blur'
             ? BackgroundEdgeFill.blur
             : BackgroundEdgeFill.theme,
-        dim: _number(j['dim'], .2, 0, .9),
+        dim: _number(j['dim'], .2, 0, maxOverlayOpacity),
+        lightFade: _number(
+          j['lightFade'],
+          defaultLightFade,
+          0,
+          maxOverlayOpacity,
+        ),
         blur: _number(j['blur'], 0, 0, 1),
       );
 }

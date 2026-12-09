@@ -45,7 +45,6 @@ class _LocalImportCard extends StatelessWidget {
                 spacing: 12,
                 children: [
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     spacing: 12,
                     children: [
                       ExcludeSemantics(
