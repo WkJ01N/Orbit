@@ -1,386 +1,601 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/theme/layout_breakpoints.dart';
+import 'package:orbit/core/widgets/adaptive_action_pair.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
-import 'package:orbit/data/database/app_database.dart';
+import 'package:orbit/core/widgets/settings_group.dart';
+import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/features/settings/privacy_policy_page.dart';
 import 'package:orbit/features/settings/sync_content_page.dart';
+import 'package:orbit/features/settings/webdav_conflicts.dart';
+import 'package:orbit/features/settings/webdav_connection_form.dart';
+import 'package:orbit/features/settings/webdav_initial_merge.dart';
+import 'package:orbit/features/settings/webdav_snapshots_sheet.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
-import 'package:orbit/models/statistics_text.dart';
 import 'package:orbit/models/sync_update_text.dart';
 import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
-import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
-import 'package:orbit/services/webdav_client.dart';
 
-class AccountSyncPage extends ConsumerWidget {
+enum _PageAction { sync, createSnapshot, restoreSnapshot, disconnect, merge }
+
+class AccountSyncPage extends ConsumerStatefulWidget {
   const AccountSyncPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final text = _SyncText.of(context);
-    final state = ref.watch(accountSyncProvider);
-    return BackgroundScaffold(
-      appBar: AppBar(title: PageModule(child: Text(text.title))),
-      body: state.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => _ErrorView(
-          message: _friendlyError(text, error),
-          onRetry: () => ref.invalidate(accountSyncProvider),
-        ),
-        data: (status) => status.signedIn
-            ? _SignedInBody(status: status)
-            : ListView(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                children: [
-                  PageModule(
-                    child: FilledButton.icon(
-                      onPressed: () => _connect(context, ref),
-                      icon: const Icon(Icons.cloud_sync_outlined),
-                      label: Text(text.connect),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const _PrivacyLink(),
-                ],
-              ),
-      ),
-    );
-  }
-
-  Future<void> _connect(BuildContext context, WidgetRef ref) async {
-    try {
-      final preview = await showDialog<InitialSyncPreview>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => const _WebDavConnectionDialog(),
-      );
-      if (preview != null && context.mounted) {
-        await _showMergePreview(context, ref, preview);
-      }
-    } catch (error) {
-      if (context.mounted) _showSyncError(context, error);
-    }
-  }
+  ConsumerState<AccountSyncPage> createState() => _AccountSyncPageState();
 }
 
-class _PrivacyLink extends StatelessWidget {
-  const _PrivacyLink();
+class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
+  ({String uid, InitialSyncPreview data})? _preview;
+  _PageAction? _action;
+  bool _connecting = false;
 
-  @override
-  Widget build(BuildContext context) => PageModule(
-    child: ListTile(
-      leading: const Icon(Icons.privacy_tip_outlined),
-      title: Text(_SyncText.of(context).privacy),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => const PrivacyPolicyPage()),
-      ),
-    ),
-  );
-}
-
-class _SignedInBody extends ConsumerWidget {
-  const _SignedInBody({required this.status});
-
-  final SyncStatus status;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final text = _SyncText.of(context);
-    final account = status.account!;
-    final syncing = status.phase == SyncPhase.syncing;
-    final needsMerge = status.phase == SyncPhase.needsInitialMerge;
-    return ListView(
-      children: [
-        PageModule(
-          child: ListTile(
-            leading: const Icon(Icons.dns_outlined),
-            title: Text(account.username ?? 'WebDAV'),
-            subtitle: Text(account.email),
-          ),
-        ),
-        const Divider(),
-        PageModule(
-          child: ListTile(
-            leading: syncing
-                ? const SizedBox.square(
-                    dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(_statusIcon(status.phase)),
-            title: Text(_statusLabel(text, status)),
-            subtitle: Text(
-              status.lastSyncedAt == null
-                  ? text.neverSynced
-                  : text.lastSync(status.lastSyncedAt!),
-            ),
-            trailing: IconButton(
-              tooltip: text.syncNow,
-              onPressed: syncing || needsMerge
-                  ? null
-                  : () => _synchronize(context, ref),
-              icon: const Icon(Icons.refresh),
-            ),
-          ),
-        ),
-        if (status.pendingCount > 0)
-          PageModule(
-            child: ListTile(
-              leading: const Icon(Icons.upload_outlined),
-              title: Text(text.pending(status.pendingCount)),
-            ),
-          ),
-        if (status.conflictCount > 0)
-          PageModule(
-            child: ListTile(
-              leading: Icon(
-                Icons.warning_amber_rounded,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              title: Text(text.conflicts(status.conflictCount)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => const SyncConflictsPage(),
-                ),
-              ),
-            ),
-          ),
-        if (needsMerge)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: PageModule(
-              child: FilledButton.icon(
-                onPressed: () => _resumeInitialMerge(context, ref),
-                icon: const Icon(Icons.merge_outlined),
-                label: Text(text.reviewMerge),
-              ),
-            ),
-          ),
-        const Divider(),
-        PageModule(
-          child: ListTile(
-            leading: const Icon(Icons.tune),
-            title: Text(SyncUpdateText.of(context).content),
-            trailing: const Icon(Icons.chevron_right),
-            enabled: !needsMerge && !syncing,
-            onTap: needsMerge || syncing
-                ? null
-                : () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => const SyncContentPage(),
-                    ),
-                  ),
-          ),
-        ),
-        FutureBuilder<Map<String, dynamic>>(
-          future: ref
-              .read(settingsServiceProvider)
-              .loadLocalJson('sync_sound_reselect'),
-          builder: (context, snapshot) => snapshot.data?['required'] == true
-              ? PageModule(
-                  child: ListTile(
-                    leading: const Icon(Icons.volume_up_outlined),
-                    title: Text(SyncUpdateText.of(context).soundHint),
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-        const _AutoSyncSection(),
-        const Divider(),
-        PageModule(
-          child: ListTile(
-            leading: const Icon(Icons.link_off),
-            title: Text(text.disconnect),
-            enabled: !syncing,
-            onTap: syncing ? null : () => _confirmDisconnect(context, ref),
-          ),
-        ),
-        const _PrivacyLink(),
-      ],
-    );
-  }
-
-  Future<void> _synchronize(BuildContext context, WidgetRef ref) async {
-    try {
-      await ref.read(accountSyncProvider.notifier).synchronizeNow();
-    } catch (error) {
-      if (context.mounted) _showSyncError(context, error);
-    }
-  }
-}
-
-class _WebDavConnectionDialog extends ConsumerStatefulWidget {
-  const _WebDavConnectionDialog();
-
-  @override
-  ConsumerState<_WebDavConnectionDialog> createState() =>
-      _WebDavConnectionDialogState();
-}
-
-class _WebDavConnectionDialogState
-    extends ConsumerState<_WebDavConnectionDialog> {
-  final _server = TextEditingController();
-  final _remotePath = TextEditingController(text: '/Orbit');
-  final _username = TextEditingController();
-  final _password = TextEditingController();
-  bool _allowInsecureHttp = false;
-  bool _busy = false;
-  bool _connected = false;
-  String? _error;
-
-  @override
-  void dispose() {
-    _server.dispose();
-    _remotePath.dispose();
-    _username.dispose();
-    _password.dispose();
-    super.dispose();
-  }
-
-  void _clearResult() {
-    if (_connected || _error != null) {
-      setState(() {
-        _connected = false;
-        _error = null;
-      });
-    }
-  }
-
-  Future<void> _submit({required bool connect}) async {
-    if (_busy) return;
-    final creds = WebDavCredentials(
-      config: WebDavConfig(
-        serverUrl: _server.text,
-        remotePath: _remotePath.text,
-        username: _username.text.trim(),
-        allowInsecureHttp: _allowInsecureHttp,
-      ),
-      password: _password.text,
-    );
-    setState(() {
-      _busy = true;
-      _connected = false;
-      _error = null;
-    });
-    try {
-      creds.config.validate();
-      final notifier = ref.read(accountSyncProvider.notifier);
-      if (connect) {
-        final preview = await notifier.connectWebDav(creds);
-        if (mounted) Navigator.of(context).pop(preview);
-      } else {
-        await notifier.testWebDavConnection(creds);
-        if (mounted) setState(() => _connected = true);
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(() => _error = _friendlyError(_SyncText.of(context), error));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  bool get _busy => _action != null || _connecting;
+  AccountSyncNotifier get _notifier => ref.read(accountSyncProvider.notifier);
 
   @override
   Widget build(BuildContext context) {
-    final text = _SyncText.of(context);
-    final colors = Theme.of(context).colorScheme;
-    return PopScope(
-      canPop: !_busy,
-      child: AlertDialog(
-        title: Text(text.connect),
-        scrollable: true,
-        constraints: const BoxConstraints(maxWidth: 468),
-        content: SizedBox(
-          width: 420,
+    final l10n = AppLocalizations.of(context)!;
+    final state = ref.watch(accountSyncProvider);
+    return BackgroundScaffold(
+      appBar: AppBar(title: PageModule(child: Text(l10n.webdavTitle))),
+      body: state.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, _) => _pageList('webdav-error', [
+          const SizedBox(height: 12),
+          Text(webDavErrorMessage(l10n, error), textAlign: TextAlign.center),
+          const SizedBox(height: 12),
+          Center(
+            child: OutlinedButton(
+              onPressed: () => ref.invalidate(accountSyncProvider),
+              child: Text(l10n.actionRetry),
+            ),
+          ),
+        ]),
+        data: (status) {
+          final account = status.account;
+          if (account == null) return _setup(l10n);
+          final credentials = ref.watch(webDavCredentialsProvider).valueOrNull;
+          if (status.phase == SyncPhase.needsInitialMerge ||
+              _action == _PageAction.merge) {
+            return _pageList('webdav-merge', [
+              WebDavInitialMerge(
+                key: ValueKey(account.uid),
+                preview: _preview?.uid == account.uid ? _preview?.data : null,
+                connecting: _connecting,
+                confirming: _action == _PageAction.merge,
+                onConfirm: _confirmMerge,
+              ),
+              _connectionActions(l10n, credentials, disabled: _busy),
+              const _PrivacyLink(),
+            ]);
+          }
+          return _connected(l10n, status, account, credentials);
+        },
+      ),
+    );
+  }
+
+  Widget _pageList(String key, List<Widget> children) => ListView(
+    key: ValueKey(key),
+    padding: const EdgeInsets.only(top: 16, bottom: 24),
+    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+    children: children,
+  );
+
+  Widget _setup(AppLocalizations l10n) {
+    final theme = Theme.of(context);
+    return _pageList('webdav-setup', [
+      PageModule(
+        child: Card(
+          key: const Key('webdav-intro-card'),
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.cloud_sync_outlined,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    l10n.webdavIntro,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 16),
+      WebDavConnectionForm(
+        onTest: (credentials) => _notifier.testWebDavConnection(credentials),
+        onConnect: (credentials) =>
+            _connect(credentials, synchronizeLinked: true),
+      ),
+      const _PrivacyLink(),
+    ]);
+  }
+
+  Widget _connected(
+    AppLocalizations l10n,
+    SyncStatus status,
+    SyncAccount account,
+    WebDavCredentials? credentials,
+  ) {
+    final disabled = _busy || status.phase == SyncPhase.syncing;
+    return _pageList('webdav-connected', [
+      _ServerSummary(
+        status: status,
+        account: account,
+        config: credentials?.config,
+        syncing:
+            status.phase == SyncPhase.syncing || _action == _PageAction.sync,
+        onSync: disabled
+            ? null
+            : () => _run(_PageAction.sync, _notifier.synchronizeNow),
+      ),
+      const SizedBox(height: 16),
+      if (status.conflictCount > 0)
+        WebDavConflictsSection(key: ValueKey(account.uid), status: status),
+      SettingsGroup(
+        title: l10n.webdavSyncPreferences,
+        horizontalMargin: 0,
+        children: [
+          PageModule(
+            child: ListTile(
+              leading: const Icon(Icons.tune_rounded),
+              title: Text(l10n.webdavSyncContent),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: disabled
+                  ? null
+                  : () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const SyncContentPage(),
+                      ),
+                    ),
+            ),
+          ),
+          FutureBuilder<Map<String, dynamic>>(
+            future: ref
+                .read(settingsServiceProvider)
+                .loadLocalJson('sync_sound_reselect'),
+            builder: (context, snapshot) => snapshot.data?['required'] == true
+                ? PageModule(
+                    child: ListTile(
+                      leading: const Icon(Icons.volume_up_outlined),
+                      title: Text(SyncUpdateText.of(context).soundHint),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          const Divider(),
+          const _AutoSyncSection(),
+        ],
+      ),
+      SettingsGroup(
+        horizontalMargin: 0,
+        title: l10n.webdavSnapshots,
+        children: [
+          PageModule(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: OutlinedButton.icon(
+                key: const Key('webdav-create-snapshot'),
+                onPressed: disabled
+                    ? null
+                    : () => _run(
+                        _PageAction.createSnapshot,
+                        () async {
+                          await _notifier.createSnapshotBackup();
+                        },
+                        success: (l10n) => l10n.webdavSnapshotCreated,
+                      ),
+                icon: _action == _PageAction.createSnapshot
+                    ? const _SmallProgress()
+                    : const Icon(Icons.add_rounded),
+                label: Text(
+                  l10n.webdavCreateSnapshot,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ),
+          PageModule(
+            child: ListTile(
+              key: const Key('webdav-manage-snapshots'),
+              leading: _action == _PageAction.restoreSnapshot
+                  ? const _SmallProgress()
+                  : const Icon(Icons.history_rounded),
+              title: Text(l10n.webdavManageSnapshots),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: disabled ? null : _manageSnapshots,
+            ),
+          ),
+        ],
+      ),
+      _connectionActions(l10n, credentials, disabled: disabled),
+      const _PrivacyLink(),
+    ]);
+  }
+
+  Widget _connectionActions(
+    AppLocalizations l10n,
+    WebDavCredentials? credentials, {
+    required bool disabled,
+  }) => SettingsGroup(
+    horizontalMargin: 0,
+    title: l10n.webdavConnection,
+    children: [
+      PageModule(
+        child: ListTile(
+          key: const Key('webdav-edit'),
+          leading: const Icon(Icons.edit_outlined),
+          title: Text(l10n.webdavEdit),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: disabled || credentials == null
+              ? null
+              : () => _edit(credentials),
+        ),
+      ),
+      const Divider(),
+      PageModule(
+        child: ListTile(
+          key: const Key('webdav-disconnect'),
+          leading: _action == _PageAction.disconnect
+              ? const _SmallProgress()
+              : const Icon(Icons.link_off_rounded),
+          textColor: Theme.of(context).colorScheme.error,
+          iconColor: Theme.of(context).colorScheme.error,
+          title: Text(l10n.webdavDisconnect),
+          onTap: disabled ? null : _disconnect,
+        ),
+      ),
+    ],
+  );
+
+  Future<void> _connect(
+    WebDavCredentials credentials, {
+    required bool synchronizeLinked,
+  }) async {
+    if (_busy) return;
+    setState(() {
+      _connecting = true;
+      _preview = null;
+    });
+    try {
+      final preview = await _notifier.connectWebDav(credentials);
+      if (!mounted) return;
+      if (preview != null) {
+        _preview = (uid: credentials.config.accountUid, data: preview);
+      } else if (synchronizeLinked) {
+        await _notifier.synchronizeNow();
+      }
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
+  }
+
+  Future<void> _confirmMerge(
+    InitialSyncPreview preview,
+    Map<String, bool> choices,
+    bool mergeGuestStatistics,
+  ) => _run(
+    _PageAction.merge,
+    () => _notifier.confirmInitialMerge(
+      preview,
+      choices,
+      mergeGuestStatistics: mergeGuestStatistics,
+    ),
+  );
+
+  Future<void> _edit(WebDavCredentials credentials) =>
+      showAdaptiveBottomSheet<void>(
+        context: context,
+        maxDialogWidth: 560,
+        builder: (sheetContext) {
+          final wide =
+              MediaQuery.sizeOf(sheetContext).width >= kNarrowDialogBreakpoint;
+          return SingleChildScrollView(
+            key: const Key('webdav-edit-sheet'),
+            padding: EdgeInsets.fromLTRB(16, wide ? 16 : 0, 16, 0),
+            child: WebDavConnectionForm(
+              initialCredentials: credentials,
+              editing: true,
+              onTest: (value) => _notifier.testWebDavConnection(value),
+              onConnect: (value) async {
+                await _connect(value, synchronizeLinked: false);
+                if (sheetContext.mounted) Navigator.pop(sheetContext);
+              },
+            ),
+          );
+        },
+      );
+
+  Future<void> _manageSnapshots() async {
+    final accountUid = ref.read(accountSyncProvider).valueOrNull?.account?.uid;
+    final snapshot = await showWebDavSnapshots(
+      context,
+      _notifier.listSnapshotBackups,
+    );
+    if (snapshot == null ||
+        !mounted ||
+        ref.read(accountSyncProvider).valueOrNull?.account?.uid != accountUid) {
+      return;
+    }
+    await _run(
+      _PageAction.restoreSnapshot,
+      () => _notifier.restoreSnapshotBackup(snapshot.fileName),
+      success: (l10n) => l10n.webdavSnapshotRestored,
+    );
+  }
+
+  Future<void> _disconnect() async {
+    final l10n = AppLocalizations.of(context)!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final colors = Theme.of(dialogContext).colorScheme;
+        return AlertDialog(
+          scrollable: true,
+          title: Text(l10n.webdavDisconnect),
+          content: Text(l10n.webdavDisconnectConfirm),
+          actions: [
+            AdaptiveActionPair.dialog(
+              first: TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(
+                  MaterialLocalizations.of(dialogContext).cancelButtonLabel,
+                ),
+              ),
+              second: FilledButton(
+                key: const Key('webdav-disconnect-confirm'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.error,
+                  foregroundColor: colors.onError,
+                ),
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(l10n.webdavDisconnect, textAlign: TextAlign.center),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed == true && mounted) {
+      await _run(_PageAction.disconnect, _notifier.disconnectWebDav);
+      if (mounted &&
+          ref.read(accountSyncProvider).valueOrNull?.account == null) {
+        _preview = null;
+      }
+    }
+  }
+
+  Future<void> _run(
+    _PageAction action,
+    Future<void> Function() operation, {
+    String Function(AppLocalizations)? success,
+  }) async {
+    if (_busy) return;
+    setState(() => _action = action);
+    try {
+      await operation();
+      if (mounted && success != null) {
+        _showMessage(context, success(AppLocalizations.of(context)!));
+      }
+    } catch (error) {
+      if (mounted) _showError(context, error);
+    } finally {
+      if (mounted) setState(() => _action = null);
+    }
+  }
+}
+
+class _ServerSummary extends StatelessWidget {
+  const _ServerSummary({
+    required this.status,
+    required this.account,
+    required this.config,
+    required this.syncing,
+    required this.onSync,
+  });
+
+  final SyncStatus status;
+  final SyncAccount account;
+  final WebDavConfig? config;
+  final bool syncing;
+  final VoidCallback? onSync;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final (label, icon, fill, ink) = switch (status.phase) {
+      SyncPhase.syncing => (
+        l10n.webdavSyncing,
+        Icons.sync_rounded,
+        colors.primaryContainer,
+        colors.onPrimaryContainer,
+      ),
+      SyncPhase.offline => (
+        l10n.webdavOffline,
+        Icons.cloud_off_outlined,
+        colors.surfaceContainerHighest,
+        colors.onSurfaceVariant,
+      ),
+      SyncPhase.error => (
+        l10n.webdavSyncFailed,
+        Icons.error_outline_rounded,
+        colors.errorContainer,
+        colors.onErrorContainer,
+      ),
+      _ when status.conflictCount > 0 => (
+        l10n.webdavHasConflicts,
+        Icons.warning_amber_rounded,
+        colors.tertiaryContainer,
+        colors.onTertiaryContainer,
+      ),
+      _ when status.lastSyncedAt == null => (
+        l10n.webdavNeverSynced,
+        Icons.schedule_rounded,
+        colors.surfaceContainerHighest,
+        colors.onSurfaceVariant,
+      ),
+      _ => (
+        l10n.webdavSynced,
+        Icons.check_rounded,
+        colors.primaryContainer,
+        colors.onPrimaryContainer,
+      ),
+    };
+    final lastSync = status.lastSyncedAt;
+    return PageModule(
+      child: Card(
+        key: const Key('webdav-summary-card'),
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 12,
             children: [
-              TextField(
-                controller: _server,
-                keyboardType: TextInputType.url,
-                textInputAction: TextInputAction.next,
-                autocorrect: false,
-                enabled: !_busy,
-                decoration: InputDecoration(
-                  labelText: text.serverUrl,
-                  hintText: 'https://cloud.example/dav/',
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  Semantics(
+                    label: l10n.webdavHost,
+                    child: Text(
+                      config?.serverUri.host ??
+                          account.username ??
+                          l10n.webdavConnection,
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: BackgroundPageScope.surface(context, fill),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 6,
+                        children: [
+                          Icon(icon, color: ink, size: 16),
+                          Flexible(
+                            child: Text(
+                              label,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 16,
+                runSpacing: 6,
+                children: [
+                  _SummaryDetail(
+                    label: l10n.webdavRemotePath,
+                    value:
+                        config?.normalizedRemotePath ??
+                        WebDavPreset.custom.defaultRemotePath,
+                    icon: Icons.folder_outlined,
+                  ),
+                  _SummaryDetail(
+                    label: l10n.webdavUsername,
+                    value: config?.username ?? account.email,
+                    icon: Icons.person_outline_rounded,
+                  ),
+                ],
+              ),
+              const Divider(height: 1),
+              Wrap(
+                spacing: 16,
+                runSpacing: 6,
+                children: [
+                  if (lastSync != null)
+                    Text(
+                      l10n.webdavLastSync(formatWebDavTime(context, lastSync)),
+                    ),
+                  Text(l10n.webdavPending(status.pendingCount)),
+                ],
+              ),
+              if (status.message case final String message
+                  when status.phase == SyncPhase.error)
+                Text(
+                  webDavErrorMessage(l10n, message),
+                  style: TextStyle(color: colors.error),
                 ),
-                onChanged: (_) => _clearResult(),
-              ),
-              TextField(
-                controller: _remotePath,
-                textInputAction: TextInputAction.next,
-                autocorrect: false,
-                enabled: !_busy,
-                decoration: InputDecoration(labelText: text.remotePath),
-                onChanged: (_) => _clearResult(),
-              ),
-              TextField(
-                controller: _username,
-                textInputAction: TextInputAction.next,
-                autocorrect: false,
-                enabled: !_busy,
-                decoration: InputDecoration(labelText: text.username),
-                onChanged: (_) => _clearResult(),
-              ),
-              TextField(
-                controller: _password,
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                enabled: !_busy,
-                decoration: InputDecoration(labelText: text.password),
-                onChanged: (_) => _clearResult(),
-              ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(text.allowInsecureHttp),
-                value: _allowInsecureHttp,
-                onChanged: _busy
-                    ? null
-                    : (checked) => setState(() {
-                        _allowInsecureHttp = checked ?? false;
-                        _connected = false;
-                        _error = null;
-                      }),
-              ),
-              if (_busy) const LinearProgressIndicator(),
-              if (_error case final error?)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(error, style: TextStyle(color: colors.error)),
+              FilledButton.icon(
+                key: const Key('webdav-sync-now'),
+                onPressed: onSync,
+                icon: syncing
+                    ? const _SmallProgress()
+                    : const Icon(Icons.refresh_rounded),
+                label: Text(
+                  syncing ? l10n.webdavSyncing : l10n.webdavSyncNow,
+                  textAlign: TextAlign.center,
                 ),
-              if (_connected)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(text.connectionSucceeded),
-                ),
+              ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: _busy ? null : () => Navigator.pop(context),
-            child: Text(text.cancel),
-          ),
-          TextButton(
-            onPressed: _busy ? null : () => _submit(connect: false),
-            child: Text(text.testConnection),
-          ),
-          FilledButton(
-            onPressed: _busy ? null : () => _submit(connect: true),
-            child: Text(text.connectAction),
+      ),
+    );
+  }
+}
+
+class _SummaryDetail extends StatelessWidget {
+  const _SummaryDetail({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant;
+    return Semantics(
+      label: label,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 6,
+        children: [
+          Icon(icon, size: 18, color: color),
+          Flexible(
+            child: Text(
+              value,
+              style: theme.textTheme.bodyMedium?.copyWith(color: color),
+            ),
           ),
         ],
       ),
@@ -393,640 +608,147 @@ class _AutoSyncSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final text = _SyncText.of(context);
+    final l10n = AppLocalizations.of(context)!;
     final settings = ref.watch(autoSyncSettingsProvider);
     return settings.when(
       loading: () => const Padding(
-        padding: EdgeInsets.symmetric(vertical: 24),
-        child: Center(child: CircularProgressIndicator()),
+        padding: EdgeInsets.all(16),
+        child: Center(child: _SmallProgress()),
       ),
       error: (_, _) => PageModule(
         child: ListTile(
           leading: const Icon(Icons.sync_problem_outlined),
-          title: Text(text.autoSyncSettingsFailed),
+          title: Text(l10n.webdavAutoSyncSettingsFailed),
           trailing: IconButton(
-            tooltip: text.retry,
+            tooltip: l10n.actionRetry,
+            icon: const Icon(Icons.refresh_rounded),
             onPressed: () => ref.invalidate(autoSyncSettingsProvider),
-            icon: const Icon(Icons.refresh),
           ),
         ),
       ),
       data: (value) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PageModule(
             child: SwitchListTile(
-              title: Text(text.autoSync),
+              key: const Key('webdav-auto-sync'),
+              title: Text(l10n.webdavAutoSync),
               value: value.enabled,
               onChanged: (enabled) =>
-                  _save(ref, value.copyWith(enabled: enabled)),
+                  _save(context, ref, value.copyWith(enabled: enabled)),
             ),
           ),
-          PageModule(
-            child: SwitchListTile(
-              title: Text(text.syncOnStartup),
-              value: value.onStartup,
-              onChanged: value.enabled
-                  ? (enabled) => _save(ref, value.copyWith(onStartup: enabled))
-                  : null,
-            ),
-          ),
-          PageModule(
-            child: SwitchListTile(
-              title: Text(text.syncOnResume),
-              value: value.onAppResume,
-              onChanged: value.enabled
-                  ? (enabled) =>
-                        _save(ref, value.copyWith(onAppResume: enabled))
-                  : null,
-            ),
-          ),
-          PageModule(
-            child: SwitchListTile(
-              title: Text(text.syncOnLocalChange),
-              value: value.onLocalChange,
-              onChanged: value.enabled
-                  ? (enabled) =>
-                        _save(ref, value.copyWith(onLocalChange: enabled))
-                  : null,
-            ),
-          ),
-          PageModule(
-            child: SwitchListTile(
-              title: Text(text.syncOnNetworkRestored),
-              value: value.onNetworkRestored,
-              onChanged: value.enabled
-                  ? (enabled) =>
-                        _save(ref, value.copyWith(onNetworkRestored: enabled))
-                  : null,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 16),
-            child: PageModule(
-              child: DropdownButtonFormField<SyncNetworkPolicy>(
-                initialValue: value.networkPolicy,
-                isExpanded: true,
-                decoration: InputDecoration(labelText: text.syncNetwork),
-                items: [
-                  DropdownMenuItem(
-                    value: SyncNetworkPolicy.any,
-                    child: Text(
-                      text.syncNetworkAny,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+          SettingsSubpanel(
+            expanded: value.enabled,
+            child: Column(
+              children: [
+                SwitchListTile(
+                  key: const Key('webdav-auto-startup'),
+                  title: Text(l10n.webdavSyncOnStartup),
+                  value: value.onStartup,
+                  onChanged: (enabled) =>
+                      _save(context, ref, value.copyWith(onStartup: enabled)),
+                ),
+                SwitchListTile(
+                  key: const Key('webdav-auto-resume'),
+                  title: Text(l10n.webdavSyncOnResume),
+                  value: value.onAppResume,
+                  onChanged: (enabled) =>
+                      _save(context, ref, value.copyWith(onAppResume: enabled)),
+                ),
+                SwitchListTile(
+                  key: const Key('webdav-auto-local-change'),
+                  title: Text(l10n.webdavSyncOnLocalChange),
+                  value: value.onLocalChange,
+                  onChanged: (enabled) => _save(
+                    context,
+                    ref,
+                    value.copyWith(onLocalChange: enabled),
                   ),
-                  DropdownMenuItem(
-                    value: SyncNetworkPolicy.unmetered,
-                    child: Text(
-                      text.syncNetworkUnmetered,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                ),
+                SwitchListTile(
+                  key: const Key('webdav-auto-network'),
+                  title: Text(l10n.webdavSyncOnNetworkRestored),
+                  value: value.onNetworkRestored,
+                  onChanged: (enabled) => _save(
+                    context,
+                    ref,
+                    value.copyWith(onNetworkRestored: enabled),
                   ),
-                ],
-                onChanged: value.enabled
-                    ? (policy) {
-                        if (policy != null) {
-                          _save(ref, value.copyWith(networkPolicy: policy));
-                        }
-                      }
-                    : null,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _save(WidgetRef ref, AutoSyncSettings value) {
-    unawaited(ref.read(autoSyncSettingsProvider.notifier).save(value));
-  }
-}
-
-class SyncConflictsPage extends ConsumerStatefulWidget {
-  const SyncConflictsPage({super.key});
-
-  @override
-  ConsumerState<SyncConflictsPage> createState() => _SyncConflictsPageState();
-}
-
-class _SyncConflictsPageState extends ConsumerState<SyncConflictsPage> {
-  late Future<List<SyncConflict>> _conflicts;
-
-  @override
-  void initState() {
-    super.initState();
-    _reload();
-  }
-
-  void _reload() {
-    _conflicts = ref.read(accountSyncProvider.notifier).conflicts();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = _SyncText.of(context);
-    return BackgroundScaffold(
-      appBar: AppBar(
-        title: PageModule(child: Text(text.conflictTitle)),
-        actions: [
-          IconButton(
-            tooltip: text.conflictHistoryTitle,
-            icon: const Icon(Icons.history),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const SyncConflictHistoryPage(),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: FutureBuilder<List<SyncConflict>>(
-        future: _conflicts,
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final conflicts = snapshot.data!;
-          if (conflicts.isEmpty) {
-            return Center(child: PageModule(child: Text(text.noConflicts)));
-          }
-          return ListView.builder(
-            itemCount: conflicts.length,
-            itemBuilder: (context, index) {
-              final conflict = conflicts[index];
-              return PageModule(
-                child: Card(
-                  margin: const EdgeInsets.symmetric(vertical: 8),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _entityTitle(conflict.local.entity),
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(text.conflictHint),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            OutlinedButton(
-                              onPressed: () => _resolve(conflict, true),
-                              child: Text(text.useLocal),
-                            ),
-                            FilledButton(
-                              onPressed: () => _resolve(conflict, false),
-                              child: Text(text.useCloud),
-                            ),
-                          ],
-                        ),
-                      ],
+                ),
+                SwitchListTile(
+                  key: const Key('webdav-wifi-only'),
+                  title: Text(l10n.webdavWifiOnly),
+                  subtitle: Text(l10n.webdavWifiOnlyHint),
+                  value: value.networkPolicy == SyncNetworkPolicy.unmetered,
+                  onChanged: (enabled) => _save(
+                    context,
+                    ref,
+                    value.copyWith(
+                      networkPolicy: enabled
+                          ? SyncNetworkPolicy.unmetered
+                          : SyncNetworkPolicy.any,
                     ),
                   ),
                 ),
-              );
-            },
-          );
-        },
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Future<void> _resolve(SyncConflict conflict, bool useLocal) async {
+  Future<void> _save(
+    BuildContext context,
+    WidgetRef ref,
+    AutoSyncSettings value,
+  ) async {
     try {
-      await ref
-          .read(accountSyncProvider.notifier)
-          .resolveConflict(conflict, useLocal);
-      if (mounted) setState(_reload);
+      await ref.read(autoSyncSettingsProvider.notifier).save(value);
     } catch (error) {
-      if (mounted) _showSyncError(context, error);
+      if (context.mounted) _showError(context, error);
     }
   }
 }
 
-class SyncConflictHistoryPage extends ConsumerStatefulWidget {
-  const SyncConflictHistoryPage({super.key});
+class _PrivacyLink extends StatelessWidget {
+  const _PrivacyLink();
 
   @override
-  ConsumerState<SyncConflictHistoryPage> createState() =>
-      _SyncConflictHistoryPageState();
-}
-
-class _SyncConflictHistoryPageState
-    extends ConsumerState<SyncConflictHistoryPage> {
-  List<Map<String, Object?>>? _rows;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final rows = await ref.read(appDatabaseProvider).syncConflictHistory();
-    if (mounted) setState(() => _rows = rows);
-  }
-
-  static String _stamp(String value) {
-    final at = DateTime.parse(value).toLocal();
-    String two(int part) => part.toString().padLeft(2, '0');
-    return '${at.year}-${two(at.month)}-${two(at.day)} '
-        '${two(at.hour)}:${two(at.minute)}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = _SyncText.of(context);
-    final rows = _rows;
-    return BackgroundScaffold(
-      appBar: AppBar(title: PageModule(child: Text(text.conflictHistoryTitle))),
-      body: rows == null
-          ? const Center(child: CircularProgressIndicator())
-          : rows.isEmpty
-          ? Center(child: PageModule(child: Text(text.conflictHistoryEmpty)))
-          : ListView.builder(
-              itemCount: rows.length + 1,
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return PageModule(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 16, bottom: 8),
-                      child: Text(text.conflictHistoryHint),
-                    ),
-                  );
-                }
-                final row = rows[index - 1];
-                final resolved = row['resolved_at'] != null;
-                return PageModule(
-                  child: ListTile(
-                    leading: Icon(
-                      resolved ? Icons.check_circle_outline : Icons.schedule,
-                    ),
-                    title: Text('${row['entity_type']} · ${row['entity_id']}'),
-                    subtitle: Text(
-                      '${_stamp(row['created_at'] as String)} · '
-                      '${resolved ? text.conflictHistoryResolved : text.conflictHistoryPending}',
-                    ),
-                  ),
-                );
-              },
-            ),
-    );
-  }
-}
-
-Future<void> _showMergePreview(
-  BuildContext context,
-  WidgetRef ref,
-  InitialSyncPreview preview,
-) async {
-  final text = _SyncText.of(context);
-  final choices = <String, bool>{};
-  var mergeGuestStatistics = false;
-  final hasGuestStatistics = await ref
-      .read(appDatabaseProvider)
-      .hasGuestStatistics();
-  if (!context.mounted) return;
-  final confirmed = await showDialog<bool>(
-    context: context,
-    barrierDismissible: false,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setState) {
-        final complete = preview.conflicts.every(
-          (conflict) => choices.containsKey(conflict.id),
-        );
-        return AlertDialog(
-          title: PageModule(child: Text(text.mergeTitle)),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  PageModule(
-                    child: Text(
-                      text.mergeCounts(
-                        preview.localOnly.length,
-                        preview.remoteOnly.length,
-                        preview.identical.length,
-                        preview.conflicts.length,
-                      ),
-                    ),
-                  ),
-                  if (hasGuestStatistics)
-                    PageModule(
-                      child: CheckboxListTile(
-                        value: mergeGuestStatistics,
-                        title: Text(StatisticsText.of(context).mergeGuest),
-                        onChanged: (v) =>
-                            setState(() => mergeGuestStatistics = v ?? false),
-                      ),
-                    ),
-                  for (final conflict in preview.conflicts) ...[
-                    const Divider(),
-                    PageModule(
-                      child: Text(_entityTitle(conflict.local.entity)),
-                    ),
-                    RadioGroup<bool>(
-                      groupValue: choices[conflict.id],
-                      onChanged: (value) {
-                        if (value != null) {
-                          setState(() => choices[conflict.id] = value);
-                        }
-                      },
-                      child: Column(
-                        children: [
-                          RadioListTile<bool>(
-                            value: true,
-                            title: PageModule(child: Text(text.useLocal)),
-                          ),
-                          RadioListTile<bool>(
-                            value: false,
-                            title: PageModule(child: Text(text.useCloud)),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            PageModule(
-              child: TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: _buttonText(text.cancel),
-              ),
-            ),
-            PageModule(
-              child: FilledButton(
-                onPressed: complete ? () => Navigator.pop(context, true) : null,
-                child: _buttonText(text.startSync),
-              ),
-            ),
-          ],
-        );
-      },
-    ),
-  );
-  if (confirmed == true && context.mounted) {
-    await ref
-        .read(accountSyncProvider.notifier)
-        .confirmInitialMerge(
-          preview,
-          choices,
-          mergeGuestStatistics: mergeGuestStatistics,
-        );
-  }
-}
-
-Future<void> _resumeInitialMerge(BuildContext context, WidgetRef ref) async {
-  try {
-    final preview = await ref
-        .read(accountSyncProvider.notifier)
-        .previewInitialMerge();
-    if (context.mounted) await _showMergePreview(context, ref, preview);
-  } catch (error) {
-    if (context.mounted) _showSyncError(context, error);
-  }
-}
-
-Future<void> _confirmDisconnect(BuildContext context, WidgetRef ref) async {
-  final text = _SyncText.of(context);
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(text.disconnect),
-      content: Text(text.disconnectKeepsData),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(text.cancel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(text.disconnect),
-        ),
-      ],
-    ),
-  );
-  if (confirmed != true || !context.mounted) return;
-  try {
-    await ref.read(accountSyncProvider.notifier).disconnectWebDav();
-  } catch (error) {
-    if (context.mounted) _showSyncError(context, error);
-  }
-}
-
-class _ErrorView extends StatelessWidget {
-  const _ErrorView({required this.message, required this.onRetry});
-
-  final String message;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          PageModule(child: Text(message, textAlign: TextAlign.center)),
-          const SizedBox(height: 12),
-          PageModule(
-            child: FilledButton(
-              onPressed: onRetry,
-              child: Text(_SyncText.of(context).retry),
-            ),
-          ),
-        ],
+  Widget build(BuildContext context) => PageModule(
+    child: ListTile(
+      leading: const Icon(Icons.privacy_tip_outlined),
+      title: Text(AppLocalizations.of(context)!.webdavPrivacy),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const PrivacyPolicyPage()),
       ),
     ),
   );
 }
 
-IconData _statusIcon(SyncPhase phase) => switch (phase) {
-  SyncPhase.error || SyncPhase.offline => Icons.cloud_off_outlined,
-  SyncPhase.needsInitialMerge => Icons.merge_outlined,
-  _ => Icons.cloud_done_outlined,
-};
+class _SmallProgress extends StatelessWidget {
+  const _SmallProgress();
 
-String _statusLabel(_SyncText text, SyncStatus status) =>
-    switch (status.phase) {
-      SyncPhase.syncing => text.syncing,
-      SyncPhase.error => text.syncFailed,
-      SyncPhase.offline => text.waitingNetwork,
-      SyncPhase.needsInitialMerge => text.waitingMerge,
-      _ => text.synced,
-    };
-
-String _entityTitle(SyncEntity entity) =>
-    entity.payload['courseName'] as String? ??
-    entity.payload['name'] as String? ??
-    entity.id;
-
-String _friendlyError(_SyncText text, Object error) => switch (error) {
-  FormatException() ||
-  WebDavException(code: WebDavErrorCode.invalidConfig) => text.invalidConfig,
-  WebDavException(code: WebDavErrorCode.unauthorized) => text.authFailed,
-  WebDavException(code: WebDavErrorCode.forbidden) => text.forbidden,
-  WebDavException(code: WebDavErrorCode.rateLimited) => text.rateLimited,
-  WebDavException(code: WebDavErrorCode.networkError) => text.networkFailed,
-  _ => text.operationFailed,
-};
-
-void _showSyncError(BuildContext context, Object error) {
-  ScaffoldMessenger.of(context).showAppSnackBar(
-    SnackBar(content: Text(_friendlyError(_SyncText.of(context), error))),
+  @override
+  Widget build(BuildContext context) => const SizedBox.square(
+    dimension: 16,
+    child: CircularProgressIndicator(strokeWidth: 2),
   );
 }
 
-Widget _buttonText(String value) => PageModule(
-  child: Text(value, maxLines: 2, softWrap: true, textAlign: TextAlign.center),
+void _showMessage(
+  BuildContext context,
+  String message, {
+  bool isError = false,
+}) {
+  ScaffoldMessenger.of(
+    context,
+  ).showAppSnackBar(SnackBar(content: Text(message)), isError: isError);
+}
+
+void _showError(BuildContext context, Object error) => _showMessage(
+  context,
+  webDavErrorMessage(AppLocalizations.of(context)!, error),
+  isError: true,
 );
-
-class _SyncText {
-  const _SyncText(this.zh, this.hant);
-
-  final bool zh;
-  final bool hant;
-
-  factory _SyncText.of(BuildContext context) {
-    final locale = Localizations.localeOf(context);
-    final zh = locale.languageCode == 'zh';
-    final script = locale.scriptCode?.toLowerCase();
-    return _SyncText(zh, script == 'hant' || locale.countryCode == 'TW');
-  }
-
-  String pick(String en, String hans, String traditional) =>
-      zh ? (hant ? traditional : hans) : en;
-  String get privacy => pick('Privacy policy', '隐私政策', '隱私政策');
-
-  String get conflictHistoryTitle => pick('Conflict history', '冲突历史', '衝突歷史');
-  String get conflictHistoryHint => pick(
-    'Every edit that lost a race, newest first. Resolving a conflict keeps its record here.',
-    '这里按时间倒序列出每一次被覆盖的修改；解决冲突后记录仍保留。',
-    '這裡按時間倒序列出每一次被覆蓋的修改；解決衝突後記錄仍保留。',
-  );
-  String get conflictHistoryEmpty =>
-      pick('No conflicts yet.', '还没有冲突记录。', '還沒有衝突記錄。');
-  String get conflictHistoryResolved => pick('Resolved', '已处理', '已處理');
-  String get conflictHistoryPending => pick('Pending', '待处理', '待處理');
-  String get title => pick('Account & sync', '账号与同步', '帳號與同步');
-  String get connect => pick('Connect WebDAV', '连接 WebDAV', '連線 WebDAV');
-  String get connectAction => pick('Connect', '连接', '連線');
-  String get serverUrl => pick('Server URL', '服务器地址', '伺服器網址');
-  String get remotePath => pick('Remote folder', '远程目录', '遠端資料夾');
-  String get username => pick('Username', '用户名', '使用者名稱');
-  String get password => pick('Password', '密码', '密碼');
-  String get allowInsecureHttp =>
-      pick('Allow insecure HTTP', '允许不安全的 HTTP', '允許不安全的 HTTP');
-  String get testConnection => pick('Test connection', '测试连接', '測試連線');
-  String get connectionSucceeded =>
-      pick('Connection successful', '连接成功', '連線成功');
-  String get invalidConfig => pick(
-    'Check the server URL, folder, and username.',
-    '请检查服务器地址、目录和用户名。',
-    '請檢查伺服器網址、資料夾與使用者名稱。',
-  );
-  String get forbidden => pick(
-    'The server denied access to this location.',
-    '服务器拒绝访问此目录。',
-    '伺服器拒絕存取此資料夾。',
-  );
-  String get rateLimited => pick(
-    'Too many requests. Try again later.',
-    '请求过于频繁，请稍后重试。',
-    '要求過於頻繁，請稍後重試。',
-  );
-  String get disconnect =>
-      pick('Disconnect WebDAV', '断开 WebDAV', '中斷 WebDAV 連線');
-  String get disconnectKeepsData => pick(
-    'Sync will stop. Courses, DDLs, and statistics stay on this device.',
-    '同步将停止。本机的课程、DDL 和统计数据会保留。',
-    '同步將停止。本機的課程、DDL 與統計資料會保留。',
-  );
-
-  String get cancel => pick('Cancel', '取消', '取消');
-  String get retry => pick('Retry', '重试', '重試');
-  String get syncNow => pick('Sync now', '立即同步', '立即同步');
-  String get autoSync => pick('Automatic sync', '自动同步', '自動同步');
-  String get syncOnStartup =>
-      pick('When Orbit starts', 'Orbit 启动时', 'Orbit 啟動時');
-  String get syncOnResume => pick(
-    'When Orbit returns to the foreground',
-    'Orbit 回到前台时',
-    'Orbit 回到前景時',
-  );
-  String get syncOnLocalChange =>
-      pick('After local schedule changes', '本机课表变更后', '本機課表變更後');
-  String get syncOnNetworkRestored =>
-      pick('When an allowed network returns', '允许的网络恢复时', '允許的網路恢復時');
-  String get syncNetwork => pick('Network', '网络条件', '網路條件');
-  String get syncNetworkAny => pick('Any network', '任意网络', '任意網路');
-  String get syncNetworkUnmetered =>
-      pick('Wi-Fi or Ethernet only', '仅 Wi-Fi 或有线网络', '僅 Wi-Fi 或有線網路');
-  String get autoSyncSettingsFailed => pick(
-    'Could not load automatic sync settings.',
-    '无法加载自动同步设置。',
-    '無法載入自動同步設定。',
-  );
-  String get syncing => pick('Syncing…', '正在同步…', '正在同步…');
-  String get synced => pick('Up to date', '已是最新', '已是最新');
-  String get syncFailed => pick('Sync failed', '同步失败', '同步失敗');
-  String get waitingNetwork =>
-      pick('Waiting for network', '等待网络后重试', '等待網路後重試');
-  String get waitingMerge =>
-      pick('Initial merge required', '需要确认首次合并', '需要確認首次合併');
-  String get neverSynced => pick('Not synced yet', '尚未完成同步', '尚未完成同步');
-  String lastSync(DateTime value) =>
-      pick('Last sync: $value', '上次同步：$value', '上次同步：$value');
-  String pending(int count) => pick(
-    '$count changes waiting to upload',
-    '$count 项修改等待上传',
-    '$count 項修改等待上傳',
-  );
-  String conflicts(int count) => pick(
-    '$count conflicts need attention',
-    '$count 项冲突需要处理',
-    '$count 項衝突需要處理',
-  );
-  String get conflictTitle => pick('Sync conflicts', '同步冲突', '同步衝突');
-  String get noConflicts =>
-      pick('No unresolved conflicts', '没有未解决的冲突', '沒有未解決的衝突');
-  String get conflictHint => pick(
-    'This item changed on two devices. Choose the version to keep.',
-    '此内容在两台设备上都被修改，请选择保留的版本。',
-    '此內容在兩台裝置上都被修改，請選擇保留的版本。',
-  );
-  String get useLocal => pick('Use this device', '使用本机版本', '使用本機版本');
-  String get useCloud => pick('Use cloud version', '使用云端版本', '使用雲端版本');
-  String get reviewMerge => pick('Review initial merge', '查看首次合并', '查看首次合併');
-  String get mergeTitle => pick('Review schedule merge', '确认课表合并', '確認課表合併');
-  String mergeCounts(int local, int cloud, int same, int conflicts) => pick(
-    '$local local only, $cloud cloud only, $same identical, $conflicts conflicts.',
-    '本机独有 $local 项，云端独有 $cloud 项，相同 $same 项，冲突 $conflicts 项。',
-    '本機獨有 $local 項，雲端獨有 $cloud 項，相同 $same 項，衝突 $conflicts 項。',
-  );
-  String get startSync => pick('Confirm and sync', '确认并同步', '確認並同步');
-  String get authFailed => pick(
-    'Authentication failed. Check your WebDAV username and password.',
-    '验证失败，请检查 WebDAV 用户名和密码。',
-    '驗證失敗，請檢查 WebDAV 使用者名稱與密碼。',
-  );
-
-  String get networkFailed => pick(
-    'Network unavailable. Try again later.',
-    '网络不可用，请稍后重试。',
-    '網路無法使用，請稍後重試。',
-  );
-  String get operationFailed => pick('Operation failed', '操作失败', '操作失敗');
-}

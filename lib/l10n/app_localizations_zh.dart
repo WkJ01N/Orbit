@@ -2718,6 +2718,291 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get wemustShowStudentIdentity => '顯示個人資料';
+
+  @override
+  String get webdavTitle => 'WebDAV 雲端同步';
+
+  @override
+  String get webdavEntrySubtitle => '使用自己的 WebDAV 伺服器同步多部裝置';
+
+  @override
+  String get webdavIntro =>
+      '使用堅果雲、NAS、Nextcloud 或 Alist 在多部裝置間同步。資料保存在你選擇的伺服器，無需註冊 Orbit 帳號。';
+
+  @override
+  String get webdavPresetJianguoyun => '堅果雲';
+
+  @override
+  String get webdavPresetNextcloud => 'Nextcloud';
+
+  @override
+  String get webdavPresetAlist => 'Alist';
+
+  @override
+  String get webdavPresetCustom => '自訂';
+
+  @override
+  String get webdavJianguoyunHint => '堅果雲請填寫網頁端「安全選項」中產生的『應用程式密碼』，請勿使用帳號登入密碼。';
+
+  @override
+  String get webdavServerUrl => '伺服器網址';
+
+  @override
+  String get webdavRemotePath => '遠端資料夾';
+
+  @override
+  String get webdavUsername => '使用者名稱';
+
+  @override
+  String get webdavPassword => '密碼或應用程式密碼';
+
+  @override
+  String get webdavShowPassword => '顯示密碼';
+
+  @override
+  String get webdavHidePassword => '隱藏密碼';
+
+  @override
+  String get webdavAllowHttp => '允許未加密的 HTTP 連線';
+
+  @override
+  String get webdavHttpHint => '僅建議用於可信區域網路內的 NAS。HTTP 會以明文傳送憑證和資料。';
+
+  @override
+  String get webdavHttpRequired => '請啟用未加密的 HTTP 連線以使用此網址。';
+
+  @override
+  String get webdavTestConnection => '測試連線';
+
+  @override
+  String get webdavConnect => '連線並同步';
+
+  @override
+  String get webdavConnectionSucceeded => '連線成功';
+
+  @override
+  String get webdavInvalidConfig => '請檢查伺服器網址、遠端資料夾與使用者名稱。';
+
+  @override
+  String get webdavUnauthorized => '使用者名稱或應用程式密碼錯誤，請檢查後再試。';
+
+  @override
+  String get webdavForbidden => '權限不足，請確認遠端資料夾可寫入。';
+
+  @override
+  String get webdavRateLimited => '要求過於頻繁，請稍後再試。';
+
+  @override
+  String get webdavNetworkError => '無法連線到伺服器或連線逾時，請檢查網路後再試。';
+
+  @override
+  String get webdavNotFound => '找不到 WebDAV 網址、資料夾或快照。';
+
+  @override
+  String get webdavConflictError => '無法更新目前的雲端版本，請重新整理後再試。';
+
+  @override
+  String get webdavServerError => 'WebDAV 伺服器暫時無法使用，請稍後再試。';
+
+  @override
+  String get webdavInvalidData => 'WebDAV 伺服器回傳了 Orbit 無法讀取的資料。';
+
+  @override
+  String get webdavOperationFailed => 'WebDAV 操作失敗，請再試一次。';
+
+  @override
+  String get webdavSyncNow => '立即同步';
+
+  @override
+  String webdavLastSync(String time) {
+    return '上次同步 · $time';
+  }
+
+  @override
+  String get webdavNeverSynced => '尚未同步';
+
+  @override
+  String webdavPending(int count) {
+    return '$count 項變更待上傳';
+  }
+
+  @override
+  String webdavConflictCount(int count) {
+    return '$count 項衝突';
+  }
+
+  @override
+  String get webdavSyncing => '正在同步…';
+
+  @override
+  String get webdavSynced => '已同步';
+
+  @override
+  String get webdavOffline => '離線';
+
+  @override
+  String get webdavSyncFailed => '同步失敗';
+
+  @override
+  String get webdavHasConflicts => '有衝突';
+
+  @override
+  String get webdavWaitingMerge => '需要確認首次合併';
+
+  @override
+  String get webdavSyncContent => '同步內容';
+
+  @override
+  String get webdavSyncPreferences => '同步偏好設定';
+
+  @override
+  String get webdavAutoSync => '自動同步';
+
+  @override
+  String get webdavSyncOnStartup => '啟動時同步';
+
+  @override
+  String get webdavSyncOnResume => '回到前景時同步';
+
+  @override
+  String get webdavSyncOnLocalChange => '本機資料變更時同步';
+
+  @override
+  String get webdavSyncOnNetworkRestored => '網路恢復時同步';
+
+  @override
+  String get webdavWifiOnly => '僅 Wi-Fi 同步';
+
+  @override
+  String get webdavWifiOnlyHint => '桌面端也允許使用有線網路。';
+
+  @override
+  String get webdavAutoSyncSettingsFailed => '無法載入自動同步設定。';
+
+  @override
+  String get webdavSnapshots => '雲端快照備份';
+
+  @override
+  String get webdavCreateSnapshot => '立即建立雲端快照';
+
+  @override
+  String get webdavManageSnapshots => '管理與還原歷史快照';
+
+  @override
+  String get webdavSnapshotCreated => '已建立雲端快照';
+
+  @override
+  String get webdavSnapshotEmpty => '還沒有雲端快照。';
+
+  @override
+  String get webdavRestoreSnapshot => '還原快照';
+
+  @override
+  String webdavRestoreConfirm(String time) {
+    return '要還原 $time 的快照嗎？Orbit 會先備份目前的雲端資料，再將還原後的版本同步至本機。';
+  }
+
+  @override
+  String get webdavSnapshotRestored => '已還原快照';
+
+  @override
+  String get webdavConnection => 'WebDAV 連線';
+
+  @override
+  String get webdavHost => '伺服器';
+
+  @override
+  String get webdavEdit => '編輯 WebDAV 設定';
+
+  @override
+  String get webdavSaveConfiguration => '儲存設定';
+
+  @override
+  String get webdavDisconnect => '中斷 WebDAV 連線';
+
+  @override
+  String get webdavDisconnectConfirm => '中斷連線只會移除本機設定，不會刪除本機與雲端已有資料。';
+
+  @override
+  String get webdavMergeTitle => '首次合併預覽';
+
+  @override
+  String webdavMergeLocal(int count) {
+    return '本機獨有 $count 項';
+  }
+
+  @override
+  String webdavMergeRemote(int count) {
+    return '雲端獨有 $count 項';
+  }
+
+  @override
+  String webdavMergeIdentical(int count) {
+    return '已一致 $count 項';
+  }
+
+  @override
+  String get webdavKeepLocal => '保留本機';
+
+  @override
+  String get webdavUseRemote => '使用雲端';
+
+  @override
+  String get webdavConfirmMerge => '確認並同步';
+
+  @override
+  String get webdavReviewMerge => '檢視首次合併';
+
+  @override
+  String get webdavPrivacy => '隱私政策';
+
+  @override
+  String get webdavConflictTitle => '同步衝突';
+
+  @override
+  String get webdavNoConflicts => '沒有未解決的衝突';
+
+  @override
+  String get webdavConflictHint => '本機與雲端版本不同，請選擇要保留的版本。';
+
+  @override
+  String get webdavConflictHistoryTitle => '衝突歷史';
+
+  @override
+  String get webdavConflictHistoryHint => '依時間倒序顯示衝突修改，已解決的衝突也會保留。';
+
+  @override
+  String get webdavConflictHistoryEmpty => '還沒有衝突記錄。';
+
+  @override
+  String get webdavConflictHistoryResolved => '已處理';
+
+  @override
+  String get webdavConflictHistoryPending => '待處理';
+
+  @override
+  String get webdavKeepSavedPassword => '留空可保留已儲存的密碼。';
+
+  @override
+  String webdavConflictLocalValue(String value) {
+    return '本機 · $value';
+  }
+
+  @override
+  String webdavConflictRemoteValue(String value) {
+    return '雲端 · $value';
+  }
+
+  @override
+  String get webdavConflictDeleted => '已刪除';
+
+  @override
+  String webdavConflictFieldsChanged(int count) {
+    return '$count 個欄位不同';
+  }
+
+  @override
+  String get webdavConfirmingMerge => '正在合併…';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -5433,6 +5718,291 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get wemustShowStudentIdentity => '显示个人信息';
+
+  @override
+  String get webdavTitle => 'WebDAV 云同步';
+
+  @override
+  String get webdavEntrySubtitle => '使用自己的 WebDAV 服务器同步多台设备';
+
+  @override
+  String get webdavIntro =>
+      '使用坚果云、NAS、Nextcloud 或 Alist 在多台设备间同步。数据保存在你选择的服务器，无需注册 Orbit 账号。';
+
+  @override
+  String get webdavPresetJianguoyun => '坚果云';
+
+  @override
+  String get webdavPresetNextcloud => 'Nextcloud';
+
+  @override
+  String get webdavPresetAlist => 'Alist';
+
+  @override
+  String get webdavPresetCustom => '自定义';
+
+  @override
+  String get webdavJianguoyunHint => '坚果云请填写网页端「安全选项」中生成的『应用密码』，不要使用账号登录密码。';
+
+  @override
+  String get webdavServerUrl => '服务器地址';
+
+  @override
+  String get webdavRemotePath => '远程目录';
+
+  @override
+  String get webdavUsername => '用户名';
+
+  @override
+  String get webdavPassword => '密码或应用密码';
+
+  @override
+  String get webdavShowPassword => '显示密码';
+
+  @override
+  String get webdavHidePassword => '隐藏密码';
+
+  @override
+  String get webdavAllowHttp => '允许非加密 HTTP 连接';
+
+  @override
+  String get webdavHttpHint => '仅建议用于可信局域网内的 NAS。HTTP 会明文传输凭据和数据。';
+
+  @override
+  String get webdavHttpRequired => '请启用非加密 HTTP 连接以使用此地址。';
+
+  @override
+  String get webdavTestConnection => '测试连接';
+
+  @override
+  String get webdavConnect => '连接并同步';
+
+  @override
+  String get webdavConnectionSucceeded => '连接成功';
+
+  @override
+  String get webdavInvalidConfig => '请检查服务器地址、远程目录和用户名。';
+
+  @override
+  String get webdavUnauthorized => '用户名或应用密码错误，请检查后重试。';
+
+  @override
+  String get webdavForbidden => '权限不足，请检查远程目录是否可写。';
+
+  @override
+  String get webdavRateLimited => '请求过于频繁，请稍后再试。';
+
+  @override
+  String get webdavNetworkError => '无法连接服务器或连接超时，请检查网络后重试。';
+
+  @override
+  String get webdavNotFound => '找不到 WebDAV 地址、目录或快照。';
+
+  @override
+  String get webdavConflictError => '无法更新当前云端版本，请刷新后重试。';
+
+  @override
+  String get webdavServerError => 'WebDAV 服务器暂时不可用，请稍后再试。';
+
+  @override
+  String get webdavInvalidData => 'WebDAV 服务器返回了 Orbit 无法读取的数据。';
+
+  @override
+  String get webdavOperationFailed => 'WebDAV 操作失败，请重试。';
+
+  @override
+  String get webdavSyncNow => '立即同步';
+
+  @override
+  String webdavLastSync(String time) {
+    return '上次同步 · $time';
+  }
+
+  @override
+  String get webdavNeverSynced => '尚未同步';
+
+  @override
+  String webdavPending(int count) {
+    return '$count 项变更待上传';
+  }
+
+  @override
+  String webdavConflictCount(int count) {
+    return '$count 项冲突';
+  }
+
+  @override
+  String get webdavSyncing => '正在同步…';
+
+  @override
+  String get webdavSynced => '已同步';
+
+  @override
+  String get webdavOffline => '离线';
+
+  @override
+  String get webdavSyncFailed => '同步失败';
+
+  @override
+  String get webdavHasConflicts => '有冲突';
+
+  @override
+  String get webdavWaitingMerge => '需要确认首次合并';
+
+  @override
+  String get webdavSyncContent => '同步内容';
+
+  @override
+  String get webdavSyncPreferences => '同步偏好';
+
+  @override
+  String get webdavAutoSync => '自动同步';
+
+  @override
+  String get webdavSyncOnStartup => '启动时同步';
+
+  @override
+  String get webdavSyncOnResume => '切回前台时同步';
+
+  @override
+  String get webdavSyncOnLocalChange => '本机数据变更时同步';
+
+  @override
+  String get webdavSyncOnNetworkRestored => '网络恢复时同步';
+
+  @override
+  String get webdavWifiOnly => '仅 Wi-Fi 同步';
+
+  @override
+  String get webdavWifiOnlyHint => '桌面端也允许使用有线网络。';
+
+  @override
+  String get webdavAutoSyncSettingsFailed => '无法加载自动同步设置。';
+
+  @override
+  String get webdavSnapshots => '云端快照备份';
+
+  @override
+  String get webdavCreateSnapshot => '立即创建云端快照';
+
+  @override
+  String get webdavManageSnapshots => '管理与恢复历史快照';
+
+  @override
+  String get webdavSnapshotCreated => '云端快照已创建';
+
+  @override
+  String get webdavSnapshotEmpty => '还没有云端快照。';
+
+  @override
+  String get webdavRestoreSnapshot => '恢复快照';
+
+  @override
+  String webdavRestoreConfirm(String time) {
+    return '要恢复 $time 的快照吗？Orbit 会先备份当前云端数据，再将恢复后的版本同步到本机。';
+  }
+
+  @override
+  String get webdavSnapshotRestored => '快照已恢复';
+
+  @override
+  String get webdavConnection => 'WebDAV 连接';
+
+  @override
+  String get webdavHost => '服务器';
+
+  @override
+  String get webdavEdit => '修改 WebDAV 配置';
+
+  @override
+  String get webdavSaveConfiguration => '保存配置';
+
+  @override
+  String get webdavDisconnect => '断开 WebDAV 连接';
+
+  @override
+  String get webdavDisconnectConfirm => '断开后仅移除本地配置，不会删除本地与云端已有数据。';
+
+  @override
+  String get webdavMergeTitle => '首次合并预览';
+
+  @override
+  String webdavMergeLocal(int count) {
+    return '本机独有 $count 项';
+  }
+
+  @override
+  String webdavMergeRemote(int count) {
+    return '云端独有 $count 项';
+  }
+
+  @override
+  String webdavMergeIdentical(int count) {
+    return '已一致 $count 项';
+  }
+
+  @override
+  String get webdavKeepLocal => '保留本地';
+
+  @override
+  String get webdavUseRemote => '使用云端';
+
+  @override
+  String get webdavConfirmMerge => '确认并同步';
+
+  @override
+  String get webdavReviewMerge => '查看首次合并';
+
+  @override
+  String get webdavPrivacy => '隐私政策';
+
+  @override
+  String get webdavConflictTitle => '同步冲突';
+
+  @override
+  String get webdavNoConflicts => '没有未解决的冲突';
+
+  @override
+  String get webdavConflictHint => '本地与云端版本不同，请选择保留哪个版本。';
+
+  @override
+  String get webdavConflictHistoryTitle => '冲突历史';
+
+  @override
+  String get webdavConflictHistoryHint => '按时间倒序显示冲突修改，已解决的冲突也会保留。';
+
+  @override
+  String get webdavConflictHistoryEmpty => '还没有冲突记录。';
+
+  @override
+  String get webdavConflictHistoryResolved => '已处理';
+
+  @override
+  String get webdavConflictHistoryPending => '待处理';
+
+  @override
+  String get webdavKeepSavedPassword => '留空可保留已保存的密码。';
+
+  @override
+  String webdavConflictLocalValue(String value) {
+    return '本机 · $value';
+  }
+
+  @override
+  String webdavConflictRemoteValue(String value) {
+    return '云端 · $value';
+  }
+
+  @override
+  String get webdavConflictDeleted => '已删除';
+
+  @override
+  String webdavConflictFieldsChanged(int count) {
+    return '$count 个字段不同';
+  }
+
+  @override
+  String get webdavConfirmingMerge => '正在合并…';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -8149,4 +8719,289 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get wemustShowStudentIdentity => '顯示個人資料';
+
+  @override
+  String get webdavTitle => 'WebDAV 雲端同步';
+
+  @override
+  String get webdavEntrySubtitle => '使用自己的 WebDAV 伺服器同步多部裝置';
+
+  @override
+  String get webdavIntro =>
+      '使用堅果雲、NAS、Nextcloud 或 Alist 在多部裝置間同步。資料保存在你選擇的伺服器，無需註冊 Orbit 帳號。';
+
+  @override
+  String get webdavPresetJianguoyun => '堅果雲';
+
+  @override
+  String get webdavPresetNextcloud => 'Nextcloud';
+
+  @override
+  String get webdavPresetAlist => 'Alist';
+
+  @override
+  String get webdavPresetCustom => '自訂';
+
+  @override
+  String get webdavJianguoyunHint => '堅果雲請填寫網頁端「安全選項」中產生的『應用程式密碼』，請勿使用帳號登入密碼。';
+
+  @override
+  String get webdavServerUrl => '伺服器網址';
+
+  @override
+  String get webdavRemotePath => '遠端資料夾';
+
+  @override
+  String get webdavUsername => '使用者名稱';
+
+  @override
+  String get webdavPassword => '密碼或應用程式密碼';
+
+  @override
+  String get webdavShowPassword => '顯示密碼';
+
+  @override
+  String get webdavHidePassword => '隱藏密碼';
+
+  @override
+  String get webdavAllowHttp => '允許未加密的 HTTP 連線';
+
+  @override
+  String get webdavHttpHint => '僅建議用於可信區域網路內的 NAS。HTTP 會以明文傳送憑證和資料。';
+
+  @override
+  String get webdavHttpRequired => '請啟用未加密的 HTTP 連線以使用此網址。';
+
+  @override
+  String get webdavTestConnection => '測試連線';
+
+  @override
+  String get webdavConnect => '連線並同步';
+
+  @override
+  String get webdavConnectionSucceeded => '連線成功';
+
+  @override
+  String get webdavInvalidConfig => '請檢查伺服器網址、遠端資料夾與使用者名稱。';
+
+  @override
+  String get webdavUnauthorized => '使用者名稱或應用程式密碼錯誤，請檢查後再試。';
+
+  @override
+  String get webdavForbidden => '權限不足，請確認遠端資料夾可寫入。';
+
+  @override
+  String get webdavRateLimited => '要求過於頻繁，請稍後再試。';
+
+  @override
+  String get webdavNetworkError => '無法連線到伺服器或連線逾時，請檢查網路後再試。';
+
+  @override
+  String get webdavNotFound => '找不到 WebDAV 網址、資料夾或快照。';
+
+  @override
+  String get webdavConflictError => '無法更新目前的雲端版本，請重新整理後再試。';
+
+  @override
+  String get webdavServerError => 'WebDAV 伺服器暫時無法使用，請稍後再試。';
+
+  @override
+  String get webdavInvalidData => 'WebDAV 伺服器回傳了 Orbit 無法讀取的資料。';
+
+  @override
+  String get webdavOperationFailed => 'WebDAV 操作失敗，請再試一次。';
+
+  @override
+  String get webdavSyncNow => '立即同步';
+
+  @override
+  String webdavLastSync(String time) {
+    return '上次同步 · $time';
+  }
+
+  @override
+  String get webdavNeverSynced => '尚未同步';
+
+  @override
+  String webdavPending(int count) {
+    return '$count 項變更待上傳';
+  }
+
+  @override
+  String webdavConflictCount(int count) {
+    return '$count 項衝突';
+  }
+
+  @override
+  String get webdavSyncing => '正在同步…';
+
+  @override
+  String get webdavSynced => '已同步';
+
+  @override
+  String get webdavOffline => '離線';
+
+  @override
+  String get webdavSyncFailed => '同步失敗';
+
+  @override
+  String get webdavHasConflicts => '有衝突';
+
+  @override
+  String get webdavWaitingMerge => '需要確認首次合併';
+
+  @override
+  String get webdavSyncContent => '同步內容';
+
+  @override
+  String get webdavSyncPreferences => '同步偏好設定';
+
+  @override
+  String get webdavAutoSync => '自動同步';
+
+  @override
+  String get webdavSyncOnStartup => '啟動時同步';
+
+  @override
+  String get webdavSyncOnResume => '回到前景時同步';
+
+  @override
+  String get webdavSyncOnLocalChange => '本機資料變更時同步';
+
+  @override
+  String get webdavSyncOnNetworkRestored => '網路恢復時同步';
+
+  @override
+  String get webdavWifiOnly => '僅 Wi-Fi 同步';
+
+  @override
+  String get webdavWifiOnlyHint => '桌面端也允許使用有線網路。';
+
+  @override
+  String get webdavAutoSyncSettingsFailed => '無法載入自動同步設定。';
+
+  @override
+  String get webdavSnapshots => '雲端快照備份';
+
+  @override
+  String get webdavCreateSnapshot => '立即建立雲端快照';
+
+  @override
+  String get webdavManageSnapshots => '管理與還原歷史快照';
+
+  @override
+  String get webdavSnapshotCreated => '已建立雲端快照';
+
+  @override
+  String get webdavSnapshotEmpty => '還沒有雲端快照。';
+
+  @override
+  String get webdavRestoreSnapshot => '還原快照';
+
+  @override
+  String webdavRestoreConfirm(String time) {
+    return '要還原 $time 的快照嗎？Orbit 會先備份目前的雲端資料，再將還原後的版本同步至本機。';
+  }
+
+  @override
+  String get webdavSnapshotRestored => '已還原快照';
+
+  @override
+  String get webdavConnection => 'WebDAV 連線';
+
+  @override
+  String get webdavHost => '伺服器';
+
+  @override
+  String get webdavEdit => '編輯 WebDAV 設定';
+
+  @override
+  String get webdavSaveConfiguration => '儲存設定';
+
+  @override
+  String get webdavDisconnect => '中斷 WebDAV 連線';
+
+  @override
+  String get webdavDisconnectConfirm => '中斷連線只會移除本機設定，不會刪除本機與雲端已有資料。';
+
+  @override
+  String get webdavMergeTitle => '首次合併預覽';
+
+  @override
+  String webdavMergeLocal(int count) {
+    return '本機獨有 $count 項';
+  }
+
+  @override
+  String webdavMergeRemote(int count) {
+    return '雲端獨有 $count 項';
+  }
+
+  @override
+  String webdavMergeIdentical(int count) {
+    return '已一致 $count 項';
+  }
+
+  @override
+  String get webdavKeepLocal => '保留本機';
+
+  @override
+  String get webdavUseRemote => '使用雲端';
+
+  @override
+  String get webdavConfirmMerge => '確認並同步';
+
+  @override
+  String get webdavReviewMerge => '檢視首次合併';
+
+  @override
+  String get webdavPrivacy => '隱私政策';
+
+  @override
+  String get webdavConflictTitle => '同步衝突';
+
+  @override
+  String get webdavNoConflicts => '沒有未解決的衝突';
+
+  @override
+  String get webdavConflictHint => '本機與雲端版本不同，請選擇要保留的版本。';
+
+  @override
+  String get webdavConflictHistoryTitle => '衝突歷史';
+
+  @override
+  String get webdavConflictHistoryHint => '依時間倒序顯示衝突修改，已解決的衝突也會保留。';
+
+  @override
+  String get webdavConflictHistoryEmpty => '還沒有衝突記錄。';
+
+  @override
+  String get webdavConflictHistoryResolved => '已處理';
+
+  @override
+  String get webdavConflictHistoryPending => '待處理';
+
+  @override
+  String get webdavKeepSavedPassword => '留空可保留已儲存的密碼。';
+
+  @override
+  String webdavConflictLocalValue(String value) {
+    return '本機 · $value';
+  }
+
+  @override
+  String webdavConflictRemoteValue(String value) {
+    return '雲端 · $value';
+  }
+
+  @override
+  String get webdavConflictDeleted => '已刪除';
+
+  @override
+  String webdavConflictFieldsChanged(int count) {
+    return '$count 個欄位不同';
+  }
+
+  @override
+  String get webdavConfirmingMerge => '正在合併…';
 }

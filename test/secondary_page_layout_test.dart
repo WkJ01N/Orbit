@@ -14,6 +14,7 @@ import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/statistics.dart';
+import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
 import 'package:orbit/providers/background_providers.dart';
 import 'package:orbit/providers/statistics_providers.dart';
@@ -49,6 +50,17 @@ class _Account extends AccountSyncNotifier {
   Future<SyncStatus> build() async => const SyncStatus(
     phase: SyncPhase.idle,
     account: SyncAccount(uid: 'test-account', email: 'orbit@example.com'),
+  );
+}
+
+class _WebDavCredentials extends WebDavCredentialsNotifier {
+  @override
+  Future<WebDavCredentials?> build() async => const WebDavCredentials(
+    config: WebDavConfig(
+      serverUrl: 'https://dav.example.com/dav/',
+      username: 'orbit@example.com',
+    ),
+    password: 'test-app-password',
   );
 }
 
@@ -103,7 +115,7 @@ void main() {
     (
       label: 'Account sync',
       page: const AccountSyncPage(),
-      surface: () => find.byType(ListTile).first,
+      surface: _firstCardSurface,
     ),
     (
       label: 'Components',
@@ -148,6 +160,7 @@ void main() {
             overrides: [
               statisticsSnapshotProvider.overrideWith(_Statistics.new),
               accountSyncProvider.overrideWith(_Account.new),
+              webDavCredentialsProvider.overrideWith(_WebDavCredentials.new),
               backgroundSettingsProvider.overrideWith(_Backgrounds.new),
               componentServiceProvider.overrideWith((_) => _Components()),
               androidWidgetServiceProvider.overrideWithValue(

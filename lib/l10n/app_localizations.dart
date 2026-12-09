@@ -5113,6 +5113,534 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Show personal information'**
   String get wemustShowStudentIdentity;
+
+  /// No description provided for @webdavTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'WebDAV sync'**
+  String get webdavTitle;
+
+  /// No description provided for @webdavEntrySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync across devices using your own WebDAV server'**
+  String get webdavEntrySubtitle;
+
+  /// No description provided for @webdavIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync with Jianguoyun, a NAS, Nextcloud, or Alist. Your data stays on your chosen server, with no Orbit account required.'**
+  String get webdavIntro;
+
+  /// No description provided for @webdavPresetJianguoyun.
+  ///
+  /// In en, this message translates to:
+  /// **'Jianguoyun'**
+  String get webdavPresetJianguoyun;
+
+  /// No description provided for @webdavPresetNextcloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Nextcloud'**
+  String get webdavPresetNextcloud;
+
+  /// No description provided for @webdavPresetAlist.
+  ///
+  /// In en, this message translates to:
+  /// **'Alist'**
+  String get webdavPresetAlist;
+
+  /// No description provided for @webdavPresetCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom'**
+  String get webdavPresetCustom;
+
+  /// No description provided for @webdavJianguoyunHint.
+  ///
+  /// In en, this message translates to:
+  /// **'For Jianguoyun, generate an app password in Security Options on the website. Use that password here and keep your account password private.'**
+  String get webdavJianguoyunHint;
+
+  /// No description provided for @webdavServerUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Server URL'**
+  String get webdavServerUrl;
+
+  /// No description provided for @webdavRemotePath.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote folder'**
+  String get webdavRemotePath;
+
+  /// No description provided for @webdavUsername.
+  ///
+  /// In en, this message translates to:
+  /// **'Username'**
+  String get webdavUsername;
+
+  /// No description provided for @webdavPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Password or app password'**
+  String get webdavPassword;
+
+  /// No description provided for @webdavShowPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Show password'**
+  String get webdavShowPassword;
+
+  /// No description provided for @webdavHidePassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide password'**
+  String get webdavHidePassword;
+
+  /// No description provided for @webdavAllowHttp.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow unencrypted HTTP'**
+  String get webdavAllowHttp;
+
+  /// No description provided for @webdavHttpHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Only for a NAS on a trusted local network. HTTP sends your credentials and data unencrypted.'**
+  String get webdavHttpHint;
+
+  /// No description provided for @webdavHttpRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable unencrypted HTTP to use this address.'**
+  String get webdavHttpRequired;
+
+  /// No description provided for @webdavTestConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Test connection'**
+  String get webdavTestConnection;
+
+  /// No description provided for @webdavConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect and sync'**
+  String get webdavConnect;
+
+  /// No description provided for @webdavConnectionSucceeded.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection successful'**
+  String get webdavConnectionSucceeded;
+
+  /// No description provided for @webdavInvalidConfig.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the server URL, remote folder, and username.'**
+  String get webdavInvalidConfig;
+
+  /// No description provided for @webdavUnauthorized.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your username or app password.'**
+  String get webdavUnauthorized;
+
+  /// No description provided for @webdavForbidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Access denied. Check that you can write to the remote folder.'**
+  String get webdavForbidden;
+
+  /// No description provided for @webdavRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests. Try again later.'**
+  String get webdavRateLimited;
+
+  /// No description provided for @webdavNetworkError.
+  ///
+  /// In en, this message translates to:
+  /// **'The server could not be reached or the connection timed out. Check your network and try again.'**
+  String get webdavNetworkError;
+
+  /// No description provided for @webdavNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'The WebDAV address, folder, or snapshot could not be found.'**
+  String get webdavNotFound;
+
+  /// No description provided for @webdavConflictError.
+  ///
+  /// In en, this message translates to:
+  /// **'WebDAV could not update the current cloud version. Refresh and try again.'**
+  String get webdavConflictError;
+
+  /// No description provided for @webdavServerError.
+  ///
+  /// In en, this message translates to:
+  /// **'The WebDAV server is unavailable. Try again later.'**
+  String get webdavServerError;
+
+  /// No description provided for @webdavInvalidData.
+  ///
+  /// In en, this message translates to:
+  /// **'The WebDAV server returned data Orbit could not read.'**
+  String get webdavInvalidData;
+
+  /// No description provided for @webdavOperationFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The WebDAV operation failed. Try again.'**
+  String get webdavOperationFailed;
+
+  /// No description provided for @webdavSyncNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync now'**
+  String get webdavSyncNow;
+
+  /// No description provided for @webdavLastSync.
+  ///
+  /// In en, this message translates to:
+  /// **'Last sync · {time}'**
+  String webdavLastSync(String time);
+
+  /// No description provided for @webdavNeverSynced.
+  ///
+  /// In en, this message translates to:
+  /// **'Not synced yet'**
+  String get webdavNeverSynced;
+
+  /// No description provided for @webdavPending.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 change waiting to upload} other{{count} changes waiting to upload}}'**
+  String webdavPending(int count);
+
+  /// No description provided for @webdavConflictCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 conflict} other{{count} conflicts}}'**
+  String webdavConflictCount(int count);
+
+  /// No description provided for @webdavSyncing.
+  ///
+  /// In en, this message translates to:
+  /// **'Syncing…'**
+  String get webdavSyncing;
+
+  /// No description provided for @webdavSynced.
+  ///
+  /// In en, this message translates to:
+  /// **'Up to date'**
+  String get webdavSynced;
+
+  /// No description provided for @webdavOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline'**
+  String get webdavOffline;
+
+  /// No description provided for @webdavSyncFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync failed'**
+  String get webdavSyncFailed;
+
+  /// No description provided for @webdavHasConflicts.
+  ///
+  /// In en, this message translates to:
+  /// **'Conflicts'**
+  String get webdavHasConflicts;
+
+  /// No description provided for @webdavWaitingMerge.
+  ///
+  /// In en, this message translates to:
+  /// **'Initial merge required'**
+  String get webdavWaitingMerge;
+
+  /// No description provided for @webdavSyncContent.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync content'**
+  String get webdavSyncContent;
+
+  /// No description provided for @webdavSyncPreferences.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync preferences'**
+  String get webdavSyncPreferences;
+
+  /// No description provided for @webdavAutoSync.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic sync'**
+  String get webdavAutoSync;
+
+  /// No description provided for @webdavSyncOnStartup.
+  ///
+  /// In en, this message translates to:
+  /// **'When Orbit starts'**
+  String get webdavSyncOnStartup;
+
+  /// No description provided for @webdavSyncOnResume.
+  ///
+  /// In en, this message translates to:
+  /// **'When Orbit returns to the foreground'**
+  String get webdavSyncOnResume;
+
+  /// No description provided for @webdavSyncOnLocalChange.
+  ///
+  /// In en, this message translates to:
+  /// **'After local changes'**
+  String get webdavSyncOnLocalChange;
+
+  /// No description provided for @webdavSyncOnNetworkRestored.
+  ///
+  /// In en, this message translates to:
+  /// **'When the network reconnects'**
+  String get webdavSyncOnNetworkRestored;
+
+  /// No description provided for @webdavWifiOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi only'**
+  String get webdavWifiOnly;
+
+  /// No description provided for @webdavWifiOnlyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Ethernet also qualifies on desktop.'**
+  String get webdavWifiOnlyHint;
+
+  /// No description provided for @webdavAutoSyncSettingsFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load automatic sync settings.'**
+  String get webdavAutoSyncSettingsFailed;
+
+  /// No description provided for @webdavSnapshots.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud snapshots'**
+  String get webdavSnapshots;
+
+  /// No description provided for @webdavCreateSnapshot.
+  ///
+  /// In en, this message translates to:
+  /// **'Create cloud snapshot'**
+  String get webdavCreateSnapshot;
+
+  /// No description provided for @webdavManageSnapshots.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage and restore snapshots'**
+  String get webdavManageSnapshots;
+
+  /// No description provided for @webdavSnapshotCreated.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud snapshot created'**
+  String get webdavSnapshotCreated;
+
+  /// No description provided for @webdavSnapshotEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No cloud snapshots yet.'**
+  String get webdavSnapshotEmpty;
+
+  /// No description provided for @webdavRestoreSnapshot.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore snapshot'**
+  String get webdavRestoreSnapshot;
+
+  /// No description provided for @webdavRestoreConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore the snapshot from {time}? Orbit will back up the current cloud data first, then sync the restored version to this device.'**
+  String webdavRestoreConfirm(String time);
+
+  /// No description provided for @webdavSnapshotRestored.
+  ///
+  /// In en, this message translates to:
+  /// **'Snapshot restored'**
+  String get webdavSnapshotRestored;
+
+  /// No description provided for @webdavConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'WebDAV connection'**
+  String get webdavConnection;
+
+  /// No description provided for @webdavHost.
+  ///
+  /// In en, this message translates to:
+  /// **'Server'**
+  String get webdavHost;
+
+  /// No description provided for @webdavEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit WebDAV configuration'**
+  String get webdavEdit;
+
+  /// No description provided for @webdavSaveConfiguration.
+  ///
+  /// In en, this message translates to:
+  /// **'Save configuration'**
+  String get webdavSaveConfiguration;
+
+  /// No description provided for @webdavDisconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect WebDAV'**
+  String get webdavDisconnect;
+
+  /// No description provided for @webdavDisconnectConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnecting removes only the configuration on this device. Your local and cloud data will be kept.'**
+  String get webdavDisconnectConfirm;
+
+  /// No description provided for @webdavMergeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Review initial merge'**
+  String get webdavMergeTitle;
+
+  /// No description provided for @webdavMergeLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} local only'**
+  String webdavMergeLocal(int count);
+
+  /// No description provided for @webdavMergeRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} cloud only'**
+  String webdavMergeRemote(int count);
+
+  /// No description provided for @webdavMergeIdentical.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} identical'**
+  String webdavMergeIdentical(int count);
+
+  /// No description provided for @webdavKeepLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep local'**
+  String get webdavKeepLocal;
+
+  /// No description provided for @webdavUseRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'Use cloud version'**
+  String get webdavUseRemote;
+
+  /// No description provided for @webdavConfirmMerge.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm and sync'**
+  String get webdavConfirmMerge;
+
+  /// No description provided for @webdavReviewMerge.
+  ///
+  /// In en, this message translates to:
+  /// **'Review initial merge'**
+  String get webdavReviewMerge;
+
+  /// No description provided for @webdavPrivacy.
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy policy'**
+  String get webdavPrivacy;
+
+  /// No description provided for @webdavConflictTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync conflicts'**
+  String get webdavConflictTitle;
+
+  /// No description provided for @webdavNoConflicts.
+  ///
+  /// In en, this message translates to:
+  /// **'No unresolved conflicts'**
+  String get webdavNoConflicts;
+
+  /// No description provided for @webdavConflictHint.
+  ///
+  /// In en, this message translates to:
+  /// **'The local and cloud versions differ. Choose the version to keep.'**
+  String get webdavConflictHint;
+
+  /// No description provided for @webdavConflictHistoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Conflict history'**
+  String get webdavConflictHistoryTitle;
+
+  /// No description provided for @webdavConflictHistoryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Past conflicting edits, newest first. Resolved conflicts remain here.'**
+  String get webdavConflictHistoryHint;
+
+  /// No description provided for @webdavConflictHistoryEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No conflicts yet.'**
+  String get webdavConflictHistoryEmpty;
+
+  /// No description provided for @webdavConflictHistoryResolved.
+  ///
+  /// In en, this message translates to:
+  /// **'Resolved'**
+  String get webdavConflictHistoryResolved;
+
+  /// No description provided for @webdavConflictHistoryPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending'**
+  String get webdavConflictHistoryPending;
+
+  /// No description provided for @webdavKeepSavedPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave blank to keep the saved password.'**
+  String get webdavKeepSavedPassword;
+
+  /// No description provided for @webdavConflictLocalValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Local · {value}'**
+  String webdavConflictLocalValue(String value);
+
+  /// No description provided for @webdavConflictRemoteValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud · {value}'**
+  String webdavConflictRemoteValue(String value);
+
+  /// No description provided for @webdavConflictDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted'**
+  String get webdavConflictDeleted;
+
+  /// No description provided for @webdavConflictFieldsChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 field differs} other{{count} fields differ}}'**
+  String webdavConflictFieldsChanged(int count);
+
+  /// No description provided for @webdavConfirmingMerge.
+  ///
+  /// In en, this message translates to:
+  /// **'Merging…'**
+  String get webdavConfirmingMerge;
 }
 
 class _AppLocalizationsDelegate

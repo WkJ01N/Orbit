@@ -2853,4 +2853,323 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get wemustShowStudentIdentity => 'Show personal information';
+
+  @override
+  String get webdavTitle => 'WebDAV sync';
+
+  @override
+  String get webdavEntrySubtitle =>
+      'Sync across devices using your own WebDAV server';
+
+  @override
+  String get webdavIntro =>
+      'Sync with Jianguoyun, a NAS, Nextcloud, or Alist. Your data stays on your chosen server, with no Orbit account required.';
+
+  @override
+  String get webdavPresetJianguoyun => 'Jianguoyun';
+
+  @override
+  String get webdavPresetNextcloud => 'Nextcloud';
+
+  @override
+  String get webdavPresetAlist => 'Alist';
+
+  @override
+  String get webdavPresetCustom => 'Custom';
+
+  @override
+  String get webdavJianguoyunHint =>
+      'For Jianguoyun, generate an app password in Security Options on the website. Use that password here and keep your account password private.';
+
+  @override
+  String get webdavServerUrl => 'Server URL';
+
+  @override
+  String get webdavRemotePath => 'Remote folder';
+
+  @override
+  String get webdavUsername => 'Username';
+
+  @override
+  String get webdavPassword => 'Password or app password';
+
+  @override
+  String get webdavShowPassword => 'Show password';
+
+  @override
+  String get webdavHidePassword => 'Hide password';
+
+  @override
+  String get webdavAllowHttp => 'Allow unencrypted HTTP';
+
+  @override
+  String get webdavHttpHint =>
+      'Only for a NAS on a trusted local network. HTTP sends your credentials and data unencrypted.';
+
+  @override
+  String get webdavHttpRequired =>
+      'Enable unencrypted HTTP to use this address.';
+
+  @override
+  String get webdavTestConnection => 'Test connection';
+
+  @override
+  String get webdavConnect => 'Connect and sync';
+
+  @override
+  String get webdavConnectionSucceeded => 'Connection successful';
+
+  @override
+  String get webdavInvalidConfig =>
+      'Check the server URL, remote folder, and username.';
+
+  @override
+  String get webdavUnauthorized => 'Check your username or app password.';
+
+  @override
+  String get webdavForbidden =>
+      'Access denied. Check that you can write to the remote folder.';
+
+  @override
+  String get webdavRateLimited => 'Too many requests. Try again later.';
+
+  @override
+  String get webdavNetworkError =>
+      'The server could not be reached or the connection timed out. Check your network and try again.';
+
+  @override
+  String get webdavNotFound =>
+      'The WebDAV address, folder, or snapshot could not be found.';
+
+  @override
+  String get webdavConflictError =>
+      'WebDAV could not update the current cloud version. Refresh and try again.';
+
+  @override
+  String get webdavServerError =>
+      'The WebDAV server is unavailable. Try again later.';
+
+  @override
+  String get webdavInvalidData =>
+      'The WebDAV server returned data Orbit could not read.';
+
+  @override
+  String get webdavOperationFailed => 'The WebDAV operation failed. Try again.';
+
+  @override
+  String get webdavSyncNow => 'Sync now';
+
+  @override
+  String webdavLastSync(String time) {
+    return 'Last sync · $time';
+  }
+
+  @override
+  String get webdavNeverSynced => 'Not synced yet';
+
+  @override
+  String webdavPending(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count changes waiting to upload',
+      one: '1 change waiting to upload',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String webdavConflictCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count conflicts',
+      one: '1 conflict',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get webdavSyncing => 'Syncing…';
+
+  @override
+  String get webdavSynced => 'Up to date';
+
+  @override
+  String get webdavOffline => 'Offline';
+
+  @override
+  String get webdavSyncFailed => 'Sync failed';
+
+  @override
+  String get webdavHasConflicts => 'Conflicts';
+
+  @override
+  String get webdavWaitingMerge => 'Initial merge required';
+
+  @override
+  String get webdavSyncContent => 'Sync content';
+
+  @override
+  String get webdavSyncPreferences => 'Sync preferences';
+
+  @override
+  String get webdavAutoSync => 'Automatic sync';
+
+  @override
+  String get webdavSyncOnStartup => 'When Orbit starts';
+
+  @override
+  String get webdavSyncOnResume => 'When Orbit returns to the foreground';
+
+  @override
+  String get webdavSyncOnLocalChange => 'After local changes';
+
+  @override
+  String get webdavSyncOnNetworkRestored => 'When the network reconnects';
+
+  @override
+  String get webdavWifiOnly => 'Wi-Fi only';
+
+  @override
+  String get webdavWifiOnlyHint => 'Ethernet also qualifies on desktop.';
+
+  @override
+  String get webdavAutoSyncSettingsFailed =>
+      'Could not load automatic sync settings.';
+
+  @override
+  String get webdavSnapshots => 'Cloud snapshots';
+
+  @override
+  String get webdavCreateSnapshot => 'Create cloud snapshot';
+
+  @override
+  String get webdavManageSnapshots => 'Manage and restore snapshots';
+
+  @override
+  String get webdavSnapshotCreated => 'Cloud snapshot created';
+
+  @override
+  String get webdavSnapshotEmpty => 'No cloud snapshots yet.';
+
+  @override
+  String get webdavRestoreSnapshot => 'Restore snapshot';
+
+  @override
+  String webdavRestoreConfirm(String time) {
+    return 'Restore the snapshot from $time? Orbit will back up the current cloud data first, then sync the restored version to this device.';
+  }
+
+  @override
+  String get webdavSnapshotRestored => 'Snapshot restored';
+
+  @override
+  String get webdavConnection => 'WebDAV connection';
+
+  @override
+  String get webdavHost => 'Server';
+
+  @override
+  String get webdavEdit => 'Edit WebDAV configuration';
+
+  @override
+  String get webdavSaveConfiguration => 'Save configuration';
+
+  @override
+  String get webdavDisconnect => 'Disconnect WebDAV';
+
+  @override
+  String get webdavDisconnectConfirm =>
+      'Disconnecting removes only the configuration on this device. Your local and cloud data will be kept.';
+
+  @override
+  String get webdavMergeTitle => 'Review initial merge';
+
+  @override
+  String webdavMergeLocal(int count) {
+    return '$count local only';
+  }
+
+  @override
+  String webdavMergeRemote(int count) {
+    return '$count cloud only';
+  }
+
+  @override
+  String webdavMergeIdentical(int count) {
+    return '$count identical';
+  }
+
+  @override
+  String get webdavKeepLocal => 'Keep local';
+
+  @override
+  String get webdavUseRemote => 'Use cloud version';
+
+  @override
+  String get webdavConfirmMerge => 'Confirm and sync';
+
+  @override
+  String get webdavReviewMerge => 'Review initial merge';
+
+  @override
+  String get webdavPrivacy => 'Privacy policy';
+
+  @override
+  String get webdavConflictTitle => 'Sync conflicts';
+
+  @override
+  String get webdavNoConflicts => 'No unresolved conflicts';
+
+  @override
+  String get webdavConflictHint =>
+      'The local and cloud versions differ. Choose the version to keep.';
+
+  @override
+  String get webdavConflictHistoryTitle => 'Conflict history';
+
+  @override
+  String get webdavConflictHistoryHint =>
+      'Past conflicting edits, newest first. Resolved conflicts remain here.';
+
+  @override
+  String get webdavConflictHistoryEmpty => 'No conflicts yet.';
+
+  @override
+  String get webdavConflictHistoryResolved => 'Resolved';
+
+  @override
+  String get webdavConflictHistoryPending => 'Pending';
+
+  @override
+  String get webdavKeepSavedPassword =>
+      'Leave blank to keep the saved password.';
+
+  @override
+  String webdavConflictLocalValue(String value) {
+    return 'Local · $value';
+  }
+
+  @override
+  String webdavConflictRemoteValue(String value) {
+    return 'Cloud · $value';
+  }
+
+  @override
+  String get webdavConflictDeleted => 'Deleted';
+
+  @override
+  String webdavConflictFieldsChanged(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fields differ',
+      one: '1 field differs',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get webdavConfirmingMerge => 'Merging…';
 }

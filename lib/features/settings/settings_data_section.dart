@@ -50,12 +50,12 @@ class SettingsDataSection extends ConsumerWidget {
           ],
         ),
         SettingsGroup(
-          title: _accountSyncLabel(context),
+          title: l10n.webdavTitle,
           children: [
             PageModule(
               child: ListTile(
-                title: Text(_accountSyncLabel(context)),
-                subtitle: Text(_accountSyncSubtitle(context)),
+                title: Text(l10n.webdavTitle),
+                subtitle: Text(l10n.webdavEntrySubtitle),
                 leading: const Icon(Icons.cloud_sync_outlined),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.push(
@@ -248,26 +248,6 @@ class SettingsDataSection extends ConsumerWidget {
       }
     }
   }
-}
-
-String _accountSyncLabel(BuildContext context) {
-  final locale = Localizations.localeOf(context);
-  if (locale.languageCode != 'zh') return 'Account & sync';
-  return locale.scriptCode?.toLowerCase() == 'hant' ||
-          locale.countryCode == 'TW'
-      ? '帳號與同步'
-      : '账号与同步';
-}
-
-String _accountSyncSubtitle(BuildContext context) {
-  final locale = Localizations.localeOf(context);
-  if (locale.languageCode != 'zh') {
-    return 'Optionally sync schedules across your devices';
-  }
-  return locale.scriptCode?.toLowerCase() == 'hant' ||
-          locale.countryCode == 'TW'
-      ? '選擇性地在不同裝置間同步課表'
-      : '可选地在不同设备间同步课表';
 }
 
 class _ArchiveEndedCoursesTile extends ConsumerStatefulWidget {
