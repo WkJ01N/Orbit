@@ -224,6 +224,8 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
                 ),
               ),
               SettingsSubpanel(
+                enabled:
+                    settings.pageTransitionStyle != PageTransitionStyle.none,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -283,12 +285,16 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
                     isExpanded: true,
                     items: [
                       DropdownMenuItem(
-                        value: PageTransitionStyle.compact,
-                        child: Text(text.compact),
+                        value: PageTransitionStyle.slideFade,
+                        child: Text(text.slideFade),
                       ),
                       DropdownMenuItem(
-                        value: PageTransitionStyle.fluid,
-                        child: Text(text.fluid),
+                        value: PageTransitionStyle.fade,
+                        child: Text(text.fade),
+                      ),
+                      DropdownMenuItem(
+                        value: PageTransitionStyle.none,
+                        child: Text(text.noAnimation),
                       ),
                     ],
                     onChanged: (value) {
@@ -301,7 +307,8 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
               ),
               SettingsSubpanel(
                 key: const Key('launch-transition-options'),
-                expanded: settings.onPageSwitch,
+                expanded:
+                    settings.pageTransitionStyle != PageTransitionStyle.none,
                 child: SettingsChoiceTile(
                   key: const ValueKey('launch-setting-7'),
                   title: Text(text.speed),

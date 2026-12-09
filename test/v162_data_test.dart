@@ -337,7 +337,7 @@ void main() {
     expect(defaults.brandEnabled, true);
     expect(defaults.onStartup, true);
     expect(defaults.onResume, false);
-    expect(defaults.onPageSwitch, false);
+    expect(defaults.pageTransitionStyle, PageTransitionStyle.slideFade);
     expect(defaults.pageEnabled, everyElement(true));
     final next = defaults.copyWith(
       brandEnabled: false,

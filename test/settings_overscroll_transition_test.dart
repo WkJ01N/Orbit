@@ -78,11 +78,14 @@ Future<void> _pump(
 
 void main() {
   for (final settings in [
-    const LaunchSettings(onStartup: false),
+    const LaunchSettings(
+      onStartup: false,
+      pageTransitionStyle: PageTransitionStyle.fade,
+    ),
     for (final speed in PageTransitionSpeed.values)
       LaunchSettings(
         onStartup: false,
-        pageTransitionStyle: PageTransitionStyle.fluid,
+        pageTransitionStyle: PageTransitionStyle.slideFade,
         pageTransitionSpeed: speed,
       ),
   ]) {

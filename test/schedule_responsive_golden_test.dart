@@ -232,7 +232,7 @@ Future<void> _pumpSchedule(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
-  testWidgets('课程卡片使用统一的 10dp 圆角和按压底色', (tester) async {
+  testWidgets('紧凑课程卡片使用 6dp 圆角、文字内边距和按压底色', (tester) async {
     await _pumpSchedule(tester, width: 400, golden: 'goldens/schedule_400.png');
 
     final material = tester.widget<Material>(
@@ -245,7 +245,7 @@ void main() {
     );
     final shape = material.shape! as RoundedRectangleBorder;
     final radius = shape.borderRadius.resolve(TextDirection.ltr).topLeft.x;
-    expect(radius, 10);
+    expect(radius, 6);
     final ink = tester.widget<InkWell>(
       find.descendant(
         of: find.byType(GridSessionChip).first,
@@ -254,6 +254,17 @@ void main() {
     );
     expect(ink.borderRadius, shape.borderRadius);
     expect(ink.highlightColor?.a, closeTo(.10, .001));
+    expect(
+      find.descendant(
+        of: find.byType(GridSessionChip).first,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Padding &&
+              widget.padding == const EdgeInsets.fromLTRB(3, 3, 4, 3),
+        ),
+      ),
+      findsOneWidget,
+    );
     final shortestCard = find.byWidgetPredicate(
       (widget) =>
           widget is GridSessionChip && widget.session.courseCode == 'APP201',
@@ -335,6 +346,23 @@ void main() {
 
   testWidgets('900dp 整周课表视觉基线', (tester) async {
     await _pumpSchedule(tester, width: 900, golden: 'goldens/schedule_900.png');
+    final chip = find.byType(GridSessionChip).first;
+    final material = tester.widget<Material>(
+      find.descendant(of: chip, matching: find.byType(Material)).first,
+    );
+    final shape = material.shape! as RoundedRectangleBorder;
+    expect(shape.borderRadius.resolve(TextDirection.ltr).topLeft.x, 8);
+    expect(
+      find.descendant(
+        of: chip,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Padding &&
+              widget.padding == const EdgeInsets.fromLTRB(6, 5, 6, 5),
+        ),
+      ),
+      findsOneWidget,
+    );
   }, skip: !Platform.isWindows);
 
   testWidgets('360dp 深色紧凑整周全部日期在屏幕内', (tester) async {

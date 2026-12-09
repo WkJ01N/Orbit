@@ -34,7 +34,7 @@ class _Launch extends LaunchSettingsNotifier {
   @override
   LaunchSettings build() => LaunchSettings(
     onStartup: false,
-    pageTransitionStyle: PageTransitionStyle.fluid,
+    pageTransitionStyle: PageTransitionStyle.slideFade,
     pageTransitionSpeed: speed,
   );
 }
@@ -270,10 +270,12 @@ void main() {
                     builders: {
                       TargetPlatform.android: BackgroundPageTransitionsBuilder(
                         platform: TargetPlatform.android,
-                        fluidDuration: () {
-                          final s = container.read(launchSettingsProvider);
-                          return s.onPageSwitch ? s.transitionDuration : null;
-                        },
+                        style: () => container
+                            .read(launchSettingsProvider)
+                            .pageTransitionStyle,
+                        duration: () => container
+                            .read(launchSettingsProvider)
+                            .transitionDuration,
                       ),
                     },
                   ),
@@ -306,8 +308,17 @@ void main() {
         }
 
         for (var cycle = 0; cycle < 2; cycle++) {
-          await select(PageTransitionStyle.compact);
-          await select(PageTransitionStyle.fluid);
+          await select(PageTransitionStyle.none);
+          expect(
+            find.byType(DropdownButton<PageTransitionSpeed>).hitTestable(),
+            findsNothing,
+          );
+          await select(PageTransitionStyle.fade);
+          expect(
+            find.byType(DropdownButton<PageTransitionSpeed>).hitTestable(),
+            findsOneWidget,
+          );
+          await select(PageTransitionStyle.slideFade);
           expect(tester.state(find.byType(LaunchSettingsPage)), same(state));
           expect(
             tester.element(find.byType(SwitchListTile).first),

@@ -376,7 +376,7 @@ void main() {
       expect(backup.fonts, hasLength(2));
       expect(backup.settings!.typography!.imports, hasLength(2));
       expect(backup.localPresentation!['cardEntrance'], 'nearby');
-      expect(backup.localPresentation!['pageTransitionStyle'], 'fluid');
+      expect(backup.localPresentation!['pageTransitionStyle'], 'slideFade');
       expect(backup.localPresentation!['pageTransitionSpeed'], 'fast');
       final target = FontService(
         directory: Directory('${root.path}/protected-restore'),
@@ -387,6 +387,7 @@ void main() {
       ).restoreAudio(backup);
       expect(restored.importedFonts, hasLength(2));
       expect(restored.launchPresentation!['cardEntrance'], 'nearby');
+      expect(restored.launchPresentation!['pageTransitionStyle'], 'slideFade');
       expect(restored.settings.typography!.imports.keys, contains(unused.id));
     },
   );

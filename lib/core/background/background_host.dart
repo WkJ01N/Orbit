@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/models/background_settings.dart';
+import 'package:orbit/models/launch_settings.dart';
 import 'package:orbit/providers/background_providers.dart';
+import 'package:orbit/providers/launch_providers.dart';
 import 'package:orbit/providers/navigation_providers.dart';
 import 'package:orbit/core/background/background_media.dart';
 import 'package:orbit/core/background/background_routes.dart';
@@ -18,6 +20,9 @@ class BackgroundHost extends ConsumerWidget {
         ref.watch(backgroundSettingsProvider).valueOrNull ??
         const BackgroundSettings();
     final index = ref.watch(appNavIndexProvider);
+    final style = ref.watch(pageTransitionSuppressedProvider)
+        ? PageTransitionStyle.none
+        : ref.watch(launchSettingsProvider).pageTransitionStyle;
     return BackgroundRouteBinding(
       routes: routes,
       child: ListenableBuilder(
@@ -49,6 +54,7 @@ class BackgroundHost extends ConsumerWidget {
                       ? 'none'
                       : settings.continuityKey(owner),
                   page: owner.index,
+                  style: style,
                   child: plane,
                 ),
                 child,
@@ -67,9 +73,11 @@ class BackgroundTransition extends StatefulWidget {
     required this.identity,
     required this.page,
     required this.child,
+    this.style = PageTransitionStyle.slideFade,
   });
   final String identity;
   final int page;
+  final PageTransitionStyle style;
   final Widget child;
   @override
   State<BackgroundTransition> createState() => _BackgroundTransitionState();
@@ -93,7 +101,12 @@ class _BackgroundTransitionState extends State<BackgroundTransition>
   @override
   void didUpdateWidget(BackgroundTransition old) {
     super.didUpdateWidget(old);
-    if (old.identity != widget.identity) {
+    if (widget.style == PageTransitionStyle.none) {
+      if (_previous != null || _controller.isAnimating) {
+        _previous = null;
+        _controller.value = 1;
+      }
+    } else if (old.identity != widget.identity) {
       _previous = old.child;
       _previousIdentity = old.identity;
       _direction = widget.page >= old.page ? 1 : -1;
@@ -112,6 +125,8 @@ class _BackgroundTransitionState extends State<BackgroundTransition>
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final slides = widget.style == PageTransitionStyle.slideFade;
     final incomingPlane = RepaintBoundary(child: widget.child);
     final outgoingPlane = _previous == null
         ? null
@@ -119,7 +134,7 @@ class _BackgroundTransitionState extends State<BackgroundTransition>
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
-        final progress = MediaQuery.disableAnimationsOf(context)
+        final progress = reduceMotion
             ? 1.0
             : Curves.easeOutCubic.transform(_controller.value);
         Widget layer(Widget child, String identity, {required bool incoming}) =>
@@ -129,13 +144,15 @@ class _BackgroundTransitionState extends State<BackgroundTransition>
                 opacity: incoming ? 1 : 1 - progress,
                 child: Transform.translate(
                   offset: Offset(
-                    incoming
+                    !slides
+                        ? 0
+                        : incoming
                         ? _direction * (1 - progress) * 14
                         : -_direction * progress * 6,
                     0,
                   ),
                   child: Transform.scale(
-                    scale: incoming ? .996 + progress * .004 : 1,
+                    scale: incoming && slides ? .996 + progress * .004 : 1,
                     child: child,
                   ),
                 ),

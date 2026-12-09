@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/features/grid/grid_week_picker.dart';
 import 'package:orbit/features/grid/grid_week_view.dart';
 import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/grid_density.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/providers/app_providers.dart';
@@ -33,10 +35,10 @@ class _Clock extends CurrentTimeNotifier {
 }
 
 const _toolbar = Key('grid-date-toolbar');
-const _capsule = Key('grid-date-capsule');
 const _previous = Key('grid-previous-period');
 const _next = Key('grid-next-period');
 const _return = Key('grid-today-period');
+const _switcher = Key('grid-date-label-switcher');
 
 Future<ProviderContainer> _pumpSchedule(
   WidgetTester tester, {
@@ -45,6 +47,7 @@ Future<ProviderContainer> _pumpSchedule(
   required DateTime selectedDate,
   Locale locale = const Locale('en'),
   bool reduceMotion = false,
+  BackgroundSettings? background,
 }) async {
   await tester.binding.setSurfaceSize(const Size(320, 740));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -59,6 +62,11 @@ Future<ProviderContainer> _pumpSchedule(
     ],
   );
   addTearDown(container.dispose);
+  final schedule = Scaffold(
+    body: WeekGridView(
+      grid: GridBuilder().buildWeekGrid(weekStart: _monday, sessions: const []),
+    ),
+  );
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
@@ -74,14 +82,13 @@ Future<ProviderContainer> _pumpSchedule(
           ),
           child: child!,
         ),
-        home: Scaffold(
-          body: WeekGridView(
-            grid: GridBuilder().buildWeekGrid(
-              weekStart: _monday,
-              sessions: const [],
-            ),
-          ),
-        ),
+        home: background == null
+            ? schedule
+            : BackgroundPageTheme(
+                settings: background,
+                owner: BackgroundPage.grid,
+                child: schedule,
+              ),
       ),
     ),
   );
@@ -89,12 +96,20 @@ Future<ProviderContainer> _pumpSchedule(
   return container;
 }
 
-ShapeDecoration _dateDecoration(WidgetTester tester) =>
-    tester.widget<AnimatedContainer>(find.byKey(_capsule)).decoration
-        as ShapeDecoration;
+Finder get _picker => find.byType(GridWeekPicker);
+
+Text _dateLabel(WidgetTester tester) => tester.widget<Text>(
+  find.descendant(of: _picker, matching: find.byType(Text)),
+);
+
+IconButton _todayButton(WidgetTester tester) =>
+    tester.widget<IconButton>(find.byKey(_return));
+
+Color? _todayColor(WidgetTester tester) =>
+    (_todayButton(tester).icon as Icon).color;
 
 void main() {
-  testWidgets('compact week highlights today and offers a tonal return', (
+  testWidgets('date is centered on the app bar surface with compact actions', (
     tester,
   ) async {
     final theme = AppTheme.light();
@@ -105,32 +120,101 @@ void main() {
       selectedDate: _monday,
     );
     final colors = theme.colorScheme;
-    final current = _dateDecoration(tester);
-    expect(tester.getSize(find.byKey(_toolbar)).height, 48);
-    expect(current.color, colors.primaryContainer.withValues(alpha: 0.45));
+    final toolbar = find.byKey(_toolbar);
+    final bar = tester.getRect(toolbar);
+    expect(bar.height, 48);
+    expect(tester.widget<Container>(toolbar).color, colors.surface);
     expect(
-      (current.shape as StadiumBorder).side.color,
-      colors.primary.withValues(alpha: 0.45),
+      find.ancestor(of: toolbar, matching: find.byType(ClipRect)),
+      findsWidgets,
     );
-    expect(find.byKey(_return), findsNothing);
-    expect(find.byIcon(Icons.chevron_left_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
-    expect(tester.getSize(find.byKey(_previous)), const Size.square(48));
-    expect(tester.getSize(find.byKey(_next)), const Size.square(48));
+    final label = _dateLabel(tester);
+    expect(label.style?.color, colors.primary);
+    expect(label.style?.fontWeight, FontWeight.w600);
+    expect(
+      tester
+          .widget<Material>(
+            find.descendant(of: _picker, matching: find.byType(Material)).first,
+          )
+          .type,
+      MaterialType.transparency,
+    );
+    final center = tester.getCenter(_picker).dx;
+    final previous = tester.getCenter(find.byKey(_previous)).dx;
+    final next = tester.getCenter(find.byKey(_next)).dx;
+    expect(center, closeTo(bar.center.dx, .001));
+    expect(center - previous, closeTo(next - center, .001));
+    for (final key in [_previous, _next, _return]) {
+      final button = tester.getRect(find.byKey(key));
+      expect(button.size, const Size.square(38));
+      expect(button.top - bar.top, 5);
+      expect(bar.bottom - button.bottom, 5);
+    }
+    final returnBounds = tester.getRect(find.byKey(_return));
+    final dim = colors.onSurfaceVariant.withValues(alpha: .35);
+    expect(_todayButton(tester).onPressed, isNull);
+    expect(_todayColor(tester), dim);
 
-    final pickerState = tester.state(find.byType(GridWeekPicker));
+    final pickerState = tester.state(_picker);
     await tester.tap(find.byKey(_next));
     await tester.pumpAndSettle();
-    expect(tester.state(find.byType(GridWeekPicker)), same(pickerState));
-    expect(_dateDecoration(tester).color, isNot(current.color));
-    expect(find.byKey(_return).hitTestable(), findsOneWidget);
+    expect(tester.state(_picker), same(pickerState));
+    expect(_dateLabel(tester).style?.color, colors.onSurface);
+    expect(_todayButton(tester).onPressed, isNotNull);
+    expect(_todayColor(tester), colors.primary);
+    expect(tester.getRect(find.byKey(_return)), returnBounds);
     expect(find.byTooltip('Back to this week'), findsOneWidget);
-    expect(tester.getSize(find.byKey(_return)), const Size.square(48));
     await tester.tap(find.byKey(_return));
     await tester.pumpAndSettle();
     expect(container.read(selectedScheduleDateProvider), _today);
-    expect(_dateDecoration(tester).color, current.color);
-    expect(find.byKey(_return), findsNothing);
+    expect(_dateLabel(tester).style?.color, colors.primary);
+    expect(_todayButton(tester).onPressed, isNull);
+    expect(_todayColor(tester), dim);
+    expect(tester.getRect(find.byKey(_return)), returnBounds);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('date fades and slides in the direction of the selected week', (
+    tester,
+  ) async {
+    final theme = AppTheme.light();
+    final container = await _pumpSchedule(
+      tester,
+      theme: theme,
+      settings: const ScheduleDisplaySettings(),
+      selectedDate: _monday,
+    );
+    final change = container.read(selectedScheduleDateProvider.notifier);
+    final switcher = tester.widget<AnimatedSwitcher>(find.byKey(_switcher));
+    expect(switcher.duration, const Duration(milliseconds: 160));
+
+    Future<void> check(String label, DateTime date, Matcher delta) async {
+      change.state = date;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 32));
+      final newDate = find.text(label);
+      final slide = tester.widget<SlideTransition>(
+        find
+            .ancestor(of: newDate, matching: find.byType(SlideTransition))
+            .first,
+      );
+      final fade = tester.widget<FadeTransition>(
+        find.ancestor(of: newDate, matching: find.byType(FadeTransition)).first,
+      );
+      expect(slide.position.value.dx, delta);
+      expect(fade.opacity.value, inExclusiveRange(0, 1));
+    }
+
+    await check(
+      'Aug 31 - Sep 6',
+      _monday.add(const Duration(days: 7)),
+      inExclusiveRange(0, .08),
+    );
+    expect(_todayColor(tester), isNot(equals(theme.colorScheme.primary)));
+    await tester.pumpAndSettle();
+    expect(_todayColor(tester), theme.colorScheme.primary);
+    await check('Aug 24 - Aug 30', _monday, inExclusiveRange(-.08, 0));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
@@ -149,16 +233,48 @@ void main() {
       reduceMotion: true,
     );
 
-    final currentColor = theme.colorScheme.primaryContainer.withValues(
-      alpha: 0.45,
-    );
-    expect(_dateDecoration(tester).color, isNot(currentColor));
-    expect(find.byKey(_return), findsOneWidget);
+    expect(_dateLabel(tester).style?.color, theme.colorScheme.onSurface);
+    expect(_todayButton(tester).onPressed, isNotNull);
+    expect(find.byKey(_switcher), findsNothing);
     await tester.tap(find.byKey(_next));
     await tester.pump();
-    expect(_dateDecoration(tester).color, currentColor);
-    expect(find.byKey(_return).hitTestable(), findsNothing);
+    expect(_dateLabel(tester).style?.color, theme.colorScheme.primary);
+    expect(_todayButton(tester).onPressed, isNull);
+    expect(find.byKey(_switcher), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('toolbar surface remains transparent for the wallpaper region', (
+    tester,
+  ) async {
+    await _pumpSchedule(
+      tester,
+      theme: AppTheme.light(),
+      settings: const ScheduleDisplaySettings(),
+      selectedDate: _monday,
+      background: const BackgroundSettings(
+        enabled: true,
+        assets: {
+          'fixture': BackgroundAsset(
+            id: 'fixture',
+            name: 'Fixture',
+            kind: BackgroundMediaKind.image,
+            width: 1,
+            height: 1,
+          ),
+        },
+        pages: {
+          BackgroundPage.grid: PageBackgroundSettings(
+            assetId: 'fixture',
+            regions: {BackgroundRegionId.week},
+          ),
+        },
+      ),
+    );
+    expect(
+      tester.widget<Container>(find.byKey(_toolbar)).color,
+      Colors.transparent,
+    );
   });
 
   testWidgets('picker selection survives an arrow transition underneath it', (

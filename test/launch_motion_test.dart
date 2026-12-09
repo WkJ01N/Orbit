@@ -301,96 +301,73 @@ void main() {
     },
   );
   testWidgets(
-    'dropdown and today animate target cards and time marker; arrows never do',
+    'picker and Today use viewport motion without replaying launch cards',
     (tester) async {
-      final date = DateTime.now();
-      final now = DateTime(date.year, date.month, date.day, 10, 30);
-      final today = DateTime(now.year, now.month, now.day);
-      final monday = today.subtract(Duration(days: today.weekday - 1));
-      final shift = monday.difference(DateTime(2026, 10, 12));
+      final monday = DateTime(2026, 10, 12);
+      final today = DateTime(2026, 10, 14);
       final sessions = [
         for (var week = 0; week < 3; week++)
           for (final s in _courses())
             s.copyWith(
               id: '${s.id}-w$week',
-              date: s.date.add(shift + Duration(days: week * 7)),
-              startAt: s.startAt.add(shift + Duration(days: week * 7)),
-              endAt: s.endAt.add(shift + Duration(days: week * 7)),
+              date: s.date.add(Duration(days: week * 7)),
+              startAt: s.startAt.add(Duration(days: week * 7)),
+              endAt: s.endAt.add(Duration(days: week * 7)),
             ),
       ];
-      await _pump(tester, now: now, data: Future.value(sessions));
+      final container = await _pump(
+        tester,
+        now: today.add(const Duration(hours: 10, minutes: 30)),
+        data: Future.value(sessions),
+      );
       await _ready(tester);
       await tester.pumpAndSettle();
-      LaunchMotion pageMotion() => tester
-          .widget<LaunchMotionScope>(
-            find
-                .descendant(
-                  of: find.byKey(const Key('adjacent-page-current')),
-                  matching: find.byType(LaunchMotionScope),
-                )
-                .first,
-          )
-          .motion;
+      final motion = _motion(tester);
+      final dateProvider = selectedScheduleDateProvider;
+      final next = monday.add(const Duration(days: 7));
       final picker = tester.widget<GridWeekPicker>(find.byType(GridWeekPicker));
-      picker.onChanged(monday.add(const Duration(days: 7)));
+      picker.onChanged(next);
       await tester.pump();
-      await tester.pump();
-      expect(pageMotion().cards.value, lessThan(1));
-      expect(pageMotion().timeline.isCompleted, isTrue);
-      final marker = find.descendant(
-        of: find.byKey(const Key('adjacent-page-current')),
-        matching: find.byKey(const Key('schedule-current-time-line')),
-      );
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(container.read(dateProvider), monday);
+      final nextPage = find.byKey(const Key('adjacent-page-next'));
       expect(
-        tester.widgetList<LaunchCard>(
-          find.descendant(of: marker, matching: find.byType(LaunchCard)),
-        ),
-        isEmpty,
+        tester.widget<Transform>(nextPage).transform.getTranslation().x,
+        inExclusiveRange(0, 400),
       );
+      expect(find.byKey(const Key('adjacent-page-jump-target')), findsNothing);
+      expect(motion.finished, isTrue);
       await tester.pumpAndSettle();
-      final finished = pageMotion();
-      tester
-          .widget<GridWeekPicker>(find.byType(GridWeekPicker))
-          .onChanged(monday.add(const Duration(days: 7)));
-      await tester.pump();
-      expect(pageMotion(), same(finished));
+      expect(container.read(dateProvider), next);
       await tester.tap(find.byKey(const Key('grid-next-period')));
       await tester.pumpAndSettle();
-      expect(pageMotion().finished, isTrue);
+      final last = monday.add(const Duration(days: 14));
+      expect(container.read(dateProvider), last);
+      await tester.tap(find.byKey(const Key('grid-today-period')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(container.read(dateProvider), last);
+      final target = find.byKey(const Key('adjacent-page-jump-target'));
+      expect(
+        tester.widget<Transform>(target).transform.getTranslation().x,
+        inExclusiveRange(-56, 0),
+      );
       expect(
         tester
-            .widgetList<GridEventMotion>(find.byType(GridEventMotion))
-            .every((e) => !e.animateInitial),
+            .widgetList<GridEventMotion>(
+              find.descendant(
+                of: target,
+                matching: find.byType(GridEventMotion),
+              ),
+            )
+            .every((event) => !event.animateInitial),
         isTrue,
       );
-      final todayButton = find.byIcon(Icons.today_outlined).hitTestable();
-      expect(todayButton, findsOneWidget);
-      await tester.tap(todayButton);
-      await tester.pump();
-      await tester.pump();
-      expect(pageMotion().cards.value, lessThan(1));
-      expect(pageMotion().timeline.isCompleted, isTrue);
-      final markerCard = tester.widget<LaunchCard>(
-        find.descendant(of: marker, matching: find.byType(LaunchCard)).first,
-      );
-      expect(markerCard.spec, isNotNull);
-      expect(markerCard.travel!.distance, greaterThan(0));
-      final initialMarkerPosition = tester.getTopLeft(marker);
-      final movingLine = find
-          .descendant(of: marker, matching: find.byType(Transform))
-          .first;
-      final firstTranslation = tester
-          .widget<Transform>(movingLine)
-          .transform
-          .getTranslation()
-          .length;
-      await tester.pump(const Duration(milliseconds: 180));
-      expect(
-        tester.widget<Transform>(movingLine).transform.getTranslation().length,
-        lessThan(firstTranslation),
-      );
+      expect(motion.finished, isTrue);
       await tester.pumpAndSettle();
-      expect(tester.getTopLeft(marker), initialMarkerPosition);
+      expect(container.read(dateProvider), today);
+      expect(target, findsNothing);
+      expect(_motion(tester), same(motion));
       expect(tester.takeException(), isNull);
     },
   );

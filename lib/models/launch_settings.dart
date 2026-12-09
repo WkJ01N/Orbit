@@ -1,6 +1,6 @@
 enum CardEntranceMode { edge, nearby }
 
-enum PageTransitionStyle { compact, fluid }
+enum PageTransitionStyle { slideFade, fade, none }
 
 enum PageTransitionSpeed {
   fast(280),
@@ -19,24 +19,34 @@ class LaunchSettings {
     this.brandEnabled = true,
     this.onStartup = true,
     this.onResume = false,
-    bool onPageSwitch = false,
+    bool? onPageSwitch,
     PageTransitionStyle? pageTransitionStyle,
     this.pageTransitionSpeed = PageTransitionSpeed.standard,
     this.pageEnabled = const [true, true, true, true],
   }) : pageTransitionStyle =
            pageTransitionStyle ??
-           (onPageSwitch
-               ? PageTransitionStyle.fluid
-               : PageTransitionStyle.compact);
+           (onPageSwitch == false
+               ? PageTransitionStyle.none
+               : PageTransitionStyle.slideFade);
 
   final String? iconPath;
   final CardEntranceMode cardEntrance;
   final bool brandEnabled, onStartup, onResume;
   final PageTransitionStyle pageTransitionStyle;
   final PageTransitionSpeed pageTransitionSpeed;
-  bool get onPageSwitch => pageTransitionStyle == PageTransitionStyle.fluid;
+  // Module entrances translate content along with the route's motion.
+  bool get onPageSwitch => pageTransitionStyle == PageTransitionStyle.slideFade;
   Duration get transitionDuration =>
-      Duration(milliseconds: pageTransitionSpeed.milliseconds);
+      pageTransitionStyle == PageTransitionStyle.none
+      ? Duration.zero
+      : Duration(milliseconds: pageTransitionSpeed.milliseconds);
+
+  Duration transitionDurationFor(
+    int page, {
+    Duration baseline = const Duration(milliseconds: 260),
+  }) => transitionDuration == Duration.zero || pageEnabled[page]
+      ? transitionDuration
+      : baseline;
   final List<bool> pageEnabled;
   LaunchSettings copyWith({
     String? iconPath,
@@ -67,7 +77,7 @@ class LaunchSettings {
     brandEnabled: json['brandEnabled'] as bool? ?? true,
     onStartup: json['onStartup'] as bool? ?? true,
     onResume: json['onResume'] as bool? ?? false,
-    onPageSwitch: json['onPageSwitch'] as bool? ?? false,
+    // The legacy compact/fluid and boolean settings all used a sliding fade.
     pageTransitionStyle: PageTransitionStyle.values
         .where((v) => v.name == json['pageTransitionStyle'])
         .firstOrNull,

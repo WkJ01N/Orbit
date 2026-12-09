@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:orbit/models/launch_settings.dart';
 
 class PageTransitionData {
   const PageTransitionData({
@@ -54,6 +55,7 @@ class RetainedPageSwitcher extends StatefulWidget {
     required this.itemCount,
     required this.builder,
     this.duration = const Duration(milliseconds: 260),
+    this.style = PageTransitionStyle.slideFade,
     this.keyPrefix = 'retained-page',
     this.fluid = false,
     this.immediate = false,
@@ -63,6 +65,7 @@ class RetainedPageSwitcher extends StatefulWidget {
   final Widget Function(BuildContext, int, PageTransitionData) builder;
   final Duration duration;
   final String keyPrefix;
+  final PageTransitionStyle style;
   final bool fluid;
   final bool immediate;
 
@@ -88,6 +91,13 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
   bool _reduced = false;
   late bool _fluid = widget.fluid;
   late Duration _sessionDuration = widget.duration;
+
+  bool get _shouldSnap =>
+      MediaQuery.disableAnimationsOf(context) ||
+      widget.immediate ||
+      widget.style == PageTransitionStyle.none ||
+      widget.duration == Duration.zero;
+
   @override
   void initState() {
     super.initState();
@@ -102,14 +112,14 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduced = MediaQuery.disableAnimationsOf(context) || widget.immediate;
+    _reduced = _shouldSnap;
     if (_reduced) _clock.value = 1;
   }
 
   @override
   void didUpdateWidget(RetainedPageSwitcher oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _reduced = MediaQuery.disableAnimationsOf(context) || widget.immediate;
+    _reduced = _shouldSnap;
     if (_reduced) _clock.value = 1;
     if (_active == widget.index) return;
     final time = _clock.value;
@@ -121,6 +131,7 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
     _continuing = (before[widget.index]?.opacity ?? 0) > .001;
     _active = widget.index;
     _fluid = widget.fluid;
+    final slides = widget.style == PageTransitionStyle.slideFade;
     _sessionDuration = widget.duration;
     _epoch++;
     // Reordering two translucent visible layers changes the painted pixels even
@@ -136,17 +147,21 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
         _layers[index] = _PageLayer(
           _continuing ? state!.opacity : (_fluid ? 1 : 0),
           1,
-          _continuing ? state!.x : (_fluid ? 0 : _direction * 12.0),
+          !slides || _fluid
+              ? 0
+              : _continuing
+              ? state!.x
+              : _direction * 12.0,
           0,
         );
       } else {
         final alpha = state?.opacity ?? 0;
-        final x = state?.x ?? 0;
+        final x = slides ? state?.x ?? 0 : 0.0;
         _layers[index] = _PageLayer(
           alpha,
           0,
           x,
-          _fluid ? x : x - _direction * 6,
+          slides && !_fluid ? x - _direction * 6 : x,
         );
       }
     }
@@ -225,7 +240,9 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
               opacity: alpha.clamp(0, 1),
               child: Transform.translate(
                 offset: Offset(
-                  _reduced ? 0 : _layers[index]!.x(_clock.value),
+                  _reduced || widget.style != PageTransitionStyle.slideFade
+                      ? 0
+                      : _layers[index]!.x(_clock.value),
                   0,
                 ),
                 child: _DeferredPageLayout(

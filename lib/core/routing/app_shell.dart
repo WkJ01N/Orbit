@@ -15,6 +15,7 @@ import 'package:orbit/core/theme/layout_breakpoints.dart';
 import 'package:orbit/core/widgets/reminder_resync_banner.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/models/background_settings.dart';
+import 'package:orbit/models/launch_settings.dart';
 import 'package:orbit/providers/background_providers.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/core/motion/launch_motion.dart';
@@ -101,6 +102,13 @@ class AppShell extends ConsumerWidget {
       });
     }
     final colorScheme = Theme.of(context).colorScheme;
+    final motion = ref.watch(launchSettingsProvider);
+    final navigationDuration =
+        MediaQuery.disableAnimationsOf(context) ||
+            ref.watch(pageTransitionSuppressedProvider) ||
+            motion.pageTransitionStyle != PageTransitionStyle.slideFade
+        ? Duration.zero
+        : motion.transitionDurationFor(selectedIndex);
     final backgrounds =
         ref.watch(backgroundSettingsProvider).valueOrNull ??
         const BackgroundSettings();
@@ -253,16 +261,7 @@ class AppShell extends ConsumerWidget {
           ),
           bottomNavigationBar: wrapNavigation(
             NavigationBar(
-              animationDuration:
-                  MediaQuery.disableAnimationsOf(context) ||
-                      ref.watch(pageTransitionSuppressedProvider)
-                  ? Duration.zero
-                  : ref.watch(launchSettingsProvider).onPageSwitch &&
-                        ref
-                            .watch(launchSettingsProvider)
-                            .pageEnabled[selectedIndex]
-                  ? ref.watch(launchSettingsProvider).transitionDuration
-                  : const Duration(milliseconds: 260),
+              animationDuration: navigationDuration,
               backgroundColor: revealNavigation ? Colors.transparent : null,
               surfaceTintColor: revealNavigation ? Colors.transparent : null,
               selectedIndex: navigationIndex,
@@ -307,18 +306,13 @@ class _AnimatedIndexedStackState extends ConsumerState<_AnimatedIndexedStack> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(launchSettingsProvider);
-    final fluid =
-        settings.onPageSwitch &&
-        settings.pageEnabled[widget.index] &&
-        ref.watch(launchAnimationsEnabledProvider);
     return RetainedPageSwitcher(
       immediate: ref.watch(pageTransitionSuppressedProvider),
       index: widget.index,
       itemCount: widget.children.length,
       keyPrefix: 'app-destination',
-      duration: fluid
-          ? settings.transitionDuration
-          : const Duration(milliseconds: 260),
+      style: settings.pageTransitionStyle,
+      duration: settings.transitionDurationFor(widget.index),
       builder: (context, index, _) => _destinations.putIfAbsent(
         index,
         () => Consumer(

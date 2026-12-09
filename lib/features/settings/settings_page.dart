@@ -2,6 +2,7 @@ import 'package:orbit/core/motion/retained_page_switcher.dart';
 import 'package:orbit/core/motion/category_entrance.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/providers/launch_providers.dart';
+import 'package:orbit/models/launch_settings.dart';
 import 'package:orbit/features/settings/course_quick_action_settings_page.dart';
 import 'package:orbit/models/navigation_assist_text.dart';
 import 'package:orbit/models/deadline_strong_text.dart';
@@ -102,6 +103,7 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
         (value) => value.showUpcomingCourseDate,
       ),
     );
+    final motion = ref.watch(launchSettingsProvider);
     return Column(
       children: [
         PageModule(
@@ -120,12 +122,8 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
             itemCount: 4,
             keepOutgoingTickers: true,
             keyPrefix: 'settings-category-layer',
-            duration:
-                ref.watch(launchSettingsProvider).onPageSwitch &&
-                    ref.watch(launchSettingsProvider).pageEnabled[3] &&
-                    ref.watch(launchAnimationsEnabledProvider)
-                ? ref.watch(launchSettingsProvider).transitionDuration
-                : const Duration(milliseconds: 260),
+            style: motion.pageTransitionStyle,
+            duration: motion.transitionDurationFor(3),
             builder: (context, category, transition) => CategoryEntranceHost(
               transition: transition,
               child: BackgroundRegion(
@@ -627,6 +625,21 @@ class _SettingsCategoryTabs extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
+    final motion = ref.watch(launchSettingsProvider);
+    final suppressMotion =
+        MediaQuery.disableAnimationsOf(context) ||
+        ref.watch(pageTransitionSuppressedProvider);
+    final iconDuration = suppressMotion
+        ? Duration.zero
+        : motion.transitionDurationFor(
+            3,
+            baseline: const Duration(milliseconds: 160),
+          );
+    final indicatorDuration =
+        suppressMotion ||
+            motion.pageTransitionStyle != PageTransitionStyle.slideFade
+        ? Duration.zero
+        : motion.transitionDurationFor(3);
     final items = [
       (
         icon: Icons.tune_outlined,
@@ -686,28 +699,7 @@ class _SettingsCategoryTabs extends ConsumerWidget {
                                     alignment: Alignment.center,
                                     children: [
                                       AnimatedSwitcher(
-                                        duration:
-                                            MediaQuery.disableAnimationsOf(
-                                                  context,
-                                                ) ||
-                                                ref.watch(
-                                                  pageTransitionSuppressedProvider,
-                                                )
-                                            ? Duration.zero
-                                            : ref
-                                                      .watch(
-                                                        launchSettingsProvider,
-                                                      )
-                                                      .onPageSwitch &&
-                                                  ref
-                                                      .watch(
-                                                        launchSettingsProvider,
-                                                      )
-                                                      .pageEnabled[3]
-                                            ? ref
-                                                  .watch(launchSettingsProvider)
-                                                  .transitionDuration
-                                            : const Duration(milliseconds: 160),
+                                        duration: iconDuration,
                                         switchInCurve: Curves.easeOutCubic,
                                         switchOutCurve: Curves.easeInCubic,
                                         child: Icon(
@@ -730,12 +722,7 @@ class _SettingsCategoryTabs extends ConsumerWidget {
                       ],
                     ),
                     AnimatedPositioned(
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : ref.watch(launchSettingsProvider).onPageSwitch &&
-                                ref.watch(launchSettingsProvider).pageEnabled[3]
-                          ? ref.watch(launchSettingsProvider).transitionDuration
-                          : const Duration(milliseconds: 260),
+                      duration: indicatorDuration,
                       curve: Curves.easeOutCubic,
                       left:
                           (constraints.maxWidth / items.length) *

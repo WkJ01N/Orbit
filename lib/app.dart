@@ -31,6 +31,7 @@ import 'package:orbit/core/widgets/notification_permission_banner.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/background/background_host.dart';
 import 'package:orbit/models/background_settings.dart';
+import 'package:orbit/models/launch_settings.dart';
 
 final _navigatorKey = GlobalKey<NavigatorState>();
 final _messageRouteObserver = AppMessageRouteObserver();
@@ -49,22 +50,25 @@ class OrbitApp extends ConsumerWidget {
     final locale = ref.watch(localeProvider);
     final typography = ref.watch(typographySettingsProvider);
     final seed = ref.watch(themeColorProvider);
-    Duration? fluidDuration() {
+    Duration routeDuration() {
       final motion = ref.read(launchSettingsProvider);
       final page = ref.read(appNavIndexProvider);
-      return motion.onPageSwitch &&
-              motion.pageEnabled[page] &&
-              ref.read(launchAnimationsEnabledProvider)
-          ? motion.transitionDuration
-          : null;
+      return motion.transitionDurationFor(
+        page,
+        baseline: const Duration(milliseconds: 240),
+      );
     }
+
+    PageTransitionStyle routeStyle() =>
+        ref.read(launchSettingsProvider).pageTransitionStyle;
 
     final transitions = PageTransitionsTheme(
       builders: {
         for (final platform in [TargetPlatform.android, TargetPlatform.windows])
           platform: BackgroundPageTransitionsBuilder(
             platform: platform,
-            fluidDuration: fluidDuration,
+            style: routeStyle,
+            duration: routeDuration,
             suppressed: () => ref.read(pageTransitionSuppressedProvider),
           ),
       },

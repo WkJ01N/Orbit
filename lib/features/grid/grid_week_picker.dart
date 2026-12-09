@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -13,11 +15,13 @@ class GridWeekPicker extends ConsumerStatefulWidget {
     required this.weekStart,
     required this.onChanged,
     this.labelOverride,
+    this.labelBuilder,
   });
 
   final DateTime weekStart;
   final ValueChanged<DateTime> onChanged;
   final String? labelOverride;
+  final Widget Function(BuildContext context, String label)? labelBuilder;
 
   @override
   ConsumerState<GridWeekPicker> createState() => _GridWeekPickerState();
@@ -89,17 +93,23 @@ class _GridWeekPickerState extends ConsumerState<GridWeekPicker> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(label, style: theme.textTheme.titleSmall, maxLines: 1),
-                    Icon(
-                      Icons.arrow_drop_down,
-                      size: 20,
-                      color: theme.colorScheme.onSurface,
+                child:
+                    widget.labelBuilder?.call(context, label) ??
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          label,
+                          style: theme.textTheme.titleSmall,
+                          maxLines: 1,
+                        ),
+                        Icon(
+                          Icons.arrow_drop_down,
+                          size: 20,
+                          color: theme.colorScheme.onSurface,
+                        ),
+                      ],
                     ),
-                  ],
-                ),
               ),
             ),
           ),
@@ -126,6 +136,8 @@ class _WeekPickerPanel extends StatefulWidget {
 }
 
 class _WeekPickerPanelState extends State<_WeekPickerPanel> {
+  static const _weekSlots = 6;
+
   late var _month = DateTime(
     widget.selectedWeek.year,
     widget.selectedWeek.month,
@@ -139,6 +151,17 @@ class _WeekPickerPanelState extends State<_WeekPickerPanel> {
     _month = DateTime(_month.year, _month.month + delta);
   });
 
+  static Widget _stackWeeks(Widget? current, List<Widget> outgoing) => Stack(
+    fit: StackFit.expand,
+    children: [
+      for (final list in outgoing)
+        IgnorePointer(
+          child: ExcludeFocus(child: ExcludeSemantics(child: list)),
+        ),
+      ?current,
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
@@ -150,6 +173,27 @@ class _WeekPickerPanelState extends State<_WeekPickerPanel> {
       _month.month,
       startWeekday: widget.firstWeekday,
     );
+    final rowExtent = _WeekPickerItem.extent(context);
+    final list = ListView.builder(
+      key: ValueKey(_month),
+      primary: false,
+      padding: EdgeInsets.zero,
+      itemExtent: rowExtent,
+      itemCount: weeks.length,
+      itemBuilder: (context, index) {
+        final week = weeks[index];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: _WeekPickerItem.gap),
+          child: _WeekPickerItem(
+            label: '${dates.format(week)} - ${dates.format(weekEndDate(week))}',
+            count: widget.counts[week] ?? 0,
+            isSelected: week == widget.selectedWeek,
+            isCurrent: week == widget.currentWeek,
+            onTap: () => Navigator.pop(context, week),
+          ),
+        );
+      },
+    );
 
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -157,35 +201,38 @@ class _WeekPickerPanelState extends State<_WeekPickerPanel> {
       ),
       child: SafeArea(
         top: false,
-        child: SingleChildScrollView(
+        child: Padding(
           key: const Key('grid-week-picker-panel'),
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: _PeriodSwitcher(
-                      label: material.formatYear(_month),
-                      previousTooltip: strings.gridWeekPickerPreviousYear,
-                      nextTooltip: strings.gridWeekPickerNextYear,
-                      onPrevious: () => _changeYear(-1),
-                      onNext: () => _changeYear(1),
+              SizedBox(
+                height: 44,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _PeriodSwitcher(
+                        label: material.formatYear(_month),
+                        previousTooltip: strings.gridWeekPickerPreviousYear,
+                        nextTooltip: strings.gridWeekPickerNextYear,
+                        onPrevious: () => _changeYear(-1),
+                        onNext: () => _changeYear(1),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _PeriodSwitcher(
-                      label: DateFormat.MMM(locale).format(_month),
-                      previousTooltip: material.previousMonthTooltip,
-                      nextTooltip: material.nextMonthTooltip,
-                      onPrevious: () => _changeMonth(-1),
-                      onNext: () => _changeMonth(1),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _PeriodSwitcher(
+                        label: DateFormat.MMM(locale).format(_month),
+                        previousTooltip: material.previousMonthTooltip,
+                        nextTooltip: material.nextMonthTooltip,
+                        onPrevious: () => _changeMonth(-1),
+                        onNext: () => _changeMonth(1),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               Align(
                 alignment: AlignmentDirectional.centerEnd,
@@ -196,18 +243,22 @@ class _WeekPickerPanelState extends State<_WeekPickerPanel> {
                   label: Text(strings.gridBackToThisWeek),
                 ),
               ),
-              for (final week in weeks)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: _WeekPickerItem(
-                    label:
-                        '${dates.format(week)} - ${dates.format(weekEndDate(week))}',
-                    count: widget.counts[week] ?? 0,
-                    isSelected: week == widget.selectedWeek,
-                    isCurrent: week == widget.currentWeek,
-                    onTap: () => Navigator.pop(context, week),
-                  ),
+              // The list reserves six rows even when a month has fewer.
+              // Short windows scroll the rows while the month controls stay put.
+              Flexible(
+                child: SizedBox(
+                  key: const Key('grid-week-picker-weeks'),
+                  height: rowExtent * _weekSlots,
+                  child: MediaQuery.disableAnimationsOf(context)
+                      ? list
+                      : AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 140),
+                          switchInCurve: Curves.easeOutCubic,
+                          layoutBuilder: _stackWeeks,
+                          child: list,
+                        ),
                 ),
+              ),
             ],
           ),
         ),
@@ -284,6 +335,34 @@ class _WeekPickerItem extends StatelessWidget {
   static const _shape = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(12)),
   );
+  static const gap = 4.0;
+  static const _padding = EdgeInsets.symmetric(horizontal: 12, vertical: 8);
+  static const _labelHeight = 1.35;
+  static const _metadataHeight = 1.25;
+  static const _metadataGap = 2.0;
+  static const _badgePadding = EdgeInsets.symmetric(horizontal: 8, vertical: 2);
+  static const _metadataRunSpacing = 4.0;
+
+  static double extent(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    final label = scaler.scale(text.bodyMedium?.fontSize ?? 14) * _labelHeight;
+    final metadata =
+        math.max(
+          scaler.scale(text.bodySmall?.fontSize ?? 12),
+          scaler.scale(text.labelSmall?.fontSize ?? 11),
+        ) *
+        _metadataHeight;
+    // Both badges can occupy their own lines at large text sizes.
+    return (gap +
+            _padding.vertical +
+            label +
+            _metadataGap +
+            2 * metadata +
+            _badgePadding.vertical +
+            _metadataRunSpacing)
+        .ceilToDouble();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -304,74 +383,76 @@ class _WeekPickerItem extends StatelessWidget {
         child: InkWell(
           customBorder: _shape,
           onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          label,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: foreground,
-                            fontWeight: hasSessions ? FontWeight.w600 : null,
+          child: Padding(
+            padding: _padding,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: foreground,
+                          fontWeight: hasSessions ? FontWeight.w600 : null,
+                          height: _labelHeight,
+                        ),
+                      ),
+                      if (isCurrent || hasSessions)
+                        Padding(
+                          padding: const EdgeInsets.only(top: _metadataGap),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: _metadataRunSpacing,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (isCurrent)
+                                DecoratedBox(
+                                  decoration: ShapeDecoration(
+                                    color: scheme.secondaryContainer,
+                                    shape: const StadiumBorder(),
+                                  ),
+                                  child: Padding(
+                                    padding: _badgePadding,
+                                    child: Text(
+                                      strings.gridThisWeek,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: scheme.onSecondaryContainer,
+                                            height: _metadataHeight,
+                                          ),
+                                    ),
+                                  ),
+                                ),
+                              if (hasSessions)
+                                Text(
+                                  strings.sessionCount(count),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: isSelected
+                                        ? foreground
+                                        : scheme.onSurfaceVariant,
+                                    height: _metadataHeight,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        if (isCurrent || hasSessions)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                if (isCurrent)
-                                  DecoratedBox(
-                                    decoration: ShapeDecoration(
-                                      color: scheme.secondaryContainer,
-                                      shape: const StadiumBorder(),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 2,
-                                      ),
-                                      child: Text(
-                                        strings.gridThisWeek,
-                                        style: theme.textTheme.labelSmall
-                                            ?.copyWith(
-                                              color:
-                                                  scheme.onSecondaryContainer,
-                                            ),
-                                      ),
-                                    ),
-                                  ),
-                                if (hasSessions)
-                                  Text(
-                                    strings.sessionCount(count),
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: isSelected
-                                          ? foreground
-                                          : scheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
+                    ],
                   ),
-                  if (isSelected) ...[
-                    const SizedBox(width: 8),
-                    Icon(Icons.check, size: 18, color: foreground),
-                  ],
+                ),
+                if (isSelected) ...[
+                  const SizedBox(width: 8),
+                  Icon(Icons.check, size: 18, color: foreground),
                 ],
-              ),
+              ],
             ),
           ),
         ),

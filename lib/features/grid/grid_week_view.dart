@@ -65,15 +65,13 @@ class WeekGridView extends ConsumerStatefulWidget {
   ConsumerState<WeekGridView> createState() => WeekGridViewState();
 }
 
-class WeekGridViewState extends ConsumerState<WeekGridView>
-    with TickerProviderStateMixin {
-  LaunchMotion? _dateMotion, _dateParentMotion;
+class WeekGridViewState extends ConsumerState<WeekGridView> {
   final _scrollController = ScrollController();
   final _previousScrollController = ScrollController();
   final _nextScrollController = ScrollController();
   final _pagerController = AdjacentPagePagerController();
   final _focusNode = FocusNode();
-  String? _lastAutoScrollKey;
+  bool _initialScrollHandled = false;
   String? _selectedSessionId;
   DateTime? _defaultAnchor;
   Object? _sessionSource;
@@ -115,7 +113,6 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
 
   @override
   void dispose() {
-    _dateMotion?.dispose();
     _scrollController.dispose();
     _previousScrollController.dispose();
     _nextScrollController.dispose();
@@ -180,6 +177,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
 
   void _setAnchor(DateTime value, int weekStartDay) {
     _clearSelection();
+    _initialScrollHandled = true;
     final scrollOffset = _scrollController.hasClients
         ? _scrollController.offset
         : null;
@@ -231,7 +229,6 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
   }
 
   void _cancelGridEntrance() {
-    _dateMotion?.finish();
     LaunchMotionScope.maybeOf(context)?.finish();
     ModuleEntranceScope.maybeOf(context)?.finish();
   }
@@ -368,31 +365,81 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
           _setAnchor(target, weekStartDay);
         }
 
-        void selectAnchor(DateTime target, {bool animateCards = true}) {
-          _cancelGridEntrance();
-          _pagerController.cancelInteraction();
+        final reduceMotion = MediaQuery.disableAnimationsOf(context);
+        final weekly =
+            mode == ScheduleViewportMode.compactWeek ||
+            mode == ScheduleViewportMode.fullWeek;
+
+        Future<void> selectAnchor(DateTime target) async {
           final normalized = dateOnly(target);
-          _setAnchor(normalized, weekStartDay);
-          if (animateCards &&
-              !listEquals(visibleDates, pageData(normalized).visibleDates) &&
-              ref.read(launchSettingsProvider).pageEnabled[0] &&
-              !ref.read(pageTransitionSuppressedProvider) &&
-              !MediaQuery.disableAnimationsOf(context)) {
-            final previous = _dateMotion;
-            _dateParentMotion = LaunchMotionScope.maybeOf(context);
-            _dateMotion = LaunchMotion(
-              vsync: this,
-              settings: ref.read(launchSettingsProvider),
-              cardsOnly: true,
+          final destination = pageData(normalized);
+          final week = weekStartFor(normalized, startWeekday: weekStartDay);
+          bool samePage(_SchedulePageData other) =>
+              normalized == other.anchor ||
+              (weekly
+                  ? week ==
+                        weekStartFor(other.anchor, startWeekday: weekStartDay)
+                  : destination.visibleDates.isNotEmpty &&
+                        listEquals(
+                          destination.visibleDates,
+                          other.visibleDates,
+                        ));
+          void commit() {
+            _cancelGridEntrance();
+            _setAnchor(normalized, weekStartDay);
+          }
+
+          Future<void> jumpToDestination() async {
+            final origin = _anchor(weekStartDay);
+            if (reduceMotion ||
+                samePage(pageData(origin)) ||
+                ref.read(pageTransitionSuppressedProvider)) {
+              _pagerController.cancelInteraction();
+              if (normalized != origin) commit();
+              return;
+            }
+
+            final previewScroll = ScrollController(
+              initialScrollOffset:
+                  _scrollController.hasClients && !settings.fitToPage
+                  ? _scrollController.offset
+                  : 0,
             );
-            _dateMotion!.timeline.value = 1;
-            WidgetsBinding.instance.addPostFrameCallback(
-              (_) => previous?.dispose(),
+            try {
+              await _pagerController.animateToPage(
+                child: _SchedulePage(
+                  data: destination,
+                  density: density,
+                  scrollController: previewScroll,
+                ),
+                forward: normalized.isAfter(origin),
+                onCommit: commit,
+              );
+            } finally {
+              // The outgoing preview detaches on the next widget frame.
+              await WidgetsBinding.instance.endOfFrame;
+              previewScroll.dispose();
+            }
+          }
+
+          if (samePage(current)) return jumpToDestination();
+          // Keep the requested day even when the adjacent arrow would land on
+          // another day in the same displayed week.
+          if (previousPage != null && samePage(previousPage)) {
+            return _pagerController.animateToPrevious(
+              onCommit: commit,
+              onRebased: jumpToDestination,
             );
           }
+          if (nextPage != null && samePage(nextPage)) {
+            return _pagerController.animateToNext(
+              onCommit: commit,
+              onRebased: jumpToDestination,
+            );
+          }
+          return jumpToDestination();
         }
 
-        final reduceMotion = MediaQuery.disableAnimationsOf(context);
         final currentSchedulePage = _SchedulePage(
           animateEntrance: true,
           animateAddition: animateAddition,
@@ -400,12 +447,8 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
           density: density,
           scrollController: _scrollController,
           shouldAutoScroll:
-              visibleDates.isNotEmpty &&
-              _lastAutoScrollKey == null &&
-              visibleDates.contains(today),
-          onAutoScrolled: visibleDates.isEmpty
-              ? null
-              : () => _lastAutoScrollKey = '${mode.name}|${visibleDates.first}',
+              !_initialScrollHandled && visibleDates.contains(today),
+          onAutoScrolled: () => _initialScrollHandled = true,
           selectedSessionId: _selectedSessionId,
           onJump: () => selectAnchor(
             nearestCourseDate(
@@ -413,7 +456,6 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
               sessions,
               availableCourseDates: _courseDates,
             ),
-            animateCards: false,
           ),
           onSelectSession: _openSession,
           onMenu: (session, position) => SessionActionMenu.show(
@@ -429,11 +471,6 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
           ),
         );
 
-        final parentMotion = LaunchMotionScope.maybeOf(context);
-        final pageMotion =
-            _dateMotion != null && identical(_dateParentMotion, parentMotion)
-            ? _dateMotion
-            : parentMotion;
         final content = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -487,12 +524,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
                               ? _openSession
                               : null,
                         ),
-                  child: pageMotion != null
-                      ? LaunchMotionScope(
-                          motion: pageMotion,
-                          child: currentSchedulePage,
-                        )
-                      : currentSchedulePage,
+                  child: currentSchedulePage,
                 ),
               ),
             ),
@@ -1427,10 +1459,11 @@ double _resolvePixelsPerMinute(
   for (final day in layout.days) {
     for (final event in day.events) {
       final laneWidth = dayWidth / event.laneCount;
-      final contentWidth = laneWidth - 6;
-      final width = compact
-          ? math.max(1.0, contentWidth - 4)
-          : math.max(20.0, laneWidth - 22);
+      final padding = compact
+          ? _compactSessionChipPadding
+          : _sessionChipPadding;
+      final contentWidth = laneWidth - (compact ? 6 : 8);
+      final width = math.max(1.0, contentWidth - padding.horizontal);
       final nameHeight = _textHeight(
         event.session.displayName,
         compact
@@ -1444,7 +1477,7 @@ double _resolvePixelsPerMinute(
         direction,
         maxLines: compact ? 1 : null,
       );
-      final required = (compact ? 6 : 10) + nameHeight + 4;
+      final required = padding.vertical + nameHeight + 4;
       readableMinimum = math.max(
         readableMinimum,
         required / event.durationMinutes,

@@ -8,8 +8,9 @@ class LaunchText {
       pickLocalized(locale, en, hans, hant);
   String get title => t('Startup & page animations', '启动与页面动画', '啟動與頁面動畫');
   String get transition => t('Page transition style', '页面过渡风格', '頁面過渡風格');
-  String get compact => t('Crisp', '干净利落', '乾淨俐落');
-  String get fluid => t('Fluid', '流畅', '流暢');
+  String get slideFade => t('Slide & fade', '平移淡入', '平移淡入');
+  String get fade => t('Fade', '淡入淡出', '淡入淡出');
+  String get noAnimation => t('No animation', '无动画', '無動畫');
   String get speed => t('Transition speed', '过渡速度', '過渡速度');
   String get fast => t('Fast · 280 ms', '快速 · 280ms', '快速 · 280ms');
   String get standard => t('Standard · 360 ms', '标准 · 360ms', '標準 · 360ms');

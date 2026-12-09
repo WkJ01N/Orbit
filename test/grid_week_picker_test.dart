@@ -13,6 +13,7 @@ import 'package:orbit/providers/app_providers.dart';
 
 const _trigger = Key('week-picker-trigger');
 const _panel = Key('grid-week-picker-panel');
+const _weeks = Key('grid-week-picker-weeks');
 const _backToThisWeek = Key('grid-week-picker-this-week');
 final _thisWeek = DateTime(2026, 12, 6);
 final _thisMonth = DateTime(2026, 12, 13);
@@ -42,11 +43,14 @@ Future<void> _pumpPicker(
   WidgetTester tester, {
   required double width,
   required ValueChanged<DateTime> onChanged,
+  DateTime? selectedWeek,
   Future<List<CourseSession>>? sessions,
+  double height = 720,
   double scale = 1,
+  bool reduceMotion = false,
 }) async {
   tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = Size(width, 720);
+  tester.view.physicalSize = Size(width, height);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
   await tester.pumpWidget(
@@ -76,16 +80,17 @@ Future<void> _pumpPicker(
         ],
         supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(scale)),
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(scale),
+            disableAnimations: reduceMotion,
+          ),
           child: child!,
         ),
         home: Scaffold(
           body: Center(
             child: GridWeekPicker(
               key: _trigger,
-              weekStart: _thisMonth,
+              weekStart: selectedWeek ?? _thisMonth,
               onChanged: onChanged,
             ),
           ),
@@ -97,6 +102,97 @@ Future<void> _pumpPicker(
 }
 
 void main() {
+  const periodTooltips = [
+    'Previous year',
+    'Next year',
+    'Previous month',
+    'Next month',
+  ];
+
+  for (final (width, scale) in [(320.0, 2.0), (1100.0, 1.0)]) {
+    testWidgets('week picker controls stay fixed at ${width.toInt()}dp', (
+      tester,
+    ) async {
+      await _pumpPicker(
+        tester,
+        width: width,
+        scale: scale,
+        selectedWeek: DateTime(2026, 2, 1),
+        onChanged: (_) {},
+      );
+      await tester.tap(find.byKey(_trigger));
+      await tester.pumpAndSettle();
+
+      final controls = <String, Rect>{
+        for (final tooltip in periodTooltips)
+          tooltip: tester.getRect(find.byTooltip(tooltip)),
+      };
+      final panelRect = tester.getRect(find.byKey(_panel));
+      final listRect = tester.getRect(find.byKey(_weeks));
+      int? weekCount() => tester
+          .widgetList<ListView>(
+            find.descendant(
+              of: find.byKey(_weeks),
+              matching: find.byType(ListView),
+            ),
+          )
+          .last
+          .childrenDelegate
+          .estimatedChildCount;
+      void expectFixedPositions() {
+        for (final MapEntry(:key, :value) in controls.entries) {
+          expect(tester.getRect(find.byTooltip(key)), value);
+        }
+        expect(tester.getRect(find.byKey(_panel)), panelRect);
+        expect(tester.getRect(find.byKey(_weeks)), listRect);
+      }
+
+      expect(weekCount(), 4);
+      for (final count in [5, 5, 6]) {
+        await tester.tapAt(controls['Next month']!.center);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(weekCount(), count);
+        expectFixedPositions();
+      }
+      await tester.tapAt(controls['Next year']!.center);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.text('May'), findsOneWidget);
+      expect(find.text('2027'), findsOneWidget);
+      expectFixedPositions();
+      await tester.pumpAndSettle();
+      expectFixedPositions();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('short picker scrolls weeks below the fixed header', (
+    tester,
+  ) async {
+    final selected = <DateTime>[];
+    await _pumpPicker(
+      tester,
+      width: 320,
+      height: 440,
+      scale: 2,
+      reduceMotion: true,
+      selectedWeek: DateTime(2026, 5, 3),
+      onChanged: selected.add,
+    );
+    await tester.tap(find.byKey(_trigger));
+    await tester.pumpAndSettle();
+    final nextMonth = find.byTooltip('Next month');
+    final position = tester.getRect(nextMonth);
+    expect(find.byType(AnimatedSwitcher), findsNothing);
+    final lastWeek = find.text('May 31 - Jun 6');
+    await tester.scrollUntilVisible(lastWeek, 120);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(nextMonth), position);
+    await tester.tap(lastWeek);
+    await tester.pumpAndSettle();
+    expect(selected, [DateTime(2026, 5, 31)]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     '320dp large text sheet marks selection, current week and classes',
     (tester) async {
@@ -106,12 +202,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.byType(Dialog), findsNothing);
-      for (final tooltip in [
-        'Previous year',
-        'Next year',
-        'Previous month',
-        'Next month',
-      ]) {
+      for (final tooltip in periodTooltips) {
         final button = find.byTooltip(tooltip);
         expect(tester.getSize(button).width, greaterThanOrEqualTo(40));
         expect(tester.getSize(button).height, greaterThanOrEqualTo(40));

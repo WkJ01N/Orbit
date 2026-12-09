@@ -1,8 +1,9 @@
 part of 'grid_week_view.dart';
 
-const _sessionChipRadius = BorderRadius.all(Radius.circular(10));
-const _sessionChipPadding = EdgeInsets.symmetric(horizontal: 5, vertical: 4);
-const _compactSessionChipPadding = EdgeInsets.all(2);
+const _sessionChipRadius = BorderRadius.all(Radius.circular(8));
+const _compactSessionChipRadius = BorderRadius.all(Radius.circular(6));
+const _sessionChipPadding = EdgeInsets.fromLTRB(6, 5, 6, 5);
+const _compactSessionChipPadding = EdgeInsets.fromLTRB(3, 3, 4, 3);
 
 class GridSessionChip extends ConsumerWidget {
   const GridSessionChip({
@@ -69,9 +70,10 @@ class GridSessionChip extends ConsumerWidget {
     final foreground = isPast
         ? colorScheme.onSurfaceVariant
         : colorScheme.onSurface;
+    final radius = compact ? _compactSessionChipRadius : _sessionChipRadius;
     final content = InkWell(
       onTap: onTap,
-      borderRadius: _sessionChipRadius,
+      borderRadius: radius,
       highlightColor: foreground.withValues(alpha: .10),
       splashFactory: MediaQuery.disableAnimationsOf(context)
           ? NoSplash.splashFactory
@@ -114,7 +116,7 @@ class GridSessionChip extends ConsumerWidget {
       child: Material(
         color: BackgroundPageScope.surface(context, surface),
         shape: RoundedRectangleBorder(
-          borderRadius: _sessionChipRadius,
+          borderRadius: radius,
           side: BorderSide(
             color: framed ? colorScheme.primary : colorScheme.outlineVariant,
             width: framed ? 2 : 1,

@@ -26,8 +26,10 @@ class _DensityNotifier extends GridDensityNotifier {
 }
 
 class _CurrentTimeNotifier extends CurrentTimeNotifier {
+  _CurrentTimeNotifier(this.now);
+  final DateTime? now;
   @override
-  DateTime build() => DateTime(2026, 8, 24, 12);
+  DateTime build() => now ?? DateTime(2026, 8, 24, 12);
 }
 
 CourseSession _session(DateTime date, String code, {int endHour = 18}) {
@@ -60,6 +62,8 @@ Future<ProviderContainer> _pumpGrid(
   DateTime monday,
   List<CourseSession> sessions, {
   BackgroundRegionRegistry? registry,
+  DateTime? now,
+  bool reduceMotion = false,
 }) async {
   final container = ProviderContainer(
     overrides: [
@@ -68,7 +72,7 @@ Future<ProviderContainer> _pumpGrid(
         _ScheduleSettingsNotifier.new,
       ),
       gridDensityProvider.overrideWith(_DensityNotifier.new),
-      currentTimeProvider.overrideWith(_CurrentTimeNotifier.new),
+      currentTimeProvider.overrideWith(() => _CurrentTimeNotifier(now)),
     ],
   );
   addTearDown(container.dispose);
@@ -87,6 +91,12 @@ Future<ProviderContainer> _pumpGrid(
           GlobalCupertinoLocalizations.delegate,
         ],
         supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(disableAnimations: reduceMotion),
+          child: child!,
+        ),
         home: Scaffold(
           body: BackgroundPageScope(
             settings: const BackgroundSettings(),
@@ -127,6 +137,9 @@ Finder _currentScrollable({bool skipOffstage = true}) => find.descendant(
 void main() {
   const next = Key('grid-next-period');
   const previous = Key('grid-previous-period');
+  const today = Key('grid-today-period');
+  const currentPage = Key('adjacent-page-current');
+  const jumpPage = Key('adjacent-page-jump-target');
   testWidgets('窄屏课表箭头和键盘按整周切换并保留纵向位置', (tester) async {
     final monday = DateTime(2026, 8, 24);
     final sessions = [
@@ -291,4 +304,163 @@ void main() {
     expect(position.pixels, closeTo(offset, .01));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('nearest lessons preview the far week before committing it', (
+    tester,
+  ) async {
+    final start = DateTime(2026, 8, 31);
+    final target = start.add(const Duration(days: 22));
+    final session = _session(target, 'Nearest');
+    final container = await _pumpGrid(tester, start, [session]);
+    final l10n = lookupL10n(defaultLocale);
+    final current = find.byKey(currentPage);
+    final preview = find.byKey(jumpPage);
+    await tester.tap(find.text(l10n.scheduleJumpToNearestCourse).hitTestable());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 72));
+    expect(container.read(selectedScheduleDateProvider), start);
+    expect(
+      find.descendant(
+        of: current,
+        matching: find.text(l10n.gridNoSessionsThisWeek),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: preview, matching: find.byKey(ValueKey(session.id))),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<Transform>(preview).transform.getTranslation().x,
+      inExclusiveRange(0, 56),
+    );
+    expect(
+      tester
+          .widget<Opacity>(
+            find.descendant(of: preview, matching: find.byType(Opacity)).first,
+          )
+          .opacity,
+      inExclusiveRange(0, 1),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(selectedScheduleDateProvider), target);
+    expect(preview, findsNothing);
+    expect(
+      find.descendant(of: current, matching: find.byKey(ValueKey(session.id))),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'far Today jump travels backwards and retains the scroll offset',
+    (tester) async {
+      final target = DateTime(2026, 8, 24);
+      final start = target.add(const Duration(days: 28));
+      final container = await _pumpGrid(tester, start, [
+        _session(start, 'Current', endHour: 23),
+        _session(target, 'Today', endHour: 23),
+      ]);
+      final scroll = tester
+          .state<ScrollableState>(_currentScrollable())
+          .position;
+      scroll.jumpTo(170);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(today));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 72));
+      final preview = find.byKey(jumpPage);
+      expect(container.read(selectedScheduleDateProvider), start);
+      expect(
+        tester.widget<Transform>(preview).transform.getTranslation().x,
+        inExclusiveRange(-56, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(selectedScheduleDateProvider), target);
+      expect(preview, findsNothing);
+      expect(
+        tester.state<ScrollableState>(_currentScrollable()).position,
+        same(scroll),
+      );
+      expect(scroll.pixels, closeTo(170, .01));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('adjacent Today uses the pager and commits the exact day', (
+    tester,
+  ) async {
+    final start = DateTime(2026, 8, 31);
+    final target = DateTime(2026, 8, 26);
+    final container = await _pumpGrid(tester, start, [
+      _session(start, 'Current'),
+      _session(target, 'Today'),
+    ], now: target);
+    await tester.tap(find.byKey(today));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 72));
+    expect(container.read(selectedScheduleDateProvider), start);
+    expect(find.byKey(jumpPage), findsNothing);
+    final previousPage = find.byKey(const Key('adjacent-page-previous'));
+    expect(
+      tester.widget<Transform>(previousPage).transform.getTranslation().x,
+      inExclusiveRange(-320, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(selectedScheduleDateProvider), target);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reduced motion commits far jumps without a preview layer', (
+    tester,
+  ) async {
+    final start = DateTime(2026, 8, 31);
+    final target = start.add(const Duration(days: 22));
+    final container = await _pumpGrid(tester, start, [
+      _session(target, 'Nearest'),
+    ], reduceMotion: true);
+    final l10n = lookupL10n(defaultLocale);
+    await tester.tap(find.text(l10n.scheduleJumpToNearestCourse).hitTestable());
+    await tester.pump();
+    expect(container.read(selectedScheduleDateProvider), target);
+    expect(find.byKey(jumpPage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final rebaseBeforeToday in [false, true]) {
+    testWidgets('Today keeps its absolute destination with an arrow in flight'
+        '${rebaseBeforeToday ? ' after rebasing' : ''}', (tester) async {
+      final start = DateTime(2026, 8, 31);
+      final target = DateTime(2026, 8, 26);
+      final pending = start.add(const Duration(days: 7));
+      final container = await _pumpGrid(tester, start, [
+        _session(start, 'Current'),
+        _session(target, 'Today'),
+        _session(pending, 'Arrow'),
+      ], now: target);
+      await tester.tap(find.byKey(next));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      if (rebaseBeforeToday) await tester.tap(find.byKey(next));
+
+      final committed = rebaseBeforeToday ? pending : start;
+      expect(container.read(selectedScheduleDateProvider), committed);
+      await tester.tap(find.byKey(today));
+      expect(container.read(selectedScheduleDateProvider), committed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final preview = rebaseBeforeToday
+          ? jumpPage
+          : const Key('adjacent-page-previous');
+      final todayOnScreen = find.descendant(
+        of: find.byKey(preview),
+        matching: find.text('Course Today'),
+      );
+      expect(todayOnScreen, findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(container.read(selectedScheduleDateProvider), target);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

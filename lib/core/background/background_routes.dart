@@ -1,7 +1,9 @@
 import 'package:orbit/core/motion/page_entrance.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/models/background_settings.dart';
+import 'package:orbit/models/launch_settings.dart';
 
 /// The configuration belongs to a route, including while that route exits.
 class BackgroundRouteSnapshot {
@@ -201,17 +203,23 @@ class _BackgroundRouteThemeState extends State<_BackgroundRouteTheme> {
 class BackgroundPageTransitionsBuilder extends PageTransitionsBuilder {
   const BackgroundPageTransitionsBuilder({
     required this.platform,
-    this.fluidDuration,
+    this.style,
+    this.duration,
     this.suppressed,
   });
   final TargetPlatform platform;
-  final Duration? Function()? fluidDuration;
+  final PageTransitionStyle Function()? style;
+  final Duration? Function()? duration;
   final bool Function()? suppressed;
 
+  PageTransitionStyle get _style =>
+      style?.call() ?? PageTransitionStyle.slideFade;
+
   @override
-  Duration get transitionDuration => suppressed?.call() == true
+  Duration get transitionDuration =>
+      suppressed?.call() == true || _style == PageTransitionStyle.none
       ? Duration.zero
-      : fluidDuration?.call() ?? const Duration(milliseconds: 240);
+      : duration?.call() ?? const Duration(milliseconds: 240);
 
   @override
   Duration get reverseTransitionDuration => transitionDuration;
@@ -252,10 +260,53 @@ class _BackgroundRouteMotion extends StatefulWidget {
   State<_BackgroundRouteMotion> createState() => _BackgroundRouteMotionState();
 }
 
-class _BackgroundRouteMotionState extends State<_BackgroundRouteMotion> {
+class _BackgroundRouteMotionState extends State<_BackgroundRouteMotion>
+    with WidgetsBindingObserver {
   final _contentKey = GlobalKey();
   late CurvedAnimation _primary = _curve(widget.animation);
   late CurvedAnimation _secondary = _curve(widget.secondaryAnimation);
+
+  bool get _android => widget.configuration.platform == TargetPlatform.android;
+  bool get _reduced =>
+      MediaQuery.disableAnimationsOf(context) ||
+      widget.configuration.transitionDuration == Duration.zero;
+  bool get _nativeSlideGesture =>
+      !_reduced && widget.configuration._style == PageTransitionStyle.slideFade;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  // Slide & fade uses Flutter's Android gesture builder below. Fade follows
+  // the route's interactive clock, and no motion commits without a preview.
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent event) {
+    final route = widget.route;
+    if (!_android ||
+        event.isButtonEvent ||
+        !route.isCurrent ||
+        !route.popGestureEnabled ||
+        _nativeSlideGesture) {
+      return false;
+    }
+    route.handleStartBackGesture(progress: _reduced ? 1 : 1 - event.progress);
+    return true;
+  }
+
+  @override
+  void handleUpdateBackGestureProgress(PredictiveBackEvent event) {
+    widget.route.handleUpdateBackGestureProgress(
+      progress: _reduced ? 1 : 1 - event.progress,
+    );
+  }
+
+  @override
+  void handleCancelBackGesture() => widget.route.handleCancelBackGesture();
+
+  @override
+  void handleCommitBackGesture() => widget.route.handleCommitBackGesture();
 
   CurvedAnimation _curve(Animation<double> parent) => CurvedAnimation(
     parent: parent,
@@ -278,9 +329,8 @@ class _BackgroundRouteMotionState extends State<_BackgroundRouteMotion> {
 
   @override
   Widget build(BuildContext context) {
-    final reduced =
-        MediaQuery.disableAnimationsOf(context) ||
-        widget.configuration.suppressed?.call() == true;
+    final reduced = _reduced;
+    final slides = widget.configuration._style == PageTransitionStyle.slideFade;
     final direction = Directionality.of(context) == TextDirection.ltr ? 1 : -1;
     return AnimatedBuilder(
       animation: Listenable.merge([
@@ -294,7 +344,8 @@ class _BackgroundRouteMotionState extends State<_BackgroundRouteMotion> {
         child: _BackgroundRouteTheme(route: widget.route, child: widget.child),
       ),
       builder: (context, child) {
-        final interactive = !reduced && widget.route.popGestureInProgress;
+        final interactive =
+            slides && !reduced && widget.route.popGestureInProgress;
         final entering = _primary.value;
         final covering = _secondary.value;
         final hidden =
@@ -306,15 +357,14 @@ class _BackgroundRouteMotionState extends State<_BackgroundRouteMotion> {
             : interactive
             ? 1.0
             : entering * (1 - covering);
-        final shift = reduced || interactive
+        final shift = reduced || interactive || !slides
             ? 0.0
             : direction * (12 * (1 - entering) - 6 * covering);
         final content = FadeTransition(
           opacity: AlwaysStoppedAnimation(opacity),
           child: Transform.translate(offset: Offset(shift, 0), child: child),
         );
-        if (reduced ||
-            widget.configuration.platform != TargetPlatform.android) {
+        if (reduced || !slides || !_android) {
           return content;
         }
         // Keep the system gesture detector mounted. The fallback receives
@@ -334,6 +384,7 @@ class _BackgroundRouteMotionState extends State<_BackgroundRouteMotion> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _primary.dispose();
     _secondary.dispose();
     super.dispose();
