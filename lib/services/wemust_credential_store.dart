@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'orbit_api_client.dart';
+import 'secure_key_value_store.dart';
 
 abstract interface class WemustCredentialStore {
   Future<({String username, String password})?> readCredentials();
