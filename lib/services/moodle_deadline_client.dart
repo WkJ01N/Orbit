@@ -38,12 +38,16 @@ class MoodleDeadlineFetchResult {
     required this.usedActionEventsApi,
     required this.windowStart,
     required this.windowEnd,
-  });
+    bool? hasCompleteActionEvents,
+  }) : hasCompleteActionEvents = hasCompleteActionEvents ?? usedActionEventsApi;
 
   final List<MoodleDeadlineEvent> events;
   final bool usedActionEventsApi;
   final DateTime windowStart;
   final DateTime windowEnd;
+
+  /// Whether an absent event can be interpreted within the query window.
+  final bool hasCompleteActionEvents;
 }
 
 typedef _MoodleFunction =
@@ -247,6 +251,7 @@ class MoodleDeadlineClient {
     };
     final events = <String, MoodleDeadlineEvent>{};
     var usedActionEventsApi = true;
+    var hasCompleteActionEvents = false;
     try {
       var after = 0;
       for (var page = 0; page < _maxPages; page++) {
@@ -256,6 +261,10 @@ class MoodleDeadlineClient {
         });
         final items = _eventItems(payload);
         _appendEvents(events, items);
+        if (items.length < _pageSize) {
+          hasCompleteActionEvents = true;
+          break;
+        }
         final lastId = _positiveInt(payload['lastid']);
         if (items.length != _pageSize || lastId == null || lastId <= after) {
           break;
@@ -279,6 +288,7 @@ class MoodleDeadlineClient {
       usedActionEventsApi: usedActionEventsApi,
       windowStart: windowStart,
       windowEnd: windowEnd,
+      hasCompleteActionEvents: hasCompleteActionEvents,
     );
   }
 

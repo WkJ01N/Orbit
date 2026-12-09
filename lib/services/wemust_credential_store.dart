@@ -10,11 +10,19 @@ abstract interface class WemustCredentialStore {
   Future<void> saveToken(String token);
   Future<void> clearToken();
 
+  Future<String?> readCachedMoodleToken({
+    Duration ttl = const Duration(days: 90),
+  });
+  Future<void> saveMoodleToken(String token);
+  Future<void> clearMoodleToken();
+
   Future<({String? studentName, String? studentNo})?> readStudentIdentity();
   Future<void> saveStudentIdentity({String? studentName, String? studentNo});
 
   Future<void> clearAll();
 }
+
+typedef _TokenKeys = ({String value, String savedAt});
 
 class FlutterWemustCredentialStore implements WemustCredentialStore {
   FlutterWemustCredentialStore({
@@ -26,8 +34,14 @@ class FlutterWemustCredentialStore implements WemustCredentialStore {
   static const _prefix = 'orbit.wemust.';
   static const _usernameKey = '${_prefix}username';
   static const _passwordKey = '${_prefix}password';
-  static const _tokenKey = '${_prefix}token';
-  static const _tokenSavedAtKey = '${_prefix}token_saved_at';
+  static const _timetableToken = (
+    value: '${_prefix}token',
+    savedAt: '${_prefix}token_saved_at',
+  );
+  static const _moodleToken = (
+    value: '${_prefix}moodle_token',
+    savedAt: '${_prefix}moodle_token_saved_at',
+  );
   static const _studentIdentityKey = '${_prefix}student_identity';
 
   final SecureKeyValueStore _storage;
@@ -59,7 +73,8 @@ class FlutterWemustCredentialStore implements WemustCredentialStore {
         // Commit the username last so an interrupted write cannot pair an old
         // username with a new password or a new username with an old password.
         await _storage.delete(_usernameKey);
-        await _clearToken();
+        await _clearToken(_moodleToken);
+        await _clearToken(_timetableToken);
         await _storage.delete(_studentIdentityKey);
         await _storage.write(_passwordKey, password);
         await _storage.write(_usernameKey, username);
@@ -68,34 +83,52 @@ class FlutterWemustCredentialStore implements WemustCredentialStore {
   @override
   Future<String?> readCachedToken({
     Duration ttl = const Duration(minutes: 25),
-  }) => _serialized(() async {
-    final timestamp = await _storage.read(_tokenSavedAtKey);
+  }) => _serialized(() => _readCachedToken(_timetableToken, ttl));
+
+  @override
+  Future<void> saveToken(String token) =>
+      _serialized(() => _saveToken(_timetableToken, token));
+
+  @override
+  Future<void> clearToken() => _serialized(() => _clearToken(_timetableToken));
+
+  @override
+  Future<String?> readCachedMoodleToken({
+    Duration ttl = const Duration(days: 90),
+  }) => _serialized(() => _readCachedToken(_moodleToken, ttl));
+
+  @override
+  Future<void> saveMoodleToken(String token) =>
+      _serialized(() => _saveToken(_moodleToken, token));
+
+  @override
+  Future<void> clearMoodleToken() =>
+      _serialized(() => _clearToken(_moodleToken));
+
+  Future<String?> _readCachedToken(_TokenKeys keys, Duration ttl) async {
+    final timestamp = await _storage.read(keys.savedAt);
     final savedAt = timestamp == null ? null : DateTime.tryParse(timestamp);
     if (savedAt == null) return null;
     final age = _now().difference(savedAt);
     if (age.isNegative || age >= ttl) return null;
-    final token = await _storage.read(_tokenKey);
+    final token = await _storage.read(keys.value);
     return token == null || token.isEmpty ? null : token;
-  });
-
-  @override
-  Future<void> saveToken(String token) => _serialized(() async {
-    if (token.isEmpty) {
-      await _clearToken();
-      return;
-    }
-    await _storage.delete(_tokenSavedAtKey);
-    await _storage.write(_tokenKey, token);
-    await _storage.write(_tokenSavedAtKey, _now().toUtc().toIso8601String());
-  });
-
-  Future<void> _clearToken() async {
-    await _storage.delete(_tokenSavedAtKey);
-    await _storage.delete(_tokenKey);
   }
 
-  @override
-  Future<void> clearToken() => _serialized(_clearToken);
+  Future<void> _saveToken(_TokenKeys keys, String token) async {
+    if (token.isEmpty) {
+      await _clearToken(keys);
+      return;
+    }
+    await _storage.delete(keys.savedAt);
+    await _storage.write(keys.value, token);
+    await _storage.write(keys.savedAt, _now().toUtc().toIso8601String());
+  }
+
+  Future<void> _clearToken(_TokenKeys keys) async {
+    await _storage.delete(keys.savedAt);
+    await _storage.delete(keys.value);
+  }
 
   @override
   Future<({String? studentName, String? studentNo})?> readStudentIdentity() =>
@@ -133,8 +166,9 @@ class FlutterWemustCredentialStore implements WemustCredentialStore {
   @override
   Future<void> clearAll() => _serialized(() async {
     await _storage.delete(_usernameKey);
+    await _clearToken(_moodleToken);
     await _storage.delete(_passwordKey);
-    await _clearToken();
+    await _clearToken(_timetableToken);
     await _storage.delete(_studentIdentityKey);
   });
 }

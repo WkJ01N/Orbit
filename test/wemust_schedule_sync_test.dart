@@ -248,6 +248,9 @@ class _SyncHarness {
   WemustSyncState get state => container.read(wemustSyncProvider).requireValue;
 
   Future<WemustSyncNotifier> start({bool signedIn = true}) async {
+    await SettingsService().saveWemustSyncSettings(
+      const WemustSyncSettings(moodleSyncEnabled: false),
+    );
     if (signedIn) await credentials.saveCredentials(_username, _password);
     addTearDown(container.dispose);
     await container.read(wemustSyncProvider.future);

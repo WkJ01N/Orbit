@@ -1,8 +1,11 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/models/wemust_sync.dart';
+import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/providers/schedule_providers.dart';
+import 'package:orbit/services/moodle_deadline_client.dart';
+import 'package:orbit/services/moodle_deadline_sync_service.dart';
 import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/wemust_schedule_sync_service.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
@@ -38,6 +41,21 @@ final wemustScheduleSyncServiceProvider = Provider<WemustScheduleSyncService>((
   );
 });
 
+final moodleDeadlineClientProvider = Provider<MoodleDeadlineClient>((ref) {
+  final client = MoodleDeadlineClient(now: ref.watch(wemustClockProvider));
+  ref.onDispose(client.close);
+  return client;
+});
+
+final moodleDeadlineSyncServiceProvider = Provider<MoodleDeadlineSyncService>(
+  (ref) => MoodleDeadlineSyncService(
+    credentialStore: ref.watch(wemustCredentialStoreProvider),
+    client: ref.watch(moodleDeadlineClientProvider),
+    database: ref.watch(appDatabaseProvider),
+    now: ref.watch(wemustClockProvider),
+  ),
+);
+
 final wemustSyncProvider =
     AsyncNotifierProvider<WemustSyncNotifier, WemustSyncState>(
       WemustSyncNotifier.new,
@@ -51,7 +69,12 @@ class WemustSyncState {
     this.lastError,
     this.lastErrorWasManual = false,
     this.reminderFailures = 0,
+    this.isMoodleSyncing = false,
+    this.moodleLastError,
+    this.moodleLastErrorWasManual = false,
   });
+
+  static const _unchanged = Object();
 
   final WemustSyncSettings settings;
   final bool isSignedIn;
@@ -59,6 +82,36 @@ class WemustSyncState {
   final WemustClientException? lastError;
   final bool lastErrorWasManual;
   final int reminderFailures;
+  final bool isMoodleSyncing;
+  final WemustClientException? moodleLastError;
+  final bool moodleLastErrorWasManual;
+
+  WemustSyncState _copyWith({
+    WemustSyncSettings? settings,
+    bool? isSignedIn,
+    bool? isSyncing,
+    Object? lastError = _unchanged,
+    bool? lastErrorWasManual,
+    int? reminderFailures,
+    bool? isMoodleSyncing,
+    Object? moodleLastError = _unchanged,
+    bool? moodleLastErrorWasManual,
+  }) => WemustSyncState(
+    settings: settings ?? this.settings,
+    isSignedIn: isSignedIn ?? this.isSignedIn,
+    isSyncing: isSyncing ?? this.isSyncing,
+    lastError: identical(lastError, _unchanged)
+        ? this.lastError
+        : lastError as WemustClientException?,
+    lastErrorWasManual: lastErrorWasManual ?? this.lastErrorWasManual,
+    reminderFailures: reminderFailures ?? this.reminderFailures,
+    isMoodleSyncing: isMoodleSyncing ?? this.isMoodleSyncing,
+    moodleLastError: identical(moodleLastError, _unchanged)
+        ? this.moodleLastError
+        : moodleLastError as WemustClientException?,
+    moodleLastErrorWasManual:
+        moodleLastErrorWasManual ?? this.moodleLastErrorWasManual,
+  );
 }
 
 class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
@@ -98,19 +151,17 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     credentials: (username: username, password: password),
   );
 
-  Future<void> syncNow({bool manual = true, String? termCode}) async {
-    try {
-      await _startSync(manual: manual, termCode: termCode);
-    } catch (_) {
-      if (manual) rethrow;
-      // Background failures are surfaced through the notifier state.
-    }
-  }
+  Future<void> syncNow({bool manual = true, String? termCode}) =>
+      _startSync(manual: manual, termCode: termCode);
+
+  Future<void> syncMoodleOnly({bool manual = true}) =>
+      _startSync(manual: manual, moodleOnly: true);
 
   Future<void> maybeAutoSync() => syncNow(manual: false);
 
   Future<void> _startSync({
     required bool manual,
+    bool moodleOnly = false,
     String? termCode,
     ({String username, String password})? credentials,
   }) async {
@@ -121,20 +172,36 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         final current = await future;
         if (_signOut != null || _disposed) return;
         if (credentials == null && !current.isSignedIn) return;
+        final settings = current.settings;
+        if (moodleOnly && !settings.moodleSyncEnabled) return;
 
         final clock = ref.read(wemustClockProvider);
-        if (!manual && !await _autoSyncAllowed(current.settings, clock())) {
+        if (!manual &&
+            !await _autoSyncAllowed(
+              settings,
+              clock(),
+              moodleOnly
+                  ? settings.moodleLastCheckedAt
+                  : settings.lastCheckedAt,
+            )) {
           return;
         }
         if (_signOut != null || _disposed) return;
-        await _performSync(
-          current,
-          clock(),
-          termCode,
-          credentials,
-          manual: manual,
-        );
+        if (moodleOnly) {
+          await _performMoodleSync(current, clock(), manual: manual);
+        } else {
+          await _performSync(
+            current,
+            clock(),
+            termCode,
+            credentials,
+            manual: manual,
+          );
+        }
       });
+    } catch (_) {
+      if (manual) rethrow;
+      // Background failures are surfaced through the notifier state.
     } finally {
       _syncPending = false;
     }
@@ -143,12 +210,12 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
   Future<bool> _autoSyncAllowed(
     WemustSyncSettings settings,
     DateTime now,
+    DateTime? lastChecked,
   ) async {
     final interval = settings.autoUpdateInterval.duration;
     if (interval == null || settings.autoUpdatePausedReason != null) {
       return false;
     }
-    final lastChecked = settings.lastCheckedAt;
     if (lastChecked != null && now.difference(lastChecked) < interval) {
       return false;
     }
@@ -181,20 +248,21 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     final preferEnglish = ref.read(localeProvider).languageCode == 'en';
     var settings = current.settings.copyWith(lastCheckedAt: checkedAt);
     var signedIn = current.isSignedIn;
-    state = AsyncData(
-      WemustSyncState(
-        settings: settings,
-        isSignedIn: signedIn,
-        isSyncing: true,
-      ),
+    var scheduleChanged = false;
+    var active = current._copyWith(
+      settings: settings,
+      isSyncing: true,
+      lastError: null,
+      lastErrorWasManual: false,
+      reminderFailures: 0,
     );
+    state = AsyncData(active);
 
     try {
       await settingsService.saveWemustSyncSettings(settings);
       if (_disposed) return;
       final WemustScheduleSyncResult result;
       String? validatedToken;
-      var reminderFailures = 0;
       if (credentials == null) {
         result = await service.sync(
           settings: settings,
@@ -221,6 +289,21 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
           (credentials?.username.trim() ?? settings.studentNo);
       try {
         if (credentials != null) {
+          final oldUsername = (await store.readCredentials())?.username.trim();
+          if (oldUsername != credentials.username.trim()) {
+            // Remembered events belong to the account that returned them.
+            settings = settings.copyWith(
+              moodleLastCheckedAt: null,
+              moodleLastUpdatedAt: null,
+              moodleLastSummary: null,
+              moodleKnownActionableIds: const [],
+            );
+            active = active._copyWith(
+              moodleLastError: null,
+              moodleLastErrorWasManual: false,
+            );
+            await settingsService.saveWemustSyncSettings(settings);
+          }
           signedIn = false;
           await store.saveCredentials(
             credentials.username,
@@ -253,17 +336,9 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         await settingsService.saveWemustSyncSettings(settings);
       } finally {
         if (result.summary.hasChanges && !_disposed) {
-          reminderFailures = await _refreshSchedule(result.identityChanges);
+          scheduleChanged = true;
+          _refreshSchedule(result.identityChanges);
         }
-      }
-      if (!_disposed) {
-        state = AsyncData(
-          WemustSyncState(
-            settings: settings,
-            isSignedIn: signedIn,
-            reminderFailures: reminderFailures,
-          ),
-        );
       }
     } catch (error) {
       // Storage and plugin errors can contain input values. Only expose errors
@@ -274,47 +349,153 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
               WemustAuthErrorCode.unexpectedResponse,
               '无法完成 WeMUST 课表同步。',
             );
-      final reason = switch (failure.code) {
-        WemustAuthErrorCode.invalidCredentials => 'invalid_credentials',
-        WemustAuthErrorCode.accountLocked => 'account_locked',
-        WemustAuthErrorCode.captchaRequired => 'captcha_required',
-        _ => null,
-      };
+      final reason = _pauseReason(failure.code);
       if (reason != null) {
         settings = settings.copyWith(autoUpdatePausedReason: reason);
       }
-      if (!_disposed) {
-        state = AsyncData(
-          WemustSyncState(
-            settings: settings,
-            isSignedIn: signedIn,
-            lastError: failure,
-            lastErrorWasManual: manual,
-          ),
-        );
-      }
-      if (reason != null) {
-        try {
+      final failed = active._copyWith(
+        settings: settings,
+        isSignedIn: signedIn,
+        lastError: failure,
+        lastErrorWasManual: manual,
+      );
+      if (!_disposed) state = AsyncData(failed);
+      try {
+        if (reason != null) {
           await settingsService.saveWemustSyncSettings(settings);
-        } catch (_) {
-          throw const WemustClientException(
-            WemustAuthErrorCode.unexpectedResponse,
-            '无法保存 WeMUST 自动更新暂停状态。',
-          );
         }
+      } catch (_) {
+        throw _pauseSaveFailure;
+      } finally {
+        await _finishSync(failed, scheduleChanged: scheduleChanged);
       }
       throw failure;
     }
+
+    if (_disposed) return;
+    final timetable = active._copyWith(
+      settings: settings,
+      isSignedIn: signedIn,
+    );
+    if (settings.moodleSyncEnabled && _signOut == null) {
+      await _performMoodleSync(
+        timetable,
+        ref.read(wemustClockProvider)(),
+        manual: manual,
+        scheduleChanged: scheduleChanged,
+      );
+    } else {
+      await _finishSync(timetable, scheduleChanged: scheduleChanged);
+    }
   }
 
-  Future<int> _refreshSchedule(Map<String, String> identityChanges) {
+  Future<void> _performMoodleSync(
+    WemustSyncState current,
+    DateTime checkedAt, {
+    required bool manual,
+    bool scheduleChanged = false,
+  }) async {
+    final settingsService = ref.read(settingsServiceProvider);
+    var settings = current.settings.copyWith(moodleLastCheckedAt: checkedAt);
+    final active = current._copyWith(
+      settings: settings,
+      isMoodleSyncing: true,
+      moodleLastError: null,
+      moodleLastErrorWasManual: false,
+    );
+    state = AsyncData(active);
+
+    var deadlinesChanged = false;
+    WemustClientException? failure;
+    var pauseSaveFailed = false;
+    try {
+      await settingsService.saveWemustSyncSettings(settings);
+      if (_disposed) return;
+      if (_signOut == null) {
+        final result = await ref
+            .read(moodleDeadlineSyncServiceProvider)
+            .sync(settings: settings);
+        final summary = result.summary;
+        deadlinesChanged = summary.hasChanges;
+        settings = settings.copyWith(
+          moodleLastSummary: summary,
+          moodleLastUpdatedAt: deadlinesChanged
+              ? summary.syncedAt
+              : settings.moodleLastUpdatedAt,
+          moodleKnownActionableIds: result.nextKnownActionableIds,
+        );
+        await settingsService.saveWemustSyncSettings(settings);
+      }
+    } catch (error) {
+      failure = error is WemustClientException
+          ? error
+          : const WemustClientException(
+              WemustAuthErrorCode.unexpectedResponse,
+              '无法完成 Moodle 截止事项同步。',
+            );
+      final reason = _pauseReason(failure.code);
+      if (reason != null) {
+        settings = settings.copyWith(autoUpdatePausedReason: reason);
+        if (!_disposed) {
+          state = AsyncData(
+            active._copyWith(
+              settings: settings,
+              moodleLastError: failure,
+              moodleLastErrorWasManual: manual,
+            ),
+          );
+        }
+        try {
+          await settingsService.saveWemustSyncSettings(settings);
+        } catch (_) {
+          pauseSaveFailed = true;
+        }
+      }
+    }
+
+    await _finishSync(
+      active._copyWith(
+        settings: settings,
+        moodleLastError: failure,
+        moodleLastErrorWasManual: failure != null && manual,
+      ),
+      scheduleChanged: scheduleChanged,
+      deadlinesChanged: deadlinesChanged,
+    );
+    // An error from the second service must not turn a successful timetable
+    // import into a failure. Moodle-only callers can handle the error directly.
+    if (manual && !current.isSyncing && failure != null) {
+      throw pauseSaveFailed ? _pauseSaveFailure : failure;
+    }
+  }
+
+  void _refreshSchedule(Map<String, String> identityChanges) {
     if (identityChanges.isNotEmpty) {
       ref.read(scheduleIdentityChangesProvider.notifier).state =
           identityChanges;
     }
     ref.read(scheduleRefreshProvider.notifier).state++;
-    // The repository transaction also publishes its queued Orbit cloud changes.
-    return ref.read(reminderSettingsProvider.notifier).resyncReminders();
+  }
+
+  Future<void> _finishSync(
+    WemustSyncState result, {
+    required bool scheduleChanged,
+    bool deadlinesChanged = false,
+  }) async {
+    if (_disposed) return;
+    if (deadlinesChanged) ref.read(deadlinesRefreshProvider.notifier).state++;
+    final failures = scheduleChanged || deadlinesChanged
+        ? await ref.read(reminderSettingsProvider.notifier).resyncReminders()
+        : result.reminderFailures;
+    if (!_disposed) {
+      state = AsyncData(
+        result._copyWith(
+          isSyncing: false,
+          isMoodleSyncing: false,
+          reminderFailures: failures,
+        ),
+      );
+    }
   }
 
   Future<void> updateSettings(
@@ -325,15 +506,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     final next = update(current.settings);
     await ref.read(settingsServiceProvider).saveWemustSyncSettings(next);
     if (!_disposed) {
-      state = AsyncData(
-        WemustSyncState(
-          settings: next,
-          isSignedIn: current.isSignedIn,
-          lastError: current.lastError,
-          lastErrorWasManual: current.lastErrorWasManual,
-          reminderFailures: current.reminderFailures,
-        ),
-      );
+      state = AsyncData(current._copyWith(settings: next));
     }
   });
 
@@ -348,6 +521,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       final next = WemustSyncSettings(
         autoUpdateInterval: current.settings.autoUpdateInterval,
         wifiOnly: current.settings.wifiOnly,
+        moodleSyncEnabled: current.settings.moodleSyncEnabled,
       );
       if (!_disposed) state = AsyncData(WemustSyncState(settings: next));
       await settingsService.saveWemustSyncSettings(next);
@@ -362,3 +536,15 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     return operation;
   }
 }
+
+String? _pauseReason(WemustAuthErrorCode code) => switch (code) {
+  WemustAuthErrorCode.invalidCredentials => 'invalid_credentials',
+  WemustAuthErrorCode.accountLocked => 'account_locked',
+  WemustAuthErrorCode.captchaRequired => 'captcha_required',
+  _ => null,
+};
+
+const _pauseSaveFailure = WemustClientException(
+  WemustAuthErrorCode.unexpectedResponse,
+  '无法保存 WeMUST 自动更新暂停状态。',
+);

@@ -54,6 +54,46 @@ class WemustSyncSummary {
   }
 }
 
+class MoodleSyncSummary {
+  const MoodleSyncSummary({
+    required this.added,
+    required this.updated,
+    required this.completed,
+    required this.total,
+    required this.syncedAt,
+  });
+
+  final int added;
+  final int updated;
+  final int completed;
+  final int total;
+  final DateTime syncedAt;
+
+  bool get hasChanges => added > 0 || updated > 0 || completed > 0;
+
+  Map<String, dynamic> toJson() => {
+    'added': added,
+    'updated': updated,
+    'completed': completed,
+    'total': total,
+    'syncedAt': syncedAt.toIso8601String(),
+  };
+
+  factory MoodleSyncSummary.fromJson(Map<String, dynamic> json) {
+    final syncedAt = _dateTime(json['syncedAt']);
+    if (syncedAt == null) {
+      throw const FormatException('Invalid Moodle sync summary.');
+    }
+    return MoodleSyncSummary(
+      added: _nonNegativeInt(json['added']),
+      updated: _nonNegativeInt(json['updated']),
+      completed: _nonNegativeInt(json['completed']),
+      total: _nonNegativeInt(json['total']),
+      syncedAt: syncedAt,
+    );
+  }
+}
+
 class WemustSyncSettings {
   const WemustSyncSettings({
     this.selectedTerm,
@@ -66,6 +106,11 @@ class WemustSyncSettings {
     this.lastSummary,
     this.studentName,
     this.studentNo,
+    this.moodleSyncEnabled = true,
+    this.moodleLastCheckedAt,
+    this.moodleLastUpdatedAt,
+    this.moodleLastSummary,
+    this.moodleKnownActionableIds = const [],
   });
 
   static const storageKey = 'wemust_sync_settings_v1';
@@ -81,6 +126,11 @@ class WemustSyncSettings {
   final WemustSyncSummary? lastSummary;
   final String? studentName;
   final String? studentNo;
+  final bool moodleSyncEnabled;
+  final DateTime? moodleLastCheckedAt;
+  final DateTime? moodleLastUpdatedAt;
+  final MoodleSyncSummary? moodleLastSummary;
+  final List<String> moodleKnownActionableIds;
 
   WemustSyncSettings copyWith({
     Object? selectedTerm = _unchanged,
@@ -93,6 +143,11 @@ class WemustSyncSettings {
     Object? lastSummary = _unchanged,
     Object? studentName = _unchanged,
     Object? studentNo = _unchanged,
+    bool? moodleSyncEnabled,
+    Object? moodleLastCheckedAt = _unchanged,
+    Object? moodleLastUpdatedAt = _unchanged,
+    Object? moodleLastSummary = _unchanged,
+    List<String>? moodleKnownActionableIds,
   }) => WemustSyncSettings(
     selectedTerm: _replaceNullable(selectedTerm, this.selectedTerm),
     availableTerms: availableTerms == null
@@ -109,6 +164,22 @@ class WemustSyncSettings {
     lastSummary: _replaceNullable(lastSummary, this.lastSummary),
     studentName: _replaceNullable(studentName, this.studentName),
     studentNo: _replaceNullable(studentNo, this.studentNo),
+    moodleSyncEnabled: moodleSyncEnabled ?? this.moodleSyncEnabled,
+    moodleLastCheckedAt: _replaceNullable(
+      moodleLastCheckedAt,
+      this.moodleLastCheckedAt,
+    ),
+    moodleLastUpdatedAt: _replaceNullable(
+      moodleLastUpdatedAt,
+      this.moodleLastUpdatedAt,
+    ),
+    moodleLastSummary: _replaceNullable(
+      moodleLastSummary,
+      this.moodleLastSummary,
+    ),
+    moodleKnownActionableIds: moodleKnownActionableIds == null
+        ? this.moodleKnownActionableIds
+        : List.unmodifiable(moodleKnownActionableIds),
   );
 
   static T? _replaceNullable<T>(Object? value, T? current) =>
@@ -124,11 +195,17 @@ class WemustSyncSettings {
     'lastCheckedAt': lastCheckedAt?.toIso8601String(),
     'lastUpdatedAt': lastUpdatedAt?.toIso8601String(),
     'lastSummary': lastSummary?.toJson(),
+    'moodleSyncEnabled': moodleSyncEnabled,
+    'moodleLastCheckedAt': moodleLastCheckedAt?.toIso8601String(),
+    'moodleLastUpdatedAt': moodleLastUpdatedAt?.toIso8601String(),
+    'moodleLastSummary': moodleLastSummary?.toJson(),
+    'moodleKnownActionableIds': moodleKnownActionableIds,
   };
 
   factory WemustSyncSettings.fromJson(Map<String, dynamic> json) {
     final terms = json['availableTerms'];
     final reason = _nonEmptyString(json['autoUpdatePausedReason']);
+    final moodleIds = json['moodleKnownActionableIds'];
     return WemustSyncSettings(
       selectedTerm: _nonEmptyString(json['selectedTerm']),
       availableTerms: terms is List
@@ -149,7 +226,19 @@ class WemustSyncSettings {
       },
       lastCheckedAt: _dateTime(json['lastCheckedAt']),
       lastUpdatedAt: _dateTime(json['lastUpdatedAt']),
-      lastSummary: _summary(json['lastSummary']),
+      lastSummary: _summary(json['lastSummary'], WemustSyncSummary.fromJson),
+      moodleSyncEnabled: json['moodleSyncEnabled'] != false,
+      moodleLastCheckedAt: _dateTime(json['moodleLastCheckedAt']),
+      moodleLastUpdatedAt: _dateTime(json['moodleLastUpdatedAt']),
+      moodleLastSummary: _summary(
+        json['moodleLastSummary'],
+        MoodleSyncSummary.fromJson,
+      ),
+      moodleKnownActionableIds: moodleIds is List
+          ? List.unmodifiable(
+              moodleIds.map(_nonEmptyString).whereType<String>().toSet(),
+            )
+          : const [],
     );
   }
 }
@@ -165,10 +254,10 @@ DateTime? _dateTime(Object? value) =>
 
 int _nonNegativeInt(Object? value) => value is int && value > 0 ? value : 0;
 
-WemustSyncSummary? _summary(Object? value) {
+T? _summary<T>(Object? value, T Function(Map<String, dynamic>) parse) {
   if (value is! Map<String, dynamic>) return null;
   try {
-    return WemustSyncSummary.fromJson(value);
+    return parse(value);
   } on FormatException {
     return null;
   }

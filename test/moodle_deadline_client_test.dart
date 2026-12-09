@@ -345,6 +345,7 @@ void main() {
         expect(result.usedActionEventsApi, isTrue);
         expect(result.windowStart, _windowStart);
         expect(result.windowEnd, _windowEnd);
+        expect(result.hasCompleteActionEvents, isTrue);
         expect(
           result.events.map((event) => event.eventId),
           List.generate(52, (i) => '${i + 1}'),
@@ -370,7 +371,8 @@ void main() {
         _json({'events': _page(51), 'lastid': 50}),
       ]);
 
-      await _client(transport).fetchDeadlinesWithToken(_token);
+      final result = await _client(transport).fetchDeadlinesWithToken(_token);
+      expect(result.hasCompleteActionEvents, isFalse);
       expect(transport.requests, hasLength(2));
     });
 
@@ -383,6 +385,7 @@ void main() {
         ]);
 
         final result = await _client(transport).fetchDeadlinesWithToken(_token);
+        expect(result.hasCompleteActionEvents, isFalse);
         expect(result.events, hasLength(500));
         expect(transport.requests, hasLength(10));
         expect(
@@ -432,6 +435,7 @@ void main() {
         final result = await _client(transport).fetchDeadlinesWithToken(_token);
 
         expect(result.usedActionEventsApi, isFalse);
+        expect(result.hasCompleteActionEvents, isFalse);
         expect(result.events.single.eventId, '7');
         expect(transport.requests, hasLength(2));
         _restForm(transport.requests[0], _actionFunction);
