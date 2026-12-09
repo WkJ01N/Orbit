@@ -18,6 +18,15 @@ import 'package:orbit/providers/app_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+const parsingOptions = Key('import-parsing-options');
+const csvEncoding = Key('import-csv-encoding');
+const csvDelimiter = Key('import-csv-delimiter');
+const localActionKeys = [
+  Key('import-manage-templates'),
+  Key('import-manage-plans'),
+  Key('import-confirm-context'),
+];
+
 class MemoryPicker extends FilePicker {
   MemoryPicker(this.text);
   final String text;
@@ -86,17 +95,20 @@ Future<void> tapWorker(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> reveal(WidgetTester tester, Finder finder) =>
-    tester.scrollUntilVisible(
-      finder,
-      150,
-      scrollable: find
-          .descendant(
-            of: find.byType(ImportPage),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
+Future<void> reveal(WidgetTester tester, Finder finder) async {
+  await tester.scrollUntilVisible(
+    finder,
+    150,
+    scrollable: find
+        .descendant(
+          of: find.byType(ImportPage),
+          matching: find.byType(Scrollable),
+        )
+        .first,
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUpAll(() {
     sqfliteFfiInit();
@@ -131,9 +143,27 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Select XLSX / CSV schedule files'));
+      await reveal(tester, find.text('Select XLSX / CSV schedule files'));
       await tapWorker(tester, find.text('Select XLSX / CSV schedule files'));
       expect(picker.extensions, ['xlsx', 'csv']);
+      expect(find.byKey(csvEncoding), findsNothing);
+      await reveal(tester, find.byKey(parsingOptions));
+      await tester.tap(find.byKey(parsingOptions));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byKey(csvEncoding));
+      await tester.tap(find.byKey(csvEncoding));
+      await tester.pumpAndSettle();
+      await tapWorker(tester, find.text('GBK').last);
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String>>(find.byKey(csvEncoding))
+            .initialValue,
+        'gbk',
+      );
+      await reveal(tester, find.byKey(parsingOptions));
+      await tester.tap(find.byKey(parsingOptions));
+      await tester.pumpAndSettle();
+      expect(find.byKey(csvEncoding), findsNothing);
       final selectedFile = find.textContaining('courses.csv');
       await reveal(tester, selectedFile);
       expect(
@@ -144,12 +174,20 @@ void main() {
             .map((t) => t.data)
             .join('\n'),
       );
-      await reveal(tester, find.text('Parse & preview'));
-      await tapWorker(tester, find.text('Parse & preview'));
+      final preview = find.text('Parse & preview');
+      await reveal(tester, preview);
+      expect(
+        find.ancestor(of: preview, matching: find.byType(Card)),
+        findsOneWidget,
+      );
+      await tapWorker(tester, preview);
       expect(await tester.runAsync(database.getAllSessions), isEmpty);
       final confirm = find.widgetWithText(FilledButton, 'Confirm import');
       await reveal(tester, confirm);
-      await tester.pumpAndSettle();
+      expect(
+        find.ancestor(of: confirm, matching: find.byType(Card)),
+        findsOneWidget,
+      );
       expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
       await tester.ensureVisible(find.text('Explicitly skip failed courses'));
       await tester.tap(find.text('Explicitly skip failed courses'));
@@ -178,6 +216,63 @@ void main() {
       expect(reminders.resyncs, 1);
     },
   );
+  testWidgets(
+    'local import has equal desktop actions and shows confirmed context',
+    (tester) async {
+      tester.view.physicalSize = const Size(1100, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(app(const ImportPage()));
+      await tester.pumpAndSettle();
+
+      final actions = [for (final key in localActionKeys) find.byKey(key)];
+      await reveal(tester, actions.first);
+      final bounds = [for (final action in actions) tester.getRect(action)];
+      for (final rect in bounds.skip(1)) {
+        expect(rect.width, closeTo(bounds.first.width, .001));
+        expect(rect.top, bounds.first.top);
+        expect(rect.bottom, bounds.first.bottom);
+      }
+      final card = find.byKey(const Key('import-local-card'));
+      final pick = find.widgetWithText(
+        FilledButton,
+        'Select XLSX / CSV schedule files',
+      );
+      expect(find.descendant(of: card, matching: pick), findsOneWidget);
+      expect(tester.getSize(pick).width, tester.getSize(card).width - 32);
+
+      await tester.tap(actions.last);
+      await tester.pumpAndSettle();
+      expect(find.byType(ImportContextDialog), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Semester name'),
+        'Fall term',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'First week Monday (YYYY-MM-DD)'),
+        '2026-09-07',
+      );
+      final confirmed = find.widgetWithText(
+        CheckboxListTile,
+        'Confirm semester, weeks and period times for this import',
+      );
+      await tester.ensureVisible(confirmed);
+      await tester.tap(confirmed);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('import-context-summary')),
+          matching: find.text('Fall term'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final locale in [
     const Locale('en'),
     const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
@@ -199,9 +294,10 @@ void main() {
           await tester.pumpWidget(
             app(
               MediaQuery(
-                data: const MediaQueryData(
-                  size: Size(320, 820),
-                  textScaler: TextScaler.linear(1.3),
+                data: MediaQueryData(
+                  size: const Size(320, 820),
+                  textScaler: TextScaler.linear(page is ImportPage ? 1.8 : 1.3),
+                  disableAnimations: true,
                 ),
                 child: page,
               ),
@@ -209,6 +305,30 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
+          if (page is ImportPage) {
+            final actions = [
+              for (final key in localActionKeys) find.byKey(key),
+            ];
+            await reveal(tester, actions.last);
+            final first = tester.getRect(actions.first);
+            for (final action in actions.skip(1)) {
+              final rect = tester.getRect(action);
+              expect(rect.width, first.width);
+              expect(rect.left, first.left);
+              expect(rect.top, greaterThan(first.top));
+            }
+            final toggle = find.byKey(parsingOptions);
+            await reveal(tester, toggle);
+            expect(find.byKey(csvEncoding), findsNothing);
+            await tester.tap(toggle);
+            await tester.pump();
+            await reveal(tester, find.byKey(csvDelimiter));
+            expect(find.byKey(csvEncoding), findsOneWidget);
+            await reveal(tester, toggle);
+            await tester.tap(toggle);
+            await tester.pump();
+            expect(find.byKey(csvEncoding), findsNothing);
+          }
           expect(tester.takeException(), isNull);
         }
       },

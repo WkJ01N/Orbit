@@ -11,6 +11,7 @@ import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/statistics_text.dart';
 import 'package:orbit/core/widgets/statistics_deletion_choice.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/providers/course_color_providers.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
 import 'dart:convert';
@@ -69,6 +70,7 @@ Future<void> exportScheduleJson(BuildContext context, WidgetRef ref) async {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => AlertDialog(
+          scrollable: true,
           title: Text(l10n.exportScheduleJson),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -91,13 +93,15 @@ Future<void> exportScheduleJson(BuildContext context, WidgetRef ref) async {
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(l10n.actionCancel),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l10n.reminderSave),
+            AdaptiveActionPair.dialog(
+              first: TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(l10n.actionCancel, textAlign: TextAlign.center),
+              ),
+              second: FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(l10n.reminderSave, textAlign: TextAlign.center),
+              ),
             ),
           ],
         ),
@@ -539,6 +543,7 @@ Future<_RestoreSelection?> _showRestoreOptions(
               if (restoreCourses || restoreDeadlines || restoreStatistics)
                 DropdownButtonFormField<ImportMergeStrategy>(
                   initialValue: strategy,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),
                   ),
@@ -575,29 +580,31 @@ Future<_RestoreSelection?> _showRestoreOptions(
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.actionCancel),
-          ),
-          FilledButton(
-            onPressed:
-                !restoreCourses &&
-                    !restoreDeadlines &&
-                    !restoreSettings &&
-                    !restoreStatistics
-                ? null
-                : () => Navigator.pop(
-                    context,
-                    _RestoreSelection(
-                      restoreCourses: restoreCourses,
-                      restoreDeadlines: restoreDeadlines,
-                      restoreSettings: restoreSettings,
-                      restoreStatistics: restoreStatistics,
-                      deleteStatistics: deleteStatistics,
-                      strategy: strategy,
+          AdaptiveActionPair.dialog(
+            first: TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(l10n.actionCancel, textAlign: TextAlign.center),
+            ),
+            second: FilledButton(
+              onPressed:
+                  !restoreCourses &&
+                      !restoreDeadlines &&
+                      !restoreSettings &&
+                      !restoreStatistics
+                  ? null
+                  : () => Navigator.pop(
+                      context,
+                      _RestoreSelection(
+                        restoreCourses: restoreCourses,
+                        restoreDeadlines: restoreDeadlines,
+                        restoreSettings: restoreSettings,
+                        restoreStatistics: restoreStatistics,
+                        deleteStatistics: deleteStatistics,
+                        strategy: strategy,
+                      ),
                     ),
-                  ),
-            child: Text(l10n.actionContinue),
+              child: Text(l10n.actionContinue, textAlign: TextAlign.center),
+            ),
           ),
         ],
       ),

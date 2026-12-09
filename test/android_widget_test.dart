@@ -238,6 +238,9 @@ void main() {
       await tester.tap(pinButton);
       await tester.pumpAndSettle();
       expect(service.pinCalls, [AndroidWidgetKind.nextClass]);
+      expect(find.text(text.pinAccepted), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('widget-show-deadlines-switch')),
@@ -250,6 +253,14 @@ void main() {
         isFalse,
       );
       expect(find.text(text.previewSampleDdl), findsNothing);
+      expect(
+        tester
+            .widget<DropdownButton<int>>(
+              find.byKey(const Key('widget-lookahead-dropdown')),
+            )
+            .onChanged,
+        isNull,
+      );
 
       await tester.tap(find.byKey(const Key('widget-show-deadlines-switch')));
       await tester.pumpAndSettle();
@@ -271,11 +282,11 @@ void main() {
         7,
       );
 
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('widget-refresh-now')),
-        200,
-      );
-      await tester.tap(find.byKey(const Key('widget-refresh-now')));
+      final refresh = find.byKey(const Key('widget-refresh-now'));
+      await tester.scrollUntilVisible(refresh, 200);
+      await tester.pumpAndSettle();
+      expect(refresh.hitTestable(), findsOneWidget);
+      await tester.tap(refresh);
       await tester.pumpAndSettle();
       expect(service.refreshCalls, 1);
 

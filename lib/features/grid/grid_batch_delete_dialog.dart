@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/formatters/date_time_formatters.dart';
 import 'package:orbit/core/theme/layout_breakpoints.dart';
+import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/features/grid/grid_delete_confirmation.dart';
 import 'package:orbit/features/grid/grid_delete_targets.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
@@ -381,21 +382,16 @@ class _GridBatchDeleteFormState extends ConsumerState<_GridBatchDeleteForm> {
                 ),
                 Text(text.deleting(_targets().length)),
                 const SizedBox(height: 8),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: Text(l10n.actionCancel),
-                    ),
-                    FilledButton(
-                      key: const Key('grid-delete-preview'),
-                      onPressed: _targets().isEmpty ? null : _preview,
-                      child: Text(text.preview),
-                    ),
-                  ],
+                AdaptiveActionPair(
+                  first: TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(l10n.actionCancel, textAlign: TextAlign.center),
+                  ),
+                  second: FilledButton(
+                    key: const Key('grid-delete-preview'),
+                    onPressed: _targets().isEmpty ? null : _preview,
+                    child: Text(text.preview, textAlign: TextAlign.center),
+                  ),
                 ),
               ],
             ),

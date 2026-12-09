@@ -577,6 +577,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get wemustLocalSection => 'Import from local files (Excel / CSV)';
 
   @override
+  String get importParsingOptions => 'Parsing options and file format';
+
+  @override
+  String get importContextButton => 'Confirm import settings';
+
+  @override
   String get wemustImportTitle => 'WeMUST timetable import';
 
   @override
@@ -1274,7 +1280,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get androidAutostartHint =>
-      'On OriginOS / iQOO, allow autostart and unrestricted background activity, then lock Orbit in recents.';
+      'Allow autostart and unrestricted background activity in system settings. If available, lock Orbit in Recents.';
 
   @override
   String get debugTitle => 'Debug';
@@ -2619,7 +2625,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get androidOriginOsSettingsSubtitle =>
-      'Enable autostart and background high power usage, remove battery restrictions, then lock Orbit in Recents.';
+      'In system settings, allow autostart and remove background battery restrictions. If available, lock Orbit in Recents.';
 
   @override
   String get androidOpenAutostartSettings => 'Open settings';
@@ -2629,7 +2635,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get androidForcedStopDetectedSubtitle =>
-      'The recent-app cleaner stopped Orbit and canceled its alarms. Complete the OriginOS settings below, then run the one-minute test again.';
+      'Force-stopping Orbit cancels its scheduled alarms. Check the background settings below, then run the one-minute test again.';
 
   @override
   String get androidReminderReliability => 'Reminder registration';

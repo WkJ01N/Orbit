@@ -5,6 +5,7 @@ import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/settings_choice_tile.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
+import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/models/android_widget_settings.dart';
 import 'package:orbit/models/android_widget_text.dart';
 import 'package:orbit/models/background_settings.dart';
@@ -142,27 +143,31 @@ class _AndroidWidgetSettingsPageState
                     onChanged: notifier.setShowDeadlines,
                   ),
                 ),
-                SettingsChoiceTile(
-                  title: Text(text.lookaheadTitle),
-                  trailing: DropdownButton<int>(
-                    key: const Key('widget-lookahead-dropdown'),
-                    value: settings.deadlineLookaheadDays,
-                    underline: const SizedBox.shrink(),
-                    onChanged: settings.showDeadlines
-                        ? (value) {
-                            if (value != null) {
-                              notifier.setDeadlineLookaheadDays(value);
+                SettingsSubpanel(
+                  enabled: settings.showDeadlines,
+                  child: SettingsChoiceTile(
+                    enabled: settings.showDeadlines,
+                    title: Text(text.lookaheadTitle),
+                    trailing: DropdownButton<int>(
+                      key: const Key('widget-lookahead-dropdown'),
+                      value: settings.deadlineLookaheadDays,
+                      underline: const SizedBox.shrink(),
+                      onChanged: settings.showDeadlines
+                          ? (value) {
+                              if (value != null) {
+                                notifier.setDeadlineLookaheadDays(value);
+                              }
                             }
-                          }
-                        : null,
-                    items: AndroidWidgetSettings.allowedLookaheadDays
-                        .map(
-                          (days) => DropdownMenuItem<int>(
-                            value: days,
-                            child: Text(text.lookaheadDaysLabel(days)),
-                          ),
-                        )
-                        .toList(),
+                          : null,
+                      items: AndroidWidgetSettings.allowedLookaheadDays
+                          .map(
+                            (days) => DropdownMenuItem<int>(
+                              value: days,
+                              child: Text(text.lookaheadDaysLabel(days)),
+                            ),
+                          )
+                          .toList(),
+                    ),
                   ),
                 ),
                 Padding(

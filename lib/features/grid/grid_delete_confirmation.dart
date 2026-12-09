@@ -2,6 +2,7 @@ import 'package:orbit/core/widgets/statistics_deletion_choice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/formatters/date_time_formatters.dart';
+import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/features/grid/grid_delete_targets.dart';
 import 'package:orbit/features/grid/grid_selection.dart';
 import 'package:orbit/features/session/deletion_feedback.dart';
@@ -191,24 +192,26 @@ class _GridDeleteConfirmationState
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: _busy ? null : () => Navigator.pop(context, false),
-            child: Text(l10n.actionCancel),
-          ),
-          FilledButton(
-            key: const Key('grid-delete-confirm'),
-            style: FilledButton.styleFrom(
-              backgroundColor: colors.error,
-              foregroundColor: colors.onError,
+          AdaptiveActionPair.dialog(
+            first: TextButton(
+              onPressed: _busy ? null : () => Navigator.pop(context, false),
+              child: Text(l10n.actionCancel, textAlign: TextAlign.center),
             ),
-            onPressed: _busy || _targets.isEmpty ? null : _delete,
-            child: _busy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(text.confirm),
+            second: FilledButton(
+              key: const Key('grid-delete-confirm'),
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.error,
+                foregroundColor: colors.onError,
+              ),
+              onPressed: _busy || _targets.isEmpty ? null : _delete,
+              child: _busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(text.confirm, textAlign: TextAlign.center),
+            ),
           ),
         ],
       ),

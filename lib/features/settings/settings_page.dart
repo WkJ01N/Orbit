@@ -20,6 +20,7 @@ import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/error_state.dart';
 import 'package:orbit/core/widgets/reminder_resync_banner.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
+import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/core/widgets/notification_permission_banner.dart';
 import 'package:orbit/features/settings/battery_disable_dialog.dart';
 import 'package:orbit/features/settings/check_in_disable_dialog.dart';
@@ -93,6 +94,14 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
     final currentLocale = ref.watch(localeProvider);
     final rescheduleError = ref.watch(lastRescheduleErrorProvider);
     final notifier = ref.read(reminderSettingsProvider.notifier);
+    final layout = ref.watch(
+      scheduleDisplaySettingsProvider.select((value) => value.narrowLayout),
+    );
+    final showUpcomingDate = ref.watch(
+      scheduleDisplaySettingsProvider.select(
+        (value) => value.showUpcomingCourseDate,
+      ),
+    );
     return Column(
       children: [
         PageModule(
@@ -213,8 +222,16 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                           _GridDensityTile(),
                           _ScheduleVerticalScaleTile(),
                           _ScheduleNarrowLayoutTile(),
-                          _ScheduleMultiDayCountTile(),
-                          _ScheduleShowEmptyDaysTile(),
+                          SettingsSubpanel(
+                            enabled: layout == NarrowScheduleLayout.adaptive,
+                            child: const Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _ScheduleMultiDayCountTile(),
+                                _ScheduleShowEmptyDaysTile(),
+                              ],
+                            ),
+                          ),
                           _StrongCardGradientTile(),
                           if (Theme.of(context).platform ==
                                   TargetPlatform.android ||
@@ -224,10 +241,13 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                       ),
                       SettingsGroup(
                         title: l10n.navUpcoming,
-                        children: const [
-                          _UpcomingCourseDateTile(),
-                          _UpcomingDateDisplayTile(),
-                          _BackToTopPositionTile(),
+                        children: [
+                          const _UpcomingCourseDateTile(),
+                          SettingsSubpanel(
+                            expanded: showUpcomingDate,
+                            child: const _UpcomingDateDisplayTile(),
+                          ),
+                          const _BackToTopPositionTile(),
                         ],
                       ),
                     ],
@@ -255,52 +275,64 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                               ),
                             ),
                           ),
-                          SettingsChoiceTile(
-                            enabled: settings.enabled,
-                            title: Text(l10n.leadTimeTitle),
-                            subtitle: Text(
-                              l10n.leadTimeSubtitle(settings.leadMinutes),
-                            ),
-                            trailing: _SettingsDropdown<int>(
-                              value: _effectiveLeadMinutes(
-                                settings.leadMinutes,
-                              ),
-                              onChanged: settings.enabled
-                                  ? (value) {
-                                      if (value != null) {
-                                        applyReminderUpdate(
-                                          context,
-                                          ref,
-                                          () =>
-                                              notifier.updateLeadMinutes(value),
-                                        );
-                                      }
-                                    }
-                                  : null,
-                              items: ReminderSettings.leadMinuteOptions
-                                  .map(
-                                    (min) => DropdownMenuItem(
-                                      value: min,
-                                      child: Text(l10n.leadTimeOption(min)),
+                          SettingsSubpanel(
+                            expanded: settings.enabled,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                SettingsChoiceTile(
+                                  enabled: settings.enabled,
+                                  title: Text(l10n.leadTimeTitle),
+                                  subtitle: Text(
+                                    l10n.leadTimeSubtitle(settings.leadMinutes),
+                                  ),
+                                  trailing: _SettingsDropdown<int>(
+                                    value: _effectiveLeadMinutes(
+                                      settings.leadMinutes,
                                     ),
-                                  )
-                                  .toList(),
-                            ),
-                          ),
-                          PageModule(
-                            child: ListTile(
-                              enabled: settings.enabled,
-                              title: Text(l10n.classLeadCustomizeTemplates),
-                              subtitle: Text(
-                                l10n.classLeadCustomizeTemplatesSubtitle,
-                              ),
-                              trailing: const Icon(Icons.edit_outlined),
-                              onTap: settings.enabled
-                                  ? () => ClassLeadTemplateSheet.show(
-                                      context,
-                                      settings: settings,
-                                    )
-                                  : null,
+                                    onChanged: settings.enabled
+                                        ? (value) {
+                                            if (value != null) {
+                                              applyReminderUpdate(
+                                                context,
+                                                ref,
+                                                () => notifier
+                                                    .updateLeadMinutes(value),
+                                              );
+                                            }
+                                          }
+                                        : null,
+                                    items: ReminderSettings.leadMinuteOptions
+                                        .map(
+                                          (min) => DropdownMenuItem(
+                                            value: min,
+                                            child: Text(
+                                              l10n.leadTimeOption(min),
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                                  ),
+                                ),
+                                PageModule(
+                                  child: ListTile(
+                                    enabled: settings.enabled,
+                                    title: Text(
+                                      l10n.classLeadCustomizeTemplates,
+                                    ),
+                                    subtitle: Text(
+                                      l10n.classLeadCustomizeTemplatesSubtitle,
+                                    ),
+                                    trailing: const Icon(Icons.edit_outlined),
+                                    onTap: settings.enabled
+                                        ? () => ClassLeadTemplateSheet.show(
+                                            context,
+                                            settings: settings,
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -342,20 +374,23 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                               },
                             ),
                           ),
-                          PageModule(
-                            child: ListTile(
-                              enabled: settings.checkInReminderEnabled,
-                              title: Text(l10n.checkInCustomizeTemplates),
-                              subtitle: Text(
-                                l10n.checkInCustomizeTemplatesSubtitle,
+                          SettingsSubpanel(
+                            expanded: settings.checkInReminderEnabled,
+                            child: PageModule(
+                              child: ListTile(
+                                enabled: settings.checkInReminderEnabled,
+                                title: Text(l10n.checkInCustomizeTemplates),
+                                subtitle: Text(
+                                  l10n.checkInCustomizeTemplatesSubtitle,
+                                ),
+                                trailing: const Icon(Icons.edit_outlined),
+                                onTap: settings.checkInReminderEnabled
+                                    ? () => CheckInTemplateSheet.show(
+                                        context,
+                                        settings: settings,
+                                      )
+                                    : null,
                               ),
-                              trailing: const Icon(Icons.edit_outlined),
-                              onTap: settings.checkInReminderEnabled
-                                  ? () => CheckInTemplateSheet.show(
-                                      context,
-                                      settings: settings,
-                                    )
-                                  : null,
                             ),
                           ),
                         ],
@@ -376,52 +411,66 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                               ),
                             ),
                           ),
-                          PageModule(
-                            child: ListTile(
-                              enabled: settings.nextDaySummaryEnabled,
-                              title: Text(l10n.nextDaySummaryTimeTitle),
-                              subtitle: Text(
-                                l10n.nextDaySummaryTimeSubtitle(
-                                  settings.nextDaySummaryTimeLabel,
+                          SettingsSubpanel(
+                            expanded: settings.nextDaySummaryEnabled,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                PageModule(
+                                  child: ListTile(
+                                    enabled: settings.nextDaySummaryEnabled,
+                                    title: Text(l10n.nextDaySummaryTimeTitle),
+                                    subtitle: Text(
+                                      l10n.nextDaySummaryTimeSubtitle(
+                                        settings.nextDaySummaryTimeLabel,
+                                      ),
+                                    ),
+                                    trailing: const Icon(Icons.schedule),
+                                    onTap: settings.nextDaySummaryEnabled
+                                        ? () => _pickNextDaySummaryTime(
+                                            context,
+                                            ref,
+                                          )
+                                        : null,
+                                  ),
                                 ),
-                              ),
-                              trailing: const Icon(Icons.schedule),
-                              onTap: settings.nextDaySummaryEnabled
-                                  ? () => _pickNextDaySummaryTime(context, ref)
-                                  : null,
-                            ),
-                          ),
-                          PageModule(
-                            child: SwitchListTile(
-                              title: Text(l10n.nextDayRemindWhenNoClass),
-                              subtitle: Text(
-                                l10n.nextDayRemindWhenNoClassSubtitle,
-                              ),
-                              value: settings.nextDayRemindWhenNoClass,
-                              onChanged: settings.nextDaySummaryEnabled
-                                  ? (enabled) => applyReminderUpdate(
-                                      context,
-                                      ref,
-                                      () => notifier
-                                          .setNextDayRemindWhenNoClass(enabled),
-                                    )
-                                  : null,
-                            ),
-                          ),
-                          PageModule(
-                            child: ListTile(
-                              enabled: settings.nextDaySummaryEnabled,
-                              title: Text(l10n.nextDayCustomizeTemplates),
-                              subtitle: Text(
-                                l10n.nextDayCustomizeTemplatesSubtitle,
-                              ),
-                              trailing: const Icon(Icons.edit_outlined),
-                              onTap: settings.nextDaySummaryEnabled
-                                  ? () => NextDaySummaryTemplateSheet.show(
-                                      context,
-                                      settings: settings,
-                                    )
-                                  : null,
+                                PageModule(
+                                  child: SwitchListTile(
+                                    title: Text(l10n.nextDayRemindWhenNoClass),
+                                    subtitle: Text(
+                                      l10n.nextDayRemindWhenNoClassSubtitle,
+                                    ),
+                                    value: settings.nextDayRemindWhenNoClass,
+                                    onChanged: settings.nextDaySummaryEnabled
+                                        ? (enabled) => applyReminderUpdate(
+                                            context,
+                                            ref,
+                                            () => notifier
+                                                .setNextDayRemindWhenNoClass(
+                                                  enabled,
+                                                ),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                                PageModule(
+                                  child: ListTile(
+                                    enabled: settings.nextDaySummaryEnabled,
+                                    title: Text(l10n.nextDayCustomizeTemplates),
+                                    subtitle: Text(
+                                      l10n.nextDayCustomizeTemplatesSubtitle,
+                                    ),
+                                    trailing: const Icon(Icons.edit_outlined),
+                                    onTap: settings.nextDaySummaryEnabled
+                                        ? () =>
+                                              NextDaySummaryTemplateSheet.show(
+                                                context,
+                                                settings: settings,
+                                              )
+                                        : null,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -927,24 +976,30 @@ class _ScheduleVerticalScaleTile extends ConsumerWidget {
               onChanged: notifier.setFitToPage,
             ),
           ),
-          Semantics(
-            label: l10n.scheduleVerticalScaleTitle,
-            child: PageModule(
-              child: Slider(
-                key: const Key('schedule-vertical-scale-slider'),
-                min: ScheduleDisplaySettings.minVerticalScalePercent.toDouble(),
-                max: ScheduleDisplaySettings.maxVerticalScalePercent.toDouble(),
-                divisions:
-                    (ScheduleDisplaySettings.maxVerticalScalePercent -
-                        ScheduleDisplaySettings.minVerticalScalePercent) ~/
-                    ScheduleDisplaySettings.verticalScaleStep,
-                value: percent.toDouble(),
-                label: '$percent%',
-                semanticFormatterCallback: (value) => '${value.round()}%',
-                onChanged: fit
-                    ? null
-                    : (value) =>
-                          notifier.setVerticalScalePercent(value.round()),
+          SettingsSubpanel(
+            margin: EdgeInsets.zero,
+            enabled: !fit,
+            child: Semantics(
+              label: l10n.scheduleVerticalScaleTitle,
+              child: PageModule(
+                child: Slider(
+                  key: const Key('schedule-vertical-scale-slider'),
+                  min: ScheduleDisplaySettings.minVerticalScalePercent
+                      .toDouble(),
+                  max: ScheduleDisplaySettings.maxVerticalScalePercent
+                      .toDouble(),
+                  divisions:
+                      (ScheduleDisplaySettings.maxVerticalScalePercent -
+                          ScheduleDisplaySettings.minVerticalScalePercent) ~/
+                      ScheduleDisplaySettings.verticalScaleStep,
+                  value: percent.toDouble(),
+                  label: '$percent%',
+                  semanticFormatterCallback: (value) => '${value.round()}%',
+                  onChanged: fit
+                      ? null
+                      : (value) =>
+                            notifier.setVerticalScalePercent(value.round()),
+                ),
               ),
             ),
           ),

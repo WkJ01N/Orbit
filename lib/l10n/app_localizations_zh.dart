@@ -546,6 +546,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wemustLocalSection => '從本機檔案匯入（Excel / CSV）';
 
   @override
+  String get importParsingOptions => '解析選項與格式說明';
+
+  @override
+  String get importContextButton => '確認匯入設定';
+
+  @override
   String get wemustImportTitle => 'WeMUST 自動匯入課表';
 
   @override
@@ -1200,7 +1206,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get androidAutostartHint =>
-      'OriginOS / iQOO 請允許自啟動和背景高耗電，並在最近任務中鎖定 Orbit。';
+      '請在系統設定中允許自動啟動與不受限制的背景執行。若系統支援，請在最近任務中鎖定 Orbit。';
 
   @override
   String get debugTitle => '偵錯';
@@ -2490,7 +2496,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get androidOriginOsSettingsSubtitle =>
-      '請開啟自動啟動和背景高耗電、取消電池限制，並在最近任務中鎖定 Orbit。';
+      '請在系統設定中允許自動啟動並解除背景電池限制。若系統支援，請在最近任務中鎖定 Orbit。';
 
   @override
   String get androidOpenAutostartSettings => '開啟設定';
@@ -2500,7 +2506,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get androidForcedStopDetectedSubtitle =>
-      '最近任務清理器停止了 Orbit 並取消了鬧鐘。請完成下方 OriginOS 設定後重新執行一分鐘測試。';
+      '強制停止 Orbit 會取消已排定的鬧鐘。請檢查下方背景設定，再執行一分鐘測試。';
 
   @override
   String get androidReminderReliability => '提醒註冊狀態';
@@ -3167,6 +3173,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get wemustLocalSection => '从本地文件导入（Excel / CSV）';
 
   @override
+  String get importParsingOptions => '解析选项与格式说明';
+
+  @override
+  String get importContextButton => '确认导入上下文';
+
+  @override
   String get wemustImportTitle => 'WeMUST 自动导入课表';
 
   @override
@@ -3821,7 +3833,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get androidAutostartHint =>
-      'OriginOS / iQOO 请允许自启动和后台高耗电，并在最近任务中锁定 Orbit。';
+      '请在系统设置中允许自启动和后台无限制运行。若系统支持，请在最近任务中锁定 Orbit。';
 
   @override
   String get debugTitle => '调试';
@@ -5111,7 +5123,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get androidOriginOsSettingsSubtitle =>
-      '请开启自启动和后台高耗电、取消电池限制，并在最近任务中锁定 Orbit。';
+      '请在系统设置中允许自启动并解除后台电池限制。若系统支持，请在最近任务中锁定 Orbit。';
 
   @override
   String get androidOpenAutostartSettings => '打开设置';
@@ -5121,7 +5133,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get androidForcedStopDetectedSubtitle =>
-      '最近任务清理器停止了 Orbit 并取消了闹钟。请完成下方 OriginOS 设置后重新运行一分钟测试。';
+      '强制停止 Orbit 会取消已安排的闹钟。请检查下方后台设置，再运行一分钟测试。';
 
   @override
   String get androidReminderReliability => '提醒注册状态';
@@ -5788,6 +5800,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get wemustLocalSection => '從本機檔案匯入（Excel / CSV）';
 
   @override
+  String get importParsingOptions => '解析選項與格式說明';
+
+  @override
+  String get importContextButton => '確認匯入設定';
+
+  @override
   String get wemustImportTitle => 'WeMUST 自動匯入課表';
 
   @override
@@ -6442,7 +6460,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get androidAutostartHint =>
-      'OriginOS / iQOO 請允許自啟動和背景高耗電，並在最近任務中鎖定 Orbit。';
+      '請在系統設定中允許自動啟動與不受限制的背景執行。若系統支援，請在最近任務中鎖定 Orbit。';
 
   @override
   String get debugTitle => '偵錯';
@@ -7732,7 +7750,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get androidOriginOsSettingsSubtitle =>
-      '請開啟自動啟動和背景高耗電、取消電池限制，並在最近任務中鎖定 Orbit。';
+      '請在系統設定中允許自動啟動並解除背景電池限制。若系統支援，請在最近任務中鎖定 Orbit。';
 
   @override
   String get androidOpenAutostartSettings => '開啟設定';
@@ -7742,7 +7760,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get androidForcedStopDetectedSubtitle =>
-      '最近任務清理器停止了 Orbit 並取消了鬧鐘。請完成下方 OriginOS 設定後重新執行一分鐘測試。';
+      '強制停止 Orbit 會取消已排定的鬧鐘。請檢查下方背景設定，再執行一分鐘測試。';
 
   @override
   String get androidReminderReliability => '提醒註冊狀態';

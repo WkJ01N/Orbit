@@ -2,6 +2,7 @@ import 'package:orbit/core/widgets/reminder_template_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
+import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/providers/reminder_providers.dart';
@@ -112,24 +113,24 @@ class _ClassLeadTemplateSheetState
               _field(l10n.classLeadTitleLabel, _titleController),
               _field(l10n.classLeadBodyLabel, _bodyController),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  TextButton(
-                    onPressed: _saving ? null : _reset,
-                    child: Text(l10n.nextDayTemplateReset),
+              AdaptiveActionPair(
+                first: TextButton(
+                  onPressed: _saving ? null : _reset,
+                  child: Text(
+                    l10n.nextDayTemplateReset,
+                    textAlign: TextAlign.center,
                   ),
-                  const Spacer(),
-                  FilledButton(
-                    onPressed: _saving ? null : _save,
-                    child: _saving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Text(l10n.actionApply),
-                  ),
-                ],
+                ),
+                second: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(l10n.actionApply, textAlign: TextAlign.center),
+                ),
               ),
             ],
           ),

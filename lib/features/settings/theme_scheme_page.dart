@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_color_utilities/hct/hct.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/settings_choice_tile.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/reminder_providers.dart';
@@ -176,9 +177,6 @@ class ThemeSchemePage extends ConsumerWidget {
               PageModule(
                 child: SwitchListTile(
                   title: Text(l.themeMulticolor),
-                  subtitle: Text(
-                    value.enabled ? l.themeMulticolor : l.paletteSingle,
-                  ),
                   value: value.enabled,
                   onChanged: (v) => save(value.copyWith(enabled: v)),
                 ),
@@ -188,15 +186,23 @@ class ThemeSchemePage extends ConsumerWidget {
           SettingsGroup(
             title: l.themeMulticolor,
             children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: PageModule(
-                  child: DropdownButtonFormField<AppColorScheme>(
-                    initialValue: value.isCustom ? null : value.scheme,
+              SettingsChoiceTile(
+                title: Text(l.paletteScheme),
+                subtitle: value.isCustom
+                    ? null
+                    : Text(descriptions[value.scheme.index]),
+                trailing: SizedBox(
+                  width: 240,
+                  child: DropdownButton<AppColorScheme>(
+                    value: value.isCustom ? null : value.scheme,
                     key: ValueKey((value.scheme, value.isCustom)),
                     isExpanded: true,
-                    hint: Text(l.paletteCustom),
-                    decoration: InputDecoration(labelText: l.paletteScheme),
+                    underline: const SizedBox.shrink(),
+                    itemHeight: null,
+                    hint: Text(
+                      l.paletteCustom,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     onChanged: (scheme) {
                       if (scheme != null) {
                         save(value.copyWith(scheme: scheme, clearCustom: true));
@@ -223,7 +229,13 @@ class ThemeSchemePage extends ConsumerWidget {
                                   child: _Swatch(color: color, size: 16),
                                 ),
                               const SizedBox(width: 4),
-                              Expanded(child: Text(names[scheme.index])),
+                              Expanded(
+                                child: Text(
+                                  names[scheme.index],
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -231,16 +243,7 @@ class ThemeSchemePage extends ConsumerWidget {
                   ),
                 ),
               ),
-              if (!value.isCustom)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: PageModule(
-                    child: Text(
-                      descriptions[value.scheme.index],
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ),
+              const Divider(),
               for (var role = 0; role < 3; role++)
                 PageModule(
                   child: ListTile(

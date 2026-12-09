@@ -20,6 +20,7 @@ import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/import_providers.dart';
 import 'package:orbit/features/settings/reminder_course_picker.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
+import 'package:orbit/core/widgets/settings_subpanel.dart';
 
 class StrongReminderPage extends ConsumerStatefulWidget {
   const StrongReminderPage({
@@ -522,109 +523,121 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                     ),
                   ),
                 ),
-                if (_value.onlyFirstClass) ...[
-                  PageModule(
-                    child: DropdownButtonFormField<FirstClassMode>(
-                      isExpanded: true,
-                      initialValue: _value.firstClassMode,
-                      items: [
-                        for (final m in FirstClassMode.values)
-                          DropdownMenuItem(
-                            value: m,
-                            child: Text(
-                              m == FirstClassMode.firstPeriod
-                                  ? OrbitFeatureText.of(context).firstPeriod
-                                  : OrbitFeatureText.of(context).beforeTime,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: (m) {
-                        if (m != null) {
-                          setState(
-                            () => _value = _value.copyWith(firstClassMode: m),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                  PageModule(
-                    child: ListTile(
-                      title: Text(OrbitFeatureText.of(context).cutoff),
-                      trailing: Text(
-                        TimeOfDay(
-                          hour: _value.cutoffMinute ~/ 60,
-                          minute: _value.cutoffMinute % 60,
-                        ).format(context),
-                      ),
-                      onTap: () async {
-                        final time = await showTimePicker(
-                          context: context,
-                          initialTime: TimeOfDay(
-                            hour: _value.cutoffMinute ~/ 60,
-                            minute: _value.cutoffMinute % 60,
-                          ),
-                        );
-                        if (time != null && mounted) {
-                          setState(
-                            () => _value = _value.copyWith(
-                              cutoffMinute: time.hour * 60 + time.minute,
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                  if (_value.firstClassMode == FirstClassMode.firstPeriod)
-                    PageModule(
-                      child: DropdownButtonFormField<String>(
-                        isExpanded: true,
-                        initialValue:
-                            (ref
-                                        .watch(importConfigurationProvider)
-                                        .valueOrNull
-                                        ?.periodTimes ??
-                                    [])
-                                .any((p) => p.id == _value.periodTimePlanId)
-                            ? _value.periodTimePlanId
-                            : '',
-                        decoration: InputDecoration(
-                          labelText: OrbitFeatureText.of(context).plan,
+                SettingsSubpanel(
+                  expanded: _value.onlyFirstClass,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      PageModule(
+                        child: DropdownButtonFormField<FirstClassMode>(
+                          isExpanded: true,
+                          initialValue: _value.firstClassMode,
+                          items: [
+                            for (final m in FirstClassMode.values)
+                              DropdownMenuItem(
+                                value: m,
+                                child: Text(
+                                  m == FirstClassMode.firstPeriod
+                                      ? OrbitFeatureText.of(context).firstPeriod
+                                      : OrbitFeatureText.of(context).beforeTime,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (m) {
+                            if (m != null) {
+                              setState(
+                                () =>
+                                    _value = _value.copyWith(firstClassMode: m),
+                              );
+                            }
+                          },
                         ),
-                        items: [
-                          DropdownMenuItem(
-                            value: '',
-                            child: Text(OrbitFeatureText.of(context).automatic),
+                      ),
+                      PageModule(
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(OrbitFeatureText.of(context).cutoff),
+                          trailing: Text(
+                            TimeOfDay(
+                              hour: _value.cutoffMinute ~/ 60,
+                              minute: _value.cutoffMinute % 60,
+                            ).format(context),
                           ),
-                          for (final p
-                              in ref
-                                      .watch(importConfigurationProvider)
-                                      .valueOrNull
-                                      ?.periodTimes ??
-                                  [])
-                            DropdownMenuItem(
-                              value: p.id,
-                              child: Text(
-                                p.name,
-                                overflow: TextOverflow.ellipsis,
+                          onTap: () async {
+                            final time = await showTimePicker(
+                              context: context,
+                              initialTime: TimeOfDay(
+                                hour: _value.cutoffMinute ~/ 60,
+                                minute: _value.cutoffMinute % 60,
+                              ),
+                            );
+                            if (time != null && mounted) {
+                              setState(
+                                () => _value = _value.copyWith(
+                                  cutoffMinute: time.hour * 60 + time.minute,
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                      if (_value.firstClassMode == FirstClassMode.firstPeriod)
+                        PageModule(
+                          child: DropdownButtonFormField<String>(
+                            isExpanded: true,
+                            initialValue:
+                                (ref
+                                            .watch(importConfigurationProvider)
+                                            .valueOrNull
+                                            ?.periodTimes ??
+                                        [])
+                                    .any((p) => p.id == _value.periodTimePlanId)
+                                ? _value.periodTimePlanId
+                                : '',
+                            decoration: InputDecoration(
+                              labelText: OrbitFeatureText.of(context).plan,
+                            ),
+                            items: [
+                              DropdownMenuItem(
+                                value: '',
+                                child: Text(
+                                  OrbitFeatureText.of(context).automatic,
+                                ),
+                              ),
+                              for (final p
+                                  in ref
+                                          .watch(importConfigurationProvider)
+                                          .valueOrNull
+                                          ?.periodTimes ??
+                                      [])
+                                DropdownMenuItem(
+                                  value: p.id,
+                                  child: Text(
+                                    p.name,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (id) => setState(
+                              () => _value = _value.copyWith(
+                                periodTimePlanId: id,
+                                clearPeriodPlan: id == '',
                               ),
                             ),
-                        ],
-                        onChanged: (id) => setState(
-                          () => _value = _value.copyWith(
-                            periodTimePlanId: id,
-                            clearPeriodPlan: id == '',
                           ),
                         ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: PageModule(
+                          child: Text(OrbitFeatureText.of(context).firstHint),
+                        ),
                       ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: PageModule(
-                      child: Text(OrbitFeatureText.of(context).firstHint),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ],
               if (widget.showTargets) ...[
                 SettingsGroup(

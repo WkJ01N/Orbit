@@ -20,6 +20,8 @@ import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/import_providers.dart';
 import 'package:orbit/services/schedule_import_service.dart';
 
+part 'local_import_card.dart';
+
 class ImportPage extends ConsumerStatefulWidget {
   const ImportPage({super.key, this.showBackButton = false});
   final bool showBackButton;
@@ -201,6 +203,23 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);
     }
+  }
+
+  void _changeParsingOptions({String? encoding, String? delimiter}) {
+    _encoding = encoding ?? _encoding;
+    _delimiter = delimiter ?? _delimiter;
+    if (_sheets.isNotEmpty) {
+      unawaited(_redecode());
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _confirmContext(ImportConfiguration configuration) async {
+    final chosen = await chooseImportContext(context, configuration, _context);
+    if (chosen == null || !mounted) return;
+    _invalidate();
+    setState(() => _context = chosen);
   }
 
   Future<void> _parse() async {
@@ -483,246 +502,100 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                     const SizedBox(height: 8),
                     const WemustImportCard(),
                     const SizedBox(height: 16),
-                    PageModule(
-                      child: Text(
-                        l.wemustLocalSection,
-                        style: sectionTitleStyle,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    ExpansionTile(
-                      title: PageModule(child: Text(l.importFormatTitle)),
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: PageModule(child: Text(l.importHelp)),
-                        ),
-                      ],
-                    ),
-                    PageModule(
-                      child: FilledButton.icon(
-                        onPressed: _busy ? null : _pick,
-                        icon: const Icon(Icons.upload_file),
-                        label: Text(l.importPickTitle),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        PageModule(
-                          child: OutlinedButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    await Navigator.push<void>(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) =>
-                                            const ImportTemplatesPage(),
-                                      ),
-                                    );
-                                  },
-                            icon: const Icon(Icons.rule),
-                            label: Text(l.importTemplates),
-                          ),
-                        ),
-                        PageModule(
-                          child: OutlinedButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    await Navigator.push<void>(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => const ImportPlansPage(),
-                                      ),
-                                    );
-                                  },
-                            icon: const Icon(Icons.schedule),
-                            label: Text(l.importPlans),
-                          ),
-                        ),
-                        PageModule(
-                          child: OutlinedButton(
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    final chosen = await chooseImportContext(
-                                      context,
-                                      c,
-                                      _context,
-                                    );
-                                    if (chosen != null && mounted) {
-                                      _invalidate();
-                                      setState(() => _context = chosen);
-                                    }
-                                  },
-                            child: Text(l.importConfirmContext),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_context.confirmed)
-                      Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: PageModule(
-                          child: Text(
-                            '${_context.semester?.name ?? ''} · ${_context.periodTimes?.name ?? ''} · ${_context.defaultWeeks.join(',')}',
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 12),
-                    PageModule(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _encoding,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: l.importEncoding,
-                        ),
-                        items:
-                            {
-                                  'auto': l.importAuto,
-                                  'utf-8': 'UTF-8',
-                                  'gbk': 'GBK',
-                                  'gb18030': 'GB18030',
-                                }.entries
-                                .map(
-                                  (e) => DropdownMenuItem(
-                                    value: e.key,
-                                    child: Text(e.value),
-                                  ),
-                                )
-                                .toList(),
-                        onChanged: _busy
-                            ? null
-                            : (v) {
-                                _encoding = v!;
-                                if (_sheets.isNotEmpty) {
-                                  _redecode();
-                                } else {
-                                  setState(() {});
-                                }
-                              },
-                      ),
-                    ),
-                    PageModule(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _delimiter,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: l.importDelimiter,
-                        ),
-                        items:
-                            {
-                                  '': l.importAuto,
-                                  ',': l.importComma,
-                                  ';': l.importSemicolon,
-                                  '\t': l.importTab,
-                                }.entries
-                                .map(
-                                  (e) => DropdownMenuItem(
-                                    value: e.key,
-                                    child: Text(e.value),
-                                  ),
-                                )
-                                .toList(),
-                        onChanged: _busy
-                            ? null
-                            : (v) {
-                                _delimiter = v!;
-                                if (_sheets.isNotEmpty) {
-                                  _redecode();
-                                } else {
-                                  setState(() {});
-                                }
-                              },
-                      ),
+                    _LocalImportCard(
+                      busy: _busy,
+                      importContext: _context,
+                      encoding: _encoding,
+                      delimiter: _delimiter,
+                      onPick: _pick,
+                      onConfirmContext: () => _confirmContext(c),
+                      onEncodingChanged: (value) =>
+                          _changeParsingOptions(encoding: value),
+                      onDelimiterChanged: (value) =>
+                          _changeParsingOptions(delimiter: value),
                     ),
                     const SizedBox(height: 16),
 
-                    if (_busy) ...[
-                      const LinearProgressIndicator(),
-                      PageModule(
-                        child: TextButton(
-                          onPressed: _invalidate,
-                          child: Text(l.importCancelTask),
-                        ),
-                      ),
-                    ],
-                    for (final e in _fileErrors)
-                      PageModule(
-                        child: Text(
-                          e,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
+                    if (_busy || _fileErrors.isNotEmpty)
+                      _ImportStageCard(
+                        children: [
+                          if (_busy) ...[
+                            const LinearProgressIndicator(),
+                            Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: TextButton(
+                                onPressed: _invalidate,
+                                child: Text(l.importCancelTask),
+                              ),
+                            ),
+                          ],
+                          for (final error in _fileErrors)
+                            Text(
+                              error,
+                              style: TextStyle(color: theme.colorScheme.error),
+                            ),
+                        ],
                       ),
                     if (_sheets.isNotEmpty) ...[
-                      const SizedBox(height: 16),
                       PageModule(child: Text(l.importSelectSheet)),
+                      const SizedBox(height: 8),
+                      for (final s in _sheets) _sheetCard(s, c),
                     ],
-                    for (final s in _sheets) _sheetCard(s, c),
-                    if (_sheets.isNotEmpty)
-                      PageModule(
-                        child: FilledButton.icon(
-                          onPressed: _busy ? null : _parse,
-                          icon: const Icon(Icons.preview_outlined),
-                          label: Text(l.importPreview),
-                        ),
-                      ),
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: PageModule(
-                          child: Text(
-                            _error!,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
+                    if (_sheets.isNotEmpty || _error != null)
+                      _ImportStageCard(
+                        children: [
+                          if (_sheets.isNotEmpty)
+                            FilledButton.icon(
+                              onPressed: _busy ? null : _parse,
+                              icon: const Icon(Icons.preview_outlined),
+                              label: Text(
+                                l.importPreview,
+                                textAlign: TextAlign.center,
+                              ),
                             ),
-                          ),
-                        ),
+                          if (_error case final error?)
+                            Text(
+                              error,
+                              style: TextStyle(color: theme.colorScheme.error),
+                            ),
+                          if (_result case final result?) ...[
+                            const Divider(height: 1),
+                            Text(
+                              '${l.importValid}: ${result.sessions.length} · ${l.importDuplicates}: ${result.duplicates} · ${l.importErrors}: ${result.diagnostics.length}',
+                            ),
+                            for (final d in result.diagnostics.where(
+                              (d) => d.code == 'idConflict',
+                            ))
+                              Text(
+                                '${d.location}: ${importErrorMessage(l, d.code)} · ${d.detail}',
+                              ),
+                            if (result.diagnostics.isNotEmpty &&
+                                !result.hasFatal)
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                value: _skip,
+                                title: Text(l.importSkipErrors),
+                                subtitle: Text(l.importSkipDescription),
+                                onChanged: (v) =>
+                                    setState(() => _skip = v ?? false),
+                              ),
+                            FilledButton.icon(
+                              onPressed:
+                                  _busy ||
+                                      result.hasFatal ||
+                                      result.sessions.isEmpty ||
+                                      (result.diagnostics.isNotEmpty && !_skip)
+                                  ? null
+                                  : _confirm,
+                              icon: const Icon(Icons.save_alt),
+                              label: Text(
+                                l.importConfirm,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                    if (_result != null) ...[
-                      PageModule(
-                        child: Text(
-                          '${l.importValid}: ${_result!.sessions.length} · ${l.importDuplicates}: ${_result!.duplicates} · ${l.importErrors}: ${_result!.diagnostics.length}',
-                        ),
-                      ),
-                      for (final d in _result!.diagnostics.where(
-                        (d) => d.code == 'idConflict',
-                      ))
-                        PageModule(
-                          child: Text(
-                            '${d.location}: ${importErrorMessage(l, d.code)} · ${d.detail}',
-                          ),
-                        ),
-                      if (_result!.diagnostics.isNotEmpty && !_result!.hasFatal)
-                        PageModule(
-                          child: CheckboxListTile(
-                            value: _skip,
-                            title: Text(l.importSkipErrors),
-                            subtitle: Text(l.importSkipDescription),
-                            onChanged: (v) =>
-                                setState(() => _skip = v ?? false),
-                          ),
-                        ),
-                      PageModule(
-                        child: FilledButton.icon(
-                          onPressed:
-                              _busy ||
-                                  _result!.hasFatal ||
-                                  _result!.sessions.isEmpty ||
-                                  (_result!.diagnostics.isNotEmpty && !_skip)
-                              ? null
-                              : _confirm,
-                          icon: const Icon(Icons.save_alt),
-                          label: Text(l.importConfirm),
-                        ),
-                      ),
-                    ],
                     const SizedBox(height: 24),
                   ],
                 ),
@@ -744,6 +617,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     if (s.template != null) options[s.template!.id] = s.template!;
     return PageModule(
       child: Card(
+        margin: const EdgeInsets.only(bottom: 12),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Column(

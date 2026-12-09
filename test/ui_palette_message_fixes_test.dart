@@ -368,8 +368,11 @@ void main() {
           );
           await tester.pumpAndSettle();
           if (width < 480 || scale > 1.3) {
+            final dropdown = tester.getTopLeft(
+              find.byType(DropdownButton<int>),
+            );
             expect(
-              tester.getTopLeft(find.byType(DropdownButton<int>)).dy,
+              dropdown.dy,
               greaterThan(
                 tester
                     .getBottomLeft(
@@ -380,12 +383,54 @@ void main() {
                     .dy,
               ),
             );
+            expect(
+              dropdown.dx,
+              tester.getTopLeft(find.text('课程配色 / Course colors')).dx,
+            );
           }
           expect(tester.takeException(), isNull);
         },
       );
     }
   }
+
+  testWidgets('a disabled setting also disables its trailing action', (
+    tester,
+  ) async {
+    var calls = 0;
+    final enabled = ValueNotifier(false);
+    addTearDown(enabled.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 320,
+              child: ValueListenableBuilder(
+                valueListenable: enabled,
+                builder: (context, active, child) => SettingsChoiceTile(
+                  enabled: active,
+                  title: const Text('Choice'),
+                  trailing: child!,
+                ),
+                child: TextButton(
+                  onPressed: () => calls++,
+                  child: const Text('Change'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Change'), warnIfMissed: false);
+    expect(calls, 0);
+
+    enabled.value = true;
+    await tester.pump();
+    await tester.tap(find.text('Change'));
+    expect(calls, 1);
+  });
 
   for (final width in [320.0, 360.0, 1100.0]) {
     for (final locale in [

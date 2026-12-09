@@ -6,6 +6,7 @@ import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
+import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/features/session/deletion_feedback.dart';
 import 'package:orbit/features/settings/delete_ended_sessions_dialog.dart';
 import 'package:orbit/features/settings/debug_page.dart';
@@ -185,6 +186,7 @@ class SettingsDataSection extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: PageModule(child: Text(l10n.confirmClearTitle)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -194,19 +196,22 @@ class SettingsDataSection extends ConsumerWidget {
           ],
         ),
         actions: [
-          PageModule(
-            child: TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(l10n.actionCancel),
-            ),
-          ),
-          PageModule(
-            child: FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
+          AdaptiveActionPair.dialog(
+            first: PageModule(
+              child: TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(l10n.actionCancel, textAlign: TextAlign.center),
               ),
-              child: Text(l10n.actionClear),
+            ),
+            second: PageModule(
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError,
+                ),
+                child: Text(l10n.actionClear, textAlign: TextAlign.center),
+              ),
             ),
           ),
         ],

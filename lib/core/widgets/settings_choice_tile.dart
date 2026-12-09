@@ -24,32 +24,43 @@ class SettingsChoiceTile extends StatelessWidget {
         final stacked =
             constraints.maxWidth < 480 ||
             MediaQuery.textScalerOf(context).scale(14) > 18;
+        final control = enabled
+            ? trailing
+            : IgnorePointer(
+                child: ExcludeFocus(
+                  child: Semantics(enabled: false, child: trailing),
+                ),
+              );
         if (!stacked) {
           return ListTile(
             title: title,
             subtitle: subtitle,
-            trailing: trailing,
+            trailing: control,
             enabled: enabled,
-            onTap: onTap,
+            onTap: enabled ? onTap : null,
           );
         }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ListTile(
-              title: title,
-              subtitle: subtitle,
-              enabled: enabled,
-              onTap: onTap,
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: trailing,
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                minTileHeight: 0,
+                minVerticalPadding: 0,
+                title: title,
+                subtitle: subtitle,
+                enabled: enabled,
+                onTap: enabled ? onTap : null,
               ),
-            ),
-          ],
+              const SizedBox(height: 4),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: control,
+              ),
+            ],
+          ),
         );
       },
     ),

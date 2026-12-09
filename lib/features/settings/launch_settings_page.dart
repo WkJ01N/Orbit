@@ -11,6 +11,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/motion/launch_motion.dart';
 import 'package:orbit/core/routing/app_shell.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/adaptive_action_pair.dart';
+import 'package:orbit/core/widgets/settings_choice_tile.dart';
+import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
 import 'package:orbit/features/reminder/strong_badge.dart';
 import 'package:orbit/features/settings/avatar_crop_dialog.dart';
@@ -120,6 +123,76 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
     );
   });
 
+  Widget _brandOptions(LaunchSettings settings, LaunchText text) =>
+      SettingsSubpanel(
+        key: const Key('launch-brand-options'),
+        expanded: settings.brandEnabled,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  PageModule(
+                    key: const ValueKey('launch-icon'),
+                    child: LaunchIcon(path: settings.iconPath, size: 48),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: PageModule(
+                      key: const ValueKey('launch-setting-9'),
+                      child: Text(
+                        text.icon,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: AdaptiveActionPair(
+                first: PageModule(
+                  key: const ValueKey('launch-setting-10'),
+                  child: FilledButton.tonalIcon(
+                    onPressed: _busy ? null : _pick,
+                    icon: const Icon(Icons.image_outlined),
+                    label: Text(text.choose, textAlign: TextAlign.center),
+                  ),
+                ),
+                second: PageModule(
+                  key: const ValueKey('launch-setting-11'),
+                  child: OutlinedButton(
+                    onPressed: _busy || settings.iconPath == null
+                        ? null
+                        : () => _run(
+                            () => _save(settings.copyWith(clearIcon: true)),
+                          ),
+                    child: Text(text.restore, textAlign: TextAlign.center),
+                  ),
+                ),
+              ),
+            ),
+            PageModule(
+              key: const ValueKey('launch-setting-8'),
+              child: ListTile(
+                leading: const Icon(Icons.font_download_outlined),
+                title: Text(TypographyText(context).launch),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const FontPickerPage(launch: true),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final text = LaunchText(context);
@@ -142,6 +215,7 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
                   onChanged: (b) => _update((s) => s.copyWith(brandEnabled: b)),
                 ),
               ),
+              _brandOptions(settings, text),
               PageModule(
                 key: const ValueKey('launch-setting-2'),
                 child: Text(
@@ -149,27 +223,33 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              for (var i = 0; i < 4; i++)
-                PageModule(
-                  key: ValueKey('launch-page-$i'),
-                  child: SwitchListTile(
-                    title: Text(
-                      [
-                        l10n.navGrid,
-                        l10n.navUpcoming,
-                        l10n.navImport,
-                        l10n.navSettings,
-                      ][i],
-                    ),
-                    value: settings.pageEnabled[i],
-                    onChanged: (b) => _update((s) {
-                      final pages = [...s.pageEnabled];
-                      pages[i] = b;
-                      return s.copyWith(pageEnabled: pages);
-                    }),
-                  ),
+              SettingsSubpanel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < 4; i++)
+                      PageModule(
+                        key: ValueKey('launch-page-$i'),
+                        child: SwitchListTile(
+                          title: Text(
+                            [
+                              l10n.navGrid,
+                              l10n.navUpcoming,
+                              l10n.navImport,
+                              l10n.navSettings,
+                            ][i],
+                          ),
+                          value: settings.pageEnabled[i],
+                          onChanged: (b) => _update((s) {
+                            final pages = [...s.pageEnabled];
+                            pages[i] = b;
+                            return s.copyWith(pageEnabled: pages);
+                          }),
+                        ),
+                      ),
+                  ],
                 ),
-              const Divider(),
+              ),
               PageModule(
                 key: const ValueKey('launch-setting-3'),
                 child: Text(
@@ -193,12 +273,14 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
                   onChanged: (b) => _update((s) => s.copyWith(onResume: b)),
                 ),
               ),
-              PageModule(
+              SettingsChoiceTile(
                 key: const ValueKey('launch-setting-6'),
-                child: ListTile(
-                  title: Text(text.transition),
-                  trailing: DropdownButton<PageTransitionStyle>(
+                title: Text(text.transition),
+                trailing: SizedBox(
+                  width: 216,
+                  child: DropdownButton<PageTransitionStyle>(
                     value: settings.pageTransitionStyle,
+                    isExpanded: true,
                     items: [
                       DropdownMenuItem(
                         value: PageTransitionStyle.compact,
@@ -217,13 +299,18 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
                   ),
                 ),
               ),
-              if (settings.onPageSwitch)
-                PageModule(
+              SettingsSubpanel(
+                key: const Key('launch-transition-options'),
+                expanded: settings.onPageSwitch,
+                child: SettingsChoiceTile(
                   key: const ValueKey('launch-setting-7'),
-                  child: ListTile(
-                    title: Text(text.speed),
-                    trailing: DropdownButton<PageTransitionSpeed>(
+                  title: Text(text.speed),
+                  trailing: SizedBox(
+                    width: 216,
+                    child: DropdownButton<PageTransitionSpeed>(
                       value: settings.pageTransitionSpeed,
+                      isExpanded: true,
+                      itemHeight: null,
                       items: [
                         for (final speed in PageTransitionSpeed.values)
                           DropdownMenuItem(
@@ -234,6 +321,8 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
                                 text.standard,
                                 text.relaxed,
                               ][speed.index],
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                       ],
@@ -247,62 +336,8 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
                     ),
                   ),
                 ),
-              const Divider(),
-              PageModule(
-                key: const ValueKey('launch-setting-8'),
-                child: ListTile(
-                  leading: const Icon(Icons.font_download_outlined),
-                  title: Text(TypographyText(context).launch),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => const FontPickerPage(launch: true),
-                    ),
-                  ),
-                ),
-              ),
-              PageModule(
-                key: const ValueKey('launch-icon'),
-                child: Center(child: LaunchIcon(path: settings.iconPath)),
               ),
               const SizedBox(height: 16),
-              PageModule(
-                key: const ValueKey('launch-setting-9'),
-                child: Text(
-                  text.icon,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              const SizedBox(height: 4),
-              PageModule(child: Text(text.iconHint)),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                children: [
-                  PageModule(
-                    key: const ValueKey('launch-setting-10'),
-                    child: FilledButton.tonalIcon(
-                      onPressed: _busy ? null : _pick,
-                      icon: const Icon(Icons.image_outlined),
-                      label: Text(text.choose),
-                    ),
-                  ),
-                  PageModule(
-                    key: const ValueKey('launch-setting-11'),
-                    child: TextButton(
-                      onPressed: _busy || settings.iconPath == null
-                          ? null
-                          : () => _run(
-                              () => _save(settings.copyWith(clearIcon: true)),
-                            ),
-                      child: Text(text.restore),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 28),
               PageModule(
                 key: const ValueKey('launch-setting-12'),
                 child: Text(

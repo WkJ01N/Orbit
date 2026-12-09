@@ -1156,6 +1156,18 @@ abstract class AppLocalizations {
   /// **'Import from local files (Excel / CSV)'**
   String get wemustLocalSection;
 
+  /// No description provided for @importParsingOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Parsing options and file format'**
+  String get importParsingOptions;
+
+  /// No description provided for @importContextButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm import settings'**
+  String get importContextButton;
+
   /// No description provided for @wemustImportTitle.
   ///
   /// In en, this message translates to:
@@ -2314,7 +2326,7 @@ abstract class AppLocalizations {
   /// No description provided for @androidAutostartHint.
   ///
   /// In en, this message translates to:
-  /// **'On OriginOS / iQOO, allow autostart and unrestricted background activity, then lock Orbit in recents.'**
+  /// **'Allow autostart and unrestricted background activity in system settings. If available, lock Orbit in Recents.'**
   String get androidAutostartHint;
 
   /// No description provided for @debugTitle.
@@ -4673,7 +4685,7 @@ abstract class AppLocalizations {
   /// No description provided for @androidOriginOsSettingsSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Enable autostart and background high power usage, remove battery restrictions, then lock Orbit in Recents.'**
+  /// **'In system settings, allow autostart and remove background battery restrictions. If available, lock Orbit in Recents.'**
   String get androidOriginOsSettingsSubtitle;
 
   /// No description provided for @androidOpenAutostartSettings.
@@ -4691,7 +4703,7 @@ abstract class AppLocalizations {
   /// No description provided for @androidForcedStopDetectedSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'The recent-app cleaner stopped Orbit and canceled its alarms. Complete the OriginOS settings below, then run the one-minute test again.'**
+  /// **'Force-stopping Orbit cancels its scheduled alarms. Check the background settings below, then run the one-minute test again.'**
   String get androidForcedStopDetectedSubtitle;
 
   /// No description provided for @androidReminderReliability.

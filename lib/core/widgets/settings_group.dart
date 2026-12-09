@@ -13,6 +13,7 @@ class SettingsGroup extends StatelessWidget {
   final String title;
   final List<Widget> children;
   final double horizontalMargin;
+
   ShapeBorder _contentClip(BuildContext context) {
     final shape =
         Theme.of(context).cardTheme.shape ??
@@ -22,47 +23,53 @@ class SettingsGroup extends StatelessWidget {
         : shape;
   }
 
+  Widget _divider(BuildContext context, Divider divider) => PageModule(
+    child: Divider(
+      key: divider.key,
+      height: divider.height ?? 1,
+      thickness: divider.thickness,
+      indent: divider.indent ?? 16,
+      endIndent: divider.endIndent ?? divider.indent ?? 16,
+      color:
+          divider.color ??
+          Theme.of(context).colorScheme.outlineVariant.withValues(alpha: .7),
+      radius: divider.radius,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
+    padding: EdgeInsets.fromLTRB(horizontalMargin, 0, horizontalMargin, 16),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: horizontalMargin),
-          child: PageModule(child: SectionHeader(title: title)),
-        ),
-        Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: horizontalMargin,
-            vertical: 4,
-          ),
-          child: Stack(
-            children: [
-              const Positioned.fill(
-                child: PageModule(
-                  surface: true,
-                  child: Card(
-                    margin: EdgeInsets.zero,
-                    clipBehavior: Clip.antiAlias,
-                    child: SizedBox.expand(),
-                  ),
+        PageModule(child: SectionHeader(title: title)),
+        const SizedBox(height: 4),
+        Stack(
+          children: [
+            const Positioned.fill(
+              child: PageModule(
+                surface: true,
+                child: Card(
+                  margin: EdgeInsets.zero,
+                  clipBehavior: Clip.antiAlias,
+                  child: SizedBox.expand(),
                 ),
               ),
-              Material(
-                type: MaterialType.transparency,
-                shape: _contentClip(context),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final child in children)
-                      if (child is Divider) PageModule(child: child) else child,
-                  ],
-                ),
+            ),
+            Material(
+              type: MaterialType.transparency,
+              shape: _contentClip(context),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final child in children)
+                    child is Divider ? _divider(context, child) : child,
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ],
     ),
