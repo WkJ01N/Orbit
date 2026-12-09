@@ -2,15 +2,12 @@ import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/features/statistics/semester_management_page.dart';
 import 'package:orbit/models/v162_text.dart';
-import 'package:orbit/services/semester_service.dart';
-import 'package:orbit/providers/import_providers.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:orbit/providers/statistics_providers.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:orbit/models/statistics.dart';
 import 'package:orbit/models/statistics_text.dart';
 import 'package:orbit/providers/app_providers.dart';
 
@@ -26,67 +23,31 @@ class _StatisticsLifecycleHostState
     extends ConsumerState<StatisticsLifecycleHost>
     with WidgetsBindingObserver {
   Timer? _timer;
-  StreamSubscription<void>? _subscription;
-  bool _running = false;
-  bool _pending = false;
-  bool _activity = false;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _subscription = ref
-        .read(appDatabaseProvider)
-        .syncChanges
-        .listen(
-          (_) => unawaited(
-            _refresh(
-              activity:
-                  WidgetsBinding.instance.lifecycleState ==
-                  AppLifecycleState.resumed,
-            ),
-          ),
-        );
     _timer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        unawaited(_refresh(activity: true));
+        _recordActivity();
       }
     });
-    unawaited(_refresh(activity: true));
+    _recordActivity();
   }
 
-  Future<void> _refresh({bool activity = false}) async {
-    _activity |= activity;
-    if (_running) {
-      _pending = true;
-      return;
-    }
-    _running = true;
-    try {
-      do {
-        _pending = false;
-        final record = _activity;
-        _activity = false;
-        await ref
-            .read(appDatabaseProvider)
-            .refreshStatistics(recordActivity: record);
-      } while (_pending && mounted);
-    } catch (error) {
-      debugPrint('Statistics refresh failed: $error');
-    } finally {
-      _running = false;
-    }
-  }
+  void _recordActivity() => unawaited(
+    ref.read(statisticsSnapshotProvider.notifier).refresh(recordActivity: true),
+  );
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_refresh(activity: true));
+    if (state == AppLifecycleState.resumed) _recordActivity();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
-    unawaited(_subscription?.cancel());
     super.dispose();
   }
 
@@ -101,82 +62,25 @@ class StatisticsPage extends ConsumerStatefulWidget {
 }
 
 class _StatisticsPageState extends ConsumerState<StatisticsPage> {
-  String _selection = 'current';
-  SemesterService _semesters = SemesterService();
-  StreamSubscription<void>? _subscription;
-  late Future<OrbitStatistics> _data = _load();
-  Future<OrbitStatistics> _load() async {
-    final db = ref.read(appDatabaseProvider);
-    await db.refreshStatistics();
-    final records = await db.statisticsRecords();
-    final config = await ref.read(importConfigurationProvider.future);
-    _semesters = SemesterService(
-      plans: config.semesters,
-      records: records,
-      sessions: await db.getAllSessions(),
-    );
-    _semesters.current(DateTime.now());
-    return OrbitStatistics(
-      records: [
-        for (final r in records)
-          if (r['kind'] == 'course' || r['kind'] == 'exam')
-            {
-              ...r,
-              'semester':
-                  _semesters
-                      .resolve(
-                        name: r['semester'] as String? ?? '',
-                        id: r['semesterId'] as String?,
-                        at: SemesterService.recordDate(r),
-                      )
-                      ?.name ??
-                  r['semester'],
-            }
-          else
-            r,
-      ],
-    );
-  }
-
   @override
   void initState() {
     super.initState();
-    unawaited(
-      SharedPreferences.getInstance().then((p) {
-        if (mounted) {
-          setState(
-            () =>
-                _selection = p.getString('statistics_semester_v1') ?? 'current',
-          );
-        }
-      }),
-    );
-    _subscription = ref.read(appDatabaseProvider).syncChanges.listen((_) {
-      if (mounted) {
-        setState(() {
-          _data = _load();
-        });
-      }
-    });
+    if (!ref.read(statisticsSnapshotProvider).isLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_refresh());
+      });
+    }
   }
 
-  @override
-  void dispose() {
-    unawaited(_subscription?.cancel());
-    super.dispose();
-  }
+  Future<void> _refresh({bool reconcile = false}) => ref
+      .read(statisticsSnapshotProvider.notifier)
+      .refresh(reconcile: reconcile);
 
   @override
   Widget build(BuildContext context) {
     final t = StatisticsText.of(context);
     final v = V162Text.of(context);
-    ref.listen(importConfigurationProvider, (_, next) {
-      if (next.hasValue) {
-        setState(() {
-          _data = _load();
-        });
-      }
-    });
+    final snapshot = ref.watch(statisticsSnapshotProvider);
     return BackgroundScaffold(
       appBar: AppBar(
         title: PageModule(child: Text(t.title)),
@@ -192,20 +96,16 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                     builder: (_) => const SemesterManagementPage(),
                   ),
                 );
-                if (mounted) {
-                  setState(() {
-                    _data = _load();
-                  });
-                }
+                if (mounted) await _refresh();
               },
             ),
           ),
         ],
       ),
-      body: FutureBuilder<OrbitStatistics>(
-        future: _data,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
+      body: Builder(
+        builder: (context) {
+          final data = snapshot.valueOrNull;
+          if (data == null && snapshot.hasError) {
             return Center(
               child: PageModule(
                 child: Column(
@@ -215,7 +115,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                     const SizedBox(height: 12),
                     FilledButton.tonal(
                       style: AppTheme.tonalButtonStyle(context),
-                      onPressed: () => setState(() => _data = _load()),
+                      onPressed: () => _refresh(reconcile: true),
                       child: Text(t.retry),
                     ),
                   ],
@@ -223,32 +123,10 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
               ),
             );
           }
-          final all = snapshot.data;
-          if (all == null) {
+          if (data == null) {
             return const Center(child: CircularProgressIndicator());
           }
-          final chosen = _selection == 'current'
-              ? _semesters.current(DateTime.now()).id
-              : _selection;
-          final info = _semesters.semesters
-              .where((s) => s.id == chosen)
-              .firstOrNull;
-          final s = _selection == 'all'
-              ? all
-              : OrbitStatistics(
-                  records: all.records.where((r) {
-                    if (r['kind'] == 'profile') return true;
-                    if (r['kind'] == 'course' || r['kind'] == 'exam') {
-                      return _semesters.recordSemester(r) == chosen ||
-                          chosen == 'unknown' &&
-                              _semesters.recordSemester(r) == null;
-                    }
-                    final date = DateTime.tryParse(
-                      '${r[r['kind'] == 'day' ? 'date' : 'completedAt']}',
-                    )?.toLocal();
-                    return date != null && info != null && info.contains(date);
-                  }).toList(),
-                );
+          final s = data.totals;
           final learned = s.learnedCourses;
           Widget metric(String label, String value) => PageModule(
             child: Card(
@@ -273,16 +151,8 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
             children: [
               PageModule(
                 child: DropdownButtonFormField<String>(
-                  key: ValueKey(_selection),
-                  initialValue:
-                      [
-                        'current',
-                        'all',
-                        'unknown',
-                        ..._semesters.semesters.map((s) => s.id),
-                      ].contains(_selection)
-                      ? _selection
-                      : 'current',
+                  key: ValueKey(data.selection),
+                  initialValue: data.selection,
                   isExpanded: true,
                   decoration: InputDecoration(
                     labelText: v.semester,
@@ -294,11 +164,11 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                     DropdownMenuItem(
                       value: 'current',
                       child: Text(
-                        '${v.currentSemester} · ${_semesters.current(DateTime.now()).name}',
+                        '${v.currentSemester} · ${data.currentSemester.name}',
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    for (final item in _semesters.semesters)
+                    for (final item in data.options)
                       DropdownMenuItem(
                         value: item.id,
                         child: Text(item.name, overflow: TextOverflow.ellipsis),
@@ -310,12 +180,9 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                   ],
                   onChanged: (value) {
                     if (value == null) return;
-                    setState(() => _selection = value);
-                    unawaited(
-                      SharedPreferences.getInstance().then(
-                        (p) => p.setString('statistics_semester_v1', value),
-                      ),
-                    );
+                    ref
+                        .read(statisticsSnapshotProvider.notifier)
+                        .selectSemester(value);
                   },
                 ),
               ),
@@ -325,27 +192,23 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                 child: Card(
                   child: ListTile(
                     title: Text("${t.firstUsed} · ${v.lifetime}"),
-                    subtitle: Text(all.firstUsedDate ?? '—'),
+                    subtitle: Text(data.firstUsedDate ?? '—'),
                     trailing: const Icon(Icons.edit_calendar_outlined),
                     onTap: () async {
                       final today = DateTime.now();
                       final initial =
-                          DateTime.tryParse(all.firstUsedDate ?? '') ?? today;
+                          DateTime.tryParse(data.firstUsedDate ?? '') ?? today;
                       final date = await showDatePicker(
                         context: context,
                         initialDate: initial.isAfter(today) ? today : initial,
                         firstDate: DateTime(1970),
                         lastDate: today,
                       );
-                      if (date != null) {
+                      if (date != null && mounted) {
                         await ref
                             .read(appDatabaseProvider)
                             .setFirstUsedDate(date);
-                        if (mounted) {
-                          setState(() {
-                            _data = _load();
-                          });
-                        }
+                        if (mounted) await _refresh();
                       }
                     },
                   ),
@@ -385,9 +248,10 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                         MaterialPageRoute(
                           builder: (_) => FinishedCoursesPage(
                             courses: learned,
-                            scope: _selection == 'all'
+                            scope: data.selection == 'all'
                                 ? v.allSemesters
-                                : info?.name ?? v.unknownSemester,
+                                : data.selectedSemester?.name ??
+                                      v.unknownSemester,
                           ),
                         ),
                       ),

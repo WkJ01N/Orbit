@@ -385,26 +385,18 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          if (width < 480 || scale > 1.3) {
-            final dropdown = tester.getTopLeft(
-              find.byType(DropdownButton<int>),
-            );
-            expect(
-              dropdown.dy,
-              greaterThan(
-                tester
-                    .getBottomLeft(
-                      find.text(
-                        'Choose unified colors or automatic course colors. 选择统一颜色或自动课程分色。',
-                      ),
-                    )
-                    .dy,
-              ),
-            );
-            expect(
-              dropdown.dx,
-              tester.getTopLeft(find.text('课程配色 / Course colors')).dx,
-            );
+          final dropdown = tester.getRect(find.byType(DropdownButton<int>));
+          final subtitle = tester.getRect(
+            find.text(
+              'Choose unified colors or automatic course colors. 选择统一颜色或自动课程分色。',
+            ),
+          );
+          if (width == 320 || scale > 1.3) {
+            expect(dropdown.top, greaterThan(subtitle.bottom));
+            expect(dropdown.left, subtitle.left);
+          } else {
+            expect(dropdown.left, greaterThan(subtitle.right));
+            expect(dropdown.top, lessThan(subtitle.bottom));
           }
           expect(tester.takeException(), isNull);
         },

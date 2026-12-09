@@ -1320,5 +1320,7 @@
   "upcomingPullRefreshOnly": "Refresh page only",
   "upcomingPullRefreshAndSync": "Refresh and sync",
   "upcomingPullRefreshSaved": "You can change this anytime in Settings.",
-  "upcomingPullRefreshSaveFailed": "Couldn’t save the pull-to-refresh preference."
+  "upcomingPullRefreshSaveFailed": "Couldn’t save the pull-to-refresh preference.",
+  "wemustHideStudentIdentity": "Hide personal information",
+  "wemustShowStudentIdentity": "Show personal information"
 }

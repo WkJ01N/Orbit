@@ -977,5 +977,7 @@
   "upcomingPullRefreshOnly": "僅重新整理頁面",
   "upcomingPullRefreshAndSync": "重新整理頁面並同步",
   "upcomingPullRefreshSaved": "日後可隨時在設定中變更。",
-  "upcomingPullRefreshSaveFailed": "無法儲存下拉重新整理偏好。"
+  "upcomingPullRefreshSaveFailed": "無法儲存下拉重新整理偏好。",
+  "wemustHideStudentIdentity": "隱藏個人資料",
+  "wemustShowStudentIdentity": "顯示個人資料"
 }

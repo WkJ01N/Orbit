@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/adaptive_action_pair.dart';
+import 'package:orbit/core/widgets/settings_choice_tile.dart';
+import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/widgets/step_confirm_dialog.dart';
 import 'package:orbit/features/settings/check_in_template_sheet.dart';
 import 'package:orbit/features/settings/class_lead_template_sheet.dart';
@@ -60,6 +63,59 @@ void _expectAlignedActions(WidgetTester tester, {required bool stacked}) {
 }
 
 void main() {
+  for (final (width, scale, stacked) in [
+    (320.0, 1.0, true),
+    (360.0, 1.0, false),
+    (400.0, 1.0, false),
+    (440.0, 1.0, false),
+    (440.0, 1.6, true),
+  ]) {
+    testWidgets('settings choice at ${width.toInt()}dp and $scale text scale', (
+      tester,
+    ) async {
+      const subtitle = 'Choose a color for each course automatically.';
+      const option = 'Use the automatic course color palette';
+      await _pumpHost(
+        tester,
+        size: Size(width, 800),
+        scale: scale,
+        builder: (_) => SettingsGroup(
+          title: 'Display',
+          children: [
+            SettingsChoiceTile(
+              title: const Text('Course colors'),
+              subtitle: const Text(subtitle),
+              trailing: SettingsDropdown<int>(
+                value: 0,
+                items: const [DropdownMenuItem(value: 0, child: Text(option))],
+                onChanged: (_) {},
+              ),
+            ),
+          ],
+        ),
+      );
+
+      final description = tester.getRect(find.text(subtitle));
+      final dropdown = find.byType(DropdownButton<int>);
+      final control = tester.getRect(dropdown);
+      final rowWidth = tester.getSize(find.byType(SettingsChoiceTile)).width;
+      if (stacked) {
+        expect(control.left, closeTo(description.left, .01));
+        expect(control.top, greaterThan(description.bottom));
+      } else {
+        expect(control.left, greaterThan(description.right));
+        expect(control.top, lessThan(description.bottom));
+        expect(control.width, lessThanOrEqualTo(rowWidth * .44 + .01));
+      }
+      final label = tester.renderObject<RenderParagraph>(find.text(option));
+      expect(label.overflow, TextOverflow.ellipsis);
+      expect(label.maxLines, 1);
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final (width, scale) in [(320.0, 2.0), (900.0, 1.0)]) {
     testWidgets('reminder template actions align at ${width.toInt()}dp', (
       tester,

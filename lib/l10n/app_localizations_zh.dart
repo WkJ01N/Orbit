@@ -2709,6 +2709,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get upcomingPullRefreshSaveFailed => '無法儲存下拉重新整理偏好。';
+
+  @override
+  String get wemustHideStudentIdentity => '隱藏個人資料';
+
+  @override
+  String get wemustShowStudentIdentity => '顯示個人資料';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -5415,6 +5421,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get upcomingPullRefreshSaveFailed => '无法保存下拉刷新偏好。';
+
+  @override
+  String get wemustHideStudentIdentity => '隐藏个人信息';
+
+  @override
+  String get wemustShowStudentIdentity => '显示个人信息';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -8122,4 +8134,10 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get upcomingPullRefreshSaveFailed => '無法儲存下拉重新整理偏好。';
+
+  @override
+  String get wemustHideStudentIdentity => '隱藏個人資料';
+
+  @override
+  String get wemustShowStudentIdentity => '顯示個人資料';
 }

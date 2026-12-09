@@ -631,6 +631,19 @@ void main() {
   ) async {
     final notifier = _FakeWemustNotifier();
     await _pump(tester, notifier, size: const Size(1100, 900));
+    final card = find.descendant(
+      of: find.byType(WemustImportCard),
+      matching: find.byType(Card),
+    );
+    expect(tester.widget<Card>(card).clipBehavior, Clip.antiAlias);
+    final material = tester.widget<Material>(
+      find.descendant(of: card, matching: find.byType(Material)).first,
+    );
+    expect(material.clipBehavior, Clip.antiAlias);
+    expect(
+      (material.shape! as RoundedRectangleBorder).borderRadius,
+      BorderRadius.circular(16),
+    );
     final interval = _control('interval');
     final wifi = _control('wifi-only');
     expect(interval, findsNothing);
@@ -682,11 +695,64 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('identity visibility survives a reload and can be restored', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      WemustSyncSettings.storageKey: '{}',
+    });
+    final notifier = _FakeWemustNotifier();
+    final container = await _pump(
+      tester,
+      notifier,
+      size: const Size(320, 640),
+      textScale: 1.4,
+    );
+    final toggle = _control('privacy-toggle');
+    final name = find.text(_studentName);
+    final number = find.textContaining(_studentNo);
+    final checked = find.textContaining(_l10n.wemustLastChecked(''));
+    expect(notifier.settings.hideStudentIdentity, isFalse);
+    expect(name, findsOneWidget);
+    expect(number, findsOneWidget);
+    expect(find.byTooltip(_l10n.wemustHideStudentIdentity), findsOneWidget);
+
+    await _tap(tester, toggle);
+    expect(name, findsNothing);
+    expect(number, findsNothing);
+    expect(checked, findsOneWidget);
+    expect(find.text(_l10n.wemustAccount), findsOneWidget);
+    expect(find.byTooltip(_l10n.wemustShowStudentIdentity), findsOneWidget);
+    expect(
+      (await SettingsService().loadWemustSyncSettings()).hideStudentIdentity,
+      isTrue,
+    );
+
+    container.invalidate(wemustSyncProvider);
+    await tester.pumpAndSettle();
+    expect(name, findsNothing);
+    expect(number, findsNothing);
+    expect(checked, findsOneWidget);
+    await _tap(tester, toggle);
+    expect(name, findsOneWidget);
+    expect(number, findsOneWidget);
+    expect(
+      (await SettingsService().loadWemustSyncSettings()).hideStudentIdentity,
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('authentication pause exposes a prefilled sign-in dialog', (
     tester,
   ) async {
+    await SettingsService().saveWemustSyncSettings(
+      const WemustSyncSettings(hideStudentIdentity: true),
+    );
     final notifier = _FakeWemustNotifier(pauseReason: 'account_locked');
     await _pump(tester, notifier);
+    expect(find.text(_studentName), findsNothing);
+    expect(find.textContaining(_studentNo), findsNothing);
     expect(find.text(_l10n.wemustReconnectRequired), findsOneWidget);
     expect(find.text(_l10n.wemustAccountLocked), findsOneWidget);
     await _tap(tester, _control('relogin'));

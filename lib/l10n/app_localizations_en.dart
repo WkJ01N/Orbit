@@ -2844,4 +2844,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get upcomingPullRefreshSaveFailed =>
       'Couldn’t save the pull-to-refresh preference.';
+
+  @override
+  String get wemustHideStudentIdentity => 'Hide personal information';
+
+  @override
+  String get wemustShowStudentIdentity => 'Show personal information';
 }

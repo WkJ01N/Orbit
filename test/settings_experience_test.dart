@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/section_header.dart';
 import 'package:orbit/features/settings/debug_page.dart';
+import 'package:orbit/features/settings/settings_appearance_section.dart';
 import 'package:orbit/features/settings/settings_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/reminder_settings.dart';
@@ -23,6 +25,54 @@ class _FixedReminderSettingsNotifier extends ReminderSettingsNotifier {
 }
 
 void main() {
+  testWidgets('custom theme color opens from a swatch-sized control', (
+    tester,
+  ) async {
+    const color = Color(0xFF295181);
+    SharedPreferences.setMockInitialValues({'theme_color': color.toARGB32()});
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: SettingsAppearanceSection()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final button = find.widgetWithIcon(IconButton, Icons.colorize);
+    final surface = find.descendant(
+      of: button,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Material && widget.shape is CircleBorder,
+      ),
+    );
+    expect(find.byTooltip('Custom'), findsOneWidget);
+    expect(find.text('Custom'), findsNothing);
+    expect(tester.getSize(button), const Size.square(48));
+    expect(tester.getSize(surface), const Size.square(36));
+    expect(tester.widget<Material>(surface).color, color);
+    final wrap = find.ancestor(of: button, matching: find.byType(Wrap)).first;
+    expect(
+      tester.widget<Wrap>(wrap).crossAxisAlignment,
+      WrapCrossAlignment.center,
+    );
+
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Custom color'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('设置按四个分类切换且不混杂内容', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.binding.setSurfaceSize(const Size(320, 800));

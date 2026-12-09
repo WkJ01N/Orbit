@@ -521,6 +521,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       final next = WemustSyncSettings(
         autoUpdateInterval: current.settings.autoUpdateInterval,
         wifiOnly: current.settings.wifiOnly,
+        hideStudentIdentity: current.settings.hideStudentIdentity,
         moodleSyncEnabled: current.settings.moodleSyncEnabled,
         shiftMidnightDeadlines: current.settings.shiftMidnightDeadlines,
       );

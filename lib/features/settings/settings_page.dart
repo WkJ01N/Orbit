@@ -157,7 +157,7 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                           SettingsChoiceTile(
                             title: Text(l10n.languageTitle),
                             subtitle: Text(l10n.languageSubtitle),
-                            trailing: _SettingsDropdown<Locale>(
+                            trailing: SettingsDropdown<Locale>(
                               value: _matchingLocale(currentLocale),
                               onChanged: (locale) async {
                                 if (locale == null) {
@@ -285,7 +285,7 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                                   subtitle: Text(
                                     l10n.leadTimeSubtitle(settings.leadMinutes),
                                   ),
-                                  trailing: _SettingsDropdown<int>(
+                                  trailing: SettingsDropdown<int>(
                                     value: _effectiveLeadMinutes(
                                       settings.leadMinutes,
                                     ),
@@ -586,36 +586,6 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
   }
 }
 
-class _SettingsDropdown<T> extends StatelessWidget {
-  const _SettingsDropdown({
-    required this.value,
-    required this.onChanged,
-    required this.items,
-    this.hint,
-  });
-
-  final T? value;
-  final ValueChanged<T?>? onChanged;
-  final List<DropdownMenuItem<T>> items;
-  final Widget? hint;
-
-  @override
-  Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width < 360 ? 132.0 : 156.0;
-    return SizedBox(
-      width: width,
-      child: DropdownButton<T>(
-        value: value,
-        hint: hint,
-        isExpanded: true,
-        underline: const SizedBox.shrink(),
-        onChanged: onChanged,
-        items: items,
-      ),
-    );
-  }
-}
-
 class _SettingsCategoryTabs extends ConsumerWidget {
   const _SettingsCategoryTabs({
     required this.selectedIndex,
@@ -834,7 +804,7 @@ class _GridDefaultWeekTile extends ConsumerWidget {
     return SettingsChoiceTile(
       title: Text(l10n.gridDefaultWeekTitle),
       subtitle: Text(l10n.gridDefaultWeekSubtitle),
-      trailing: _SettingsDropdown<GridDefaultWeekMode>(
+      trailing: SettingsDropdown<GridDefaultWeekMode>(
         value: mode,
         onChanged: (value) {
           if (value != null) {
@@ -866,7 +836,7 @@ class _WeekStartDayTile extends ConsumerWidget {
     return SettingsChoiceTile(
       title: Text(l10n.weekStartDayTitle),
       subtitle: Text(l10n.weekStartDaySubtitle),
-      trailing: _SettingsDropdown<int>(
+      trailing: SettingsDropdown<int>(
         value: startDay,
         onChanged: (value) {
           if (value != null) {
@@ -907,7 +877,7 @@ class _GridDensityTile extends ConsumerWidget {
     return SettingsChoiceTile(
       title: Text(l10n.gridDensityTitle),
       subtitle: Text(l10n.gridDensitySubtitle),
-      trailing: _SettingsDropdown<GridDensity>(
+      trailing: SettingsDropdown<GridDensity>(
         value: density,
         onChanged: (value) {
           if (value != null) {
@@ -1040,7 +1010,7 @@ class _ScheduleNarrowLayoutTile extends ConsumerWidget {
     return SettingsChoiceTile(
       title: Text(l10n.scheduleNarrowLayoutTitle),
       subtitle: Text(l10n.scheduleNarrowLayoutSubtitle),
-      trailing: _SettingsDropdown<NarrowScheduleLayout>(
+      trailing: SettingsDropdown<NarrowScheduleLayout>(
         value: settings.narrowLayout,
         onChanged: (value) {
           if (value != null) {
@@ -1078,7 +1048,7 @@ class _ScheduleMultiDayCountTile extends ConsumerWidget {
       enabled: adaptive,
       title: Text(l10n.scheduleMultiDayCountTitle),
       subtitle: Text(l10n.scheduleMultiDayCountSubtitle(maxCount)),
-      trailing: _SettingsDropdown<int>(
+      trailing: SettingsDropdown<int>(
         value: effectiveValue,
         onChanged: !adaptive || maxCount <= 1
             ? null
@@ -1164,7 +1134,7 @@ class _UpcomingDateDisplayTile extends ConsumerWidget {
       enabled: settings.showUpcomingCourseDate,
       title: Text(l10n.upcomingDateDisplayTitle),
       subtitle: Text(l10n.upcomingDateDisplaySubtitle),
-      trailing: _SettingsDropdown<UpcomingDateDisplay>(
+      trailing: SettingsDropdown<UpcomingDateDisplay>(
         value: settings.upcomingDateDisplay,
         onChanged: settings.showUpcomingCourseDate
             ? (value) {
@@ -1512,7 +1482,7 @@ class _StrongCardGradientTile extends ConsumerWidget {
     final settings = ref.watch(scheduleDisplaySettingsProvider);
     return SettingsChoiceTile(
       title: Text(text.gradient),
-      trailing: _SettingsDropdown<StrongCardGradient>(
+      trailing: SettingsDropdown<StrongCardGradient>(
         value: settings.strongCardGradient,
         onChanged: (v) {
           if (v != null) {
@@ -1583,7 +1553,7 @@ class _UpcomingPullRefreshTile extends ConsumerWidget {
     return SettingsChoiceTile(
       key: const Key('upcoming-pull-refresh-setting'),
       title: Text(l10n.upcomingPullRefreshSetting),
-      trailing: _SettingsDropdown<UpcomingPullRefreshAction>(
+      trailing: SettingsDropdown<UpcomingPullRefreshAction>(
         value: action == UpcomingPullRefreshAction.ask ? null : action,
         hint: optionLabel(l10n.upcomingPullRefreshAsk),
         items: [
@@ -1625,7 +1595,7 @@ class _BackToTopPositionTile extends ConsumerWidget {
     return SettingsChoiceTile(
       title: Text(text.position),
       subtitle: Text(text.smartHint),
-      trailing: _SettingsDropdown<BackToTopPosition>(
+      trailing: SettingsDropdown<BackToTopPosition>(
         value: settings.backToTopPosition,
         onChanged: (value) {
           if (value != null) {

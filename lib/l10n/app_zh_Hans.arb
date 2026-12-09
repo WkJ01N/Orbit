@@ -977,5 +977,7 @@
   "upcomingPullRefreshOnly": "仅刷新页面",
   "upcomingPullRefreshAndSync": "刷新页面并同步",
   "upcomingPullRefreshSaved": "后续可在设置中随时更改。",
-  "upcomingPullRefreshSaveFailed": "无法保存下拉刷新偏好。"
+  "upcomingPullRefreshSaveFailed": "无法保存下拉刷新偏好。",
+  "wemustHideStudentIdentity": "隐藏个人信息",
+  "wemustShowStudentIdentity": "显示个人信息"
 }

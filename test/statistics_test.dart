@@ -1,11 +1,21 @@
 import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/data/database/app_database.dart';
+import 'package:orbit/features/statistics/statistics_page.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/deadline.dart';
+import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/models/statistics.dart';
+import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/providers/import_providers.dart';
+import 'package:orbit/providers/statistics_providers.dart';
 import 'package:orbit/services/schedule_backup_service.dart';
+import 'package:orbit/services/semester_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 CourseSession lesson(String id, DateTime start) => CourseSession(
@@ -23,6 +33,19 @@ CourseSession lesson(String id, DateTime start) => CourseSession(
   faculty: '',
   semester: '2026',
 );
+
+class _StatisticsConfiguration extends ImportConfigurationNotifier {
+  _StatisticsConfiguration(this.initial);
+
+  final ImportConfiguration initial;
+
+  @override
+  Future<ImportConfiguration> build() async => initial;
+
+  void show(ImportConfiguration configuration) =>
+      state = AsyncData(configuration);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
@@ -41,6 +64,119 @@ void main() {
   });
   Future<OrbitStatistics> stats() async =>
       OrbitStatistics(records: await db.statisticsRecords());
+
+  testWidgets(
+    'the statistics route renders from the background cache on entry and reentry',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'statistics_semester_v1': 'old-plan',
+      });
+      final clock = DateTime(2026, 10, 1);
+      final monday = DateTime(2026, 9, 7);
+      ImportConfiguration configuration(String name) => ImportConfiguration(
+        semesters: [
+          SemesterPlan(id: 'old-plan', name: name, firstWeekMonday: monday),
+          SemesterPlan(
+            id: 'manual-plan',
+            name: name,
+            firstWeekMonday: monday,
+            source: 'manual',
+          ),
+        ],
+      );
+      final config = _StatisticsConfiguration(configuration('2609'));
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          currentTimeClockProvider.overrideWithValue(() => clock),
+          importConfigurationProvider.overrideWith(() => config),
+        ],
+      );
+      addTearDown(container.dispose);
+      final visible = ValueNotifier(false);
+      addTearDown(visible.dispose);
+      CourseSession course(String id, String semesterId) =>
+          lesson(id, monday).copyWith(semester: '2609', semesterId: semesterId);
+      await tester.runAsync(
+        () => db.upsertSessions([
+          course('imported-class', 'old-plan'),
+          course('manual-class', 'manual-plan'),
+        ]),
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: StatisticsLifecycleHost(
+              child: ValueListenableBuilder(
+                valueListenable: visible,
+                builder: (_, show, _) => show
+                    ? const StatisticsPage()
+                    : const Scaffold(body: Text('Other screen')),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      StatisticsSnapshot? cached() =>
+          container.read(statisticsSnapshotProvider).valueOrNull;
+      Future<void> waitFor(bool Function(StatisticsSnapshot) condition) async {
+        for (var attempt = 0; attempt < 40; attempt++) {
+          final snapshot = cached();
+          if (snapshot != null && condition(snapshot)) return;
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump();
+        }
+        fail('The expected statistics snapshot was never published');
+      }
+
+      await waitFor((snapshot) => snapshot.totals.activeDays == 1);
+      expect(cached()?.selection, 'manual-plan');
+      expect(cached()?.totals.attendedSessions, 2);
+      expect(cached()?.totals.learnedCourses, hasLength(1));
+      visible.value = true;
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Classes attended'), findsOneWidget);
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String>>(
+              find.byType(DropdownButtonFormField<String>),
+            )
+            .initialValue,
+        'manual-plan',
+      );
+      expect(
+        cached()?.options.where((option) => option.name == '2609'),
+        hasLength(1),
+      );
+
+      visible.value = false;
+      await tester.pump();
+      await tester.runAsync(
+        () => db.upsertSessions([course('new-class', 'old-plan')]),
+      );
+      await waitFor((snapshot) => snapshot.totals.attendedSessions == 3);
+      config.show(configuration('Fall term'));
+      await waitFor(
+        (snapshot) => snapshot.selectedSemester?.name == 'Fall term',
+      );
+
+      visible.value = true;
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Fall term'), findsOneWidget);
+      expect(cached()?.totals.attendedSessions, 3);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test(
     'activity dates deduplicate, first date does not invent activity',
     () async {
@@ -244,6 +380,114 @@ void main() {
       );
     },
   );
+  test(
+    'same-name terms combine course, exam and deadline statistics',
+    () async {
+      await db.upsertSessions([
+        lesson(
+          'imported',
+          DateTime(2026, 9, 9, 9),
+        ).copyWith(semester: '2609', semesterId: 'import-plan'),
+        lesson('wemust', DateTime(2026, 8, 13, 9)).copyWith(semester: ' 2609 '),
+        lesson('exam', DateTime(2026, 12, 17, 9)).copyWith(
+          semester: '2609',
+          semesterId: 'manual-plan',
+          kind: SessionKind.exam,
+        ),
+      ]);
+      final deadlineDates = [
+        DateTime(2027, 2, 12, 12),
+        DateTime(2027, 4, 4, 12),
+      ];
+      await db.saveDeadlines([
+        for (final date in deadlineDates)
+          Deadline(
+            id: date.toIso8601String(),
+            subject: 'Math',
+            title: 'Assignment',
+            dueAt: date,
+            completedAt: date,
+            leadMinutes: const [],
+          ),
+      ]);
+      await db.refreshStatistics(now: DateTime(2027, 5));
+      final records = await db.statisticsRecords();
+      final semesters = SemesterService(
+        plans: [
+          SemesterPlan(
+            id: 'import-plan',
+            name: ' 2609 ',
+            firstWeekMonday: DateTime(2026, 9, 7),
+            rangeStart: DateTime(2026, 8, 31),
+            rangeEnd: DateTime(2027, 2, 14),
+          ),
+          SemesterPlan(
+            id: 'manual-plan',
+            name: '2609',
+            firstWeekMonday: DateTime(2026, 9, 7),
+            rangeStart: DateTime(2026, 9, 7),
+            rangeEnd: DateTime(2027, 1, 3),
+            source: 'manual',
+          ),
+        ],
+        records: records,
+        sessions: await db.getAllSessions(),
+      );
+      final selected = semesters.semesters.single;
+      expect(selected.name, '2609');
+      expect(selected.id, 'manual-plan');
+      expect(selected.start, DateTime(2026, 8, 1));
+      expect(selected.end, DateTime(2027, 2, 14));
+      expect(semesters.canonicalId('import-plan'), selected.id);
+      expect(
+        semesters.canonicalId(
+          SemesterService.namedId('2609', DateTime(2026, 8, 13)),
+        ),
+        selected.id,
+      );
+      final combined = OrbitStatistics(
+        records: [
+          for (final record in records)
+            if (semesters.recordSemester(record) == selected.id) record,
+        ],
+      );
+      expect(combined.attendedSessions, 2);
+      expect(combined.classMinutes, 180);
+      expect(combined.completedExams, 1);
+      expect(combined.completedDeadlines, 1);
+    },
+  );
+
+  test('imported terms outrank inferred variants of the same Chinese name', () {
+    final semesters = SemesterService(
+      plans: [
+        SemesterPlan(
+          id: 'a-inferred',
+          name: '2026年 秋季学期',
+          firstWeekMonday: DateTime(2026, 8, 31),
+          rangeStart: DateTime(2026, 8, 20),
+          rangeEnd: DateTime(2027, 1, 31),
+          source: 'inferred',
+        ),
+        SemesterPlan(
+          id: 'z-imported',
+          name: ' 2026年  秋季学期 ',
+          firstWeekMonday: DateTime(2026, 9, 7),
+          rangeStart: DateTime(2026, 9, 1),
+          rangeEnd: DateTime(2027, 2, 7),
+          source: 'imported',
+        ),
+      ],
+    );
+    final selected = semesters.semesters.single;
+    expect(selected.id, 'z-imported');
+    expect(selected.start, DateTime(2026, 8, 20));
+    expect(selected.end, DateTime(2027, 2, 7));
+    expect(semesters.resolve(id: 'a-inferred'), same(selected));
+    expect(semesters.resolve(name: '2026年 秋季学期'), same(selected));
+    expect(semesters.current(DateTime(2026, 8, 21)), same(selected));
+  });
+
   test(
     'guest merge is explicit, signed-in stats are isolated, and offline activity is deduplicated',
     () async {

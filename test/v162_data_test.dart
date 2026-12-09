@@ -352,11 +352,14 @@ void main() {
     expect(saved.pageEnabled, [false, true, false, true]);
   });
 
-  test('reused generic semester names stay separate across academic years', () {
+  test('reused generic semester names merge their academic year ranges', () {
     final service = SemesterService();
     final first = service.resolve(name: '秋季学期', at: DateTime(2025, 9))!;
     final second = service.resolve(name: '秋季学期', at: DateTime(2026, 9))!;
-    expect(first.id, isNot(second.id));
+    expect(service.semesters, hasLength(1));
+    expect(service.resolve(id: first.id)?.id, second.id);
+    expect(second.start, DateTime(2025, 8));
+    expect(second.end, DateTime(2027, 1, 31));
     expect(service.current(DateTime(2026, 10)).id, second.id);
   });
 

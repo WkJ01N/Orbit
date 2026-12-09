@@ -116,7 +116,7 @@ class SettingsAppearanceSection extends ConsumerWidget {
             SettingsChoiceTile(
               title: Text(l10n.themeStyleTitle),
               subtitle: Text(l10n.themeStyleSubtitle),
-              trailing: _SettingsDropdown<AppThemeStyle>(
+              trailing: SettingsDropdown<AppThemeStyle>(
                 value: style,
                 items: AppThemeStyle.values
                     .map(
@@ -140,7 +140,7 @@ class SettingsAppearanceSection extends ConsumerWidget {
             SettingsChoiceTile(
               title: Text(l10n.themeModeTitle),
               subtitle: Text(l10n.themeModeSubtitle),
-              trailing: _SettingsDropdown<ThemeMode>(
+              trailing: SettingsDropdown<ThemeMode>(
                 value: mode,
                 items: ThemeMode.values
                     .map(
@@ -283,6 +283,7 @@ class _ThemeColorPicker extends StatelessWidget {
           const SizedBox(height: 12),
           Wrap(
             alignment: WrapAlignment.start,
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 10,
             runSpacing: 10,
             children: [
@@ -294,19 +295,36 @@ class _ThemeColorPicker extends StatelessWidget {
                     onTap: () => onSelected(color),
                   ),
                 ),
-              if (isCustom)
-                PageModule(
-                  child: _ColorSwatch(
-                    color: currentColor,
-                    selected: true,
-                    onTap: () => _showCustom(context),
-                  ),
-                ),
               PageModule(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.colorize, size: 18),
-                  label: Text(l10n.themeColorCustom),
-                  onPressed: () => _showCustom(context),
+                child: Semantics(
+                  selected: isCustom ? true : null,
+                  child: IconButton(
+                    tooltip: l10n.themeColorCustom,
+                    style: IconButton.styleFrom(
+                      fixedSize: const Size.square(36),
+                      minimumSize: const Size.square(36),
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.standard,
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      shape: const CircleBorder(),
+                      backgroundColor: isCustom
+                          ? currentColor
+                          : colors.primaryContainer.withValues(alpha: .6),
+                      foregroundColor: isCustom
+                          ? currentColor.computeLuminance() > .18
+                                ? Colors.black
+                                : Colors.white
+                          : colors.onPrimaryContainer,
+                      side: BorderSide(
+                        color: isCustom
+                            ? colors.primary
+                            : colors.outlineVariant,
+                        width: isCustom ? 2.5 : 1,
+                      ),
+                    ),
+                    icon: const Icon(Icons.colorize, size: 18),
+                    onPressed: () => _showCustom(context),
+                  ),
                 ),
               ),
             ],
@@ -409,32 +427,6 @@ class _LaunchAtStartupTileState extends ConsumerState<_LaunchAtStartupTile> {
                   }
                 }
               },
-      ),
-    );
-  }
-}
-
-class _SettingsDropdown<T> extends StatelessWidget {
-  const _SettingsDropdown({
-    required this.value,
-    required this.items,
-    required this.onChanged,
-  });
-
-  final T value;
-  final List<DropdownMenuItem<T>> items;
-  final ValueChanged<T?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: MediaQuery.sizeOf(context).width < 360 ? 132 : 156,
-      child: DropdownButton<T>(
-        value: value,
-        items: items,
-        onChanged: onChanged,
-        isExpanded: true,
-        underline: const SizedBox.shrink(),
       ),
     );
   }

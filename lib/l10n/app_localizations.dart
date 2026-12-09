@@ -5095,6 +5095,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn’t save the pull-to-refresh preference.'**
   String get upcomingPullRefreshSaveFailed;
+
+  /// No description provided for @wemustHideStudentIdentity.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide personal information'**
+  String get wemustHideStudentIdentity;
+
+  /// No description provided for @wemustShowStudentIdentity.
+  ///
+  /// In en, this message translates to:
+  /// **'Show personal information'**
+  String get wemustShowStudentIdentity;
 }
 
 class _AppLocalizationsDelegate

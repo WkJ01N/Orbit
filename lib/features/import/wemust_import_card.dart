@@ -22,6 +22,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
   bool _updating = false;
   bool _moodleUpdating = false;
   bool _accountAction = false;
+  bool? _pendingHideStudentIdentity;
   WemustAuthErrorCode? _manualError;
 
   Future<void> _signIn({String? studentNo}) async {
@@ -173,6 +174,12 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     }
   }
 
+  Future<void> _setStudentIdentityHidden(bool hidden) async {
+    setState(() => _pendingHideStudentIdentity = hidden);
+    await _save((settings) => settings.copyWith(hideStudentIdentity: hidden));
+    if (mounted) setState(() => _pendingHideStudentIdentity = null);
+  }
+
   void _showSettingsError() => ScaffoldMessenger.of(context).showAppSnackBar(
     SnackBar(content: Text(AppLocalizations.of(context)!.wemustSettingsFailed)),
     isError: true,
@@ -224,6 +231,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     return PageModule(
       child: Card(
         margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
         child: current != null && current.isSignedIn
             ? _connectedCard(context, current)
             : _signedOutCard(
@@ -280,6 +288,8 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     final l = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
     final settings = current.settings;
+    final hideStudentIdentity =
+        _pendingHideStudentIdentity ?? settings.hideStudentIdentity;
     final busy = _syncing(current);
     final enabled = !busy && !_accountAction;
     final failure =
@@ -310,7 +320,8 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
       ),
     };
     final details = [
-      if (settings.studentName != null &&
+      if (!hideStudentIdentity &&
+          settings.studentName != null &&
           settings.studentNo != null &&
           settings.studentName != settings.studentNo)
         settings.studentNo!,
@@ -327,9 +338,25 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
         Padding(
           padding: const EdgeInsets.all(16),
           child: _AccountHeading(
-            title:
-                settings.studentName ?? settings.studentNo ?? l.wemustAccount,
+            title: hideStudentIdentity
+                ? l.wemustAccount
+                : settings.studentName ?? settings.studentNo ?? l.wemustAccount,
             subtitle: details.isEmpty ? null : details.join('\n'),
+            action: IconButton(
+              key: const Key('wemust-privacy-toggle'),
+              icon: Icon(
+                hideStudentIdentity
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                size: 20,
+              ),
+              tooltip: hideStudentIdentity
+                  ? l.wemustShowStudentIdentity
+                  : l.wemustHideStudentIdentity,
+              onPressed: _pendingHideStudentIdentity == null
+                  ? () => _setStudentIdentityHidden(!hideStudentIdentity)
+                  : null,
+            ),
             badge: Semantics(
               liveRegion: true,
               child: Container(
@@ -668,11 +695,17 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
 }
 
 class _AccountHeading extends StatelessWidget {
-  const _AccountHeading({required this.title, this.subtitle, this.badge});
+  const _AccountHeading({
+    required this.title,
+    this.subtitle,
+    this.badge,
+    this.action,
+  });
 
   final String title;
   final String? subtitle;
   final Widget? badge;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -711,6 +744,7 @@ class _AccountHeading extends StatelessWidget {
               ),
             ),
             if (inline && badge != null) badge!,
+            ?action,
           ],
         );
       },

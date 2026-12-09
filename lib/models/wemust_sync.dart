@@ -106,6 +106,7 @@ class WemustSyncSettings {
     this.lastSummary,
     this.studentName,
     this.studentNo,
+    this.hideStudentIdentity = false,
     this.moodleSyncEnabled = true,
     this.shiftMidnightDeadlines = false,
     this.moodleLastCheckedAt,
@@ -127,6 +128,7 @@ class WemustSyncSettings {
   final WemustSyncSummary? lastSummary;
   final String? studentName;
   final String? studentNo;
+  final bool hideStudentIdentity;
   final bool moodleSyncEnabled;
   final bool shiftMidnightDeadlines;
   final DateTime? moodleLastCheckedAt;
@@ -145,6 +147,7 @@ class WemustSyncSettings {
     Object? lastSummary = _unchanged,
     Object? studentName = _unchanged,
     Object? studentNo = _unchanged,
+    bool? hideStudentIdentity,
     bool? moodleSyncEnabled,
     bool? shiftMidnightDeadlines,
     Object? moodleLastCheckedAt = _unchanged,
@@ -167,6 +170,7 @@ class WemustSyncSettings {
     lastSummary: _replaceNullable(lastSummary, this.lastSummary),
     studentName: _replaceNullable(studentName, this.studentName),
     studentNo: _replaceNullable(studentNo, this.studentNo),
+    hideStudentIdentity: hideStudentIdentity ?? this.hideStudentIdentity,
     moodleSyncEnabled: moodleSyncEnabled ?? this.moodleSyncEnabled,
     shiftMidnightDeadlines:
         shiftMidnightDeadlines ?? this.shiftMidnightDeadlines,
@@ -200,6 +204,7 @@ class WemustSyncSettings {
     'lastCheckedAt': lastCheckedAt?.toIso8601String(),
     'lastUpdatedAt': lastUpdatedAt?.toIso8601String(),
     'lastSummary': lastSummary?.toJson(),
+    'hideStudentIdentity': hideStudentIdentity,
     'moodleSyncEnabled': moodleSyncEnabled,
     'shiftMidnightDeadlines': shiftMidnightDeadlines,
     'moodleLastCheckedAt': moodleLastCheckedAt?.toIso8601String(),
@@ -233,6 +238,7 @@ class WemustSyncSettings {
       lastCheckedAt: _dateTime(json['lastCheckedAt']),
       lastUpdatedAt: _dateTime(json['lastUpdatedAt']),
       lastSummary: _summary(json['lastSummary'], WemustSyncSummary.fromJson),
+      hideStudentIdentity: json['hideStudentIdentity'] == true,
       moodleSyncEnabled: json['moodleSyncEnabled'] != false,
       shiftMidnightDeadlines: json['shiftMidnightDeadlines'] == true,
       moodleLastCheckedAt: _dateTime(json['moodleLastCheckedAt']),
