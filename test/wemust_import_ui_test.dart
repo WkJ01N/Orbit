@@ -1,0 +1,582 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/background/background_scope.dart';
+import 'package:orbit/core/routing/app_tab.dart';
+import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/features/import/import_page.dart';
+import 'package:orbit/features/import/wemust_import_card.dart';
+import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/background_settings.dart';
+import 'package:orbit/models/wemust_sync.dart';
+import 'package:orbit/providers/navigation_providers.dart';
+import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/wemust_timetable_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _studentName = 'Demo Student';
+const _studentNo = 'TEST-204';
+const _password = ' fixture-password ';
+const _en = Locale('en');
+final _date = DateTime(2026, 9, 16, 13, 15);
+final _l10n = lookupAppLocalizations(_en);
+
+Finder _control(String name) => find.byKey(ValueKey('wemust-$name'));
+
+Finder _editor(String name) =>
+    find.descendant(of: _control(name), matching: find.byType(EditableText));
+
+Finder _snackText(String text) => find.descendant(
+  of: find.byWidgetPredicate((widget) => widget is SnackBar),
+  matching: find.textContaining(text, findRichText: true),
+);
+
+WemustSyncSummary _summary({int added = 0, int updated = 0, int removed = 0}) =>
+    WemustSyncSummary(
+      termCode: '2609',
+      total: 18,
+      added: added,
+      updated: updated,
+      removed: removed,
+      syncedAt: _date,
+    );
+
+class _FakeWemustNotifier extends WemustSyncNotifier {
+  _FakeWemustNotifier({this.signedIn = true, this.pauseReason});
+
+  final bool signedIn;
+  final String? pauseReason;
+  WemustClientException? loginError;
+  Completer<void>? loginGate;
+  Completer<void>? updateGate;
+  WemustSyncSummary nextSummary = _summary();
+  int reminderFailures = 0;
+  int loginCalls = 0;
+  int updateCalls = 0;
+  int signOutCalls = 0;
+  String? submittedUsername;
+  bool submittedPasswordMatches = false;
+  String? syncedTerm;
+
+  WemustSyncSettings get settings => state.requireValue.settings;
+
+  @override
+  Future<WemustSyncState> build() async => WemustSyncState(
+    isSignedIn: signedIn,
+    settings: WemustSyncSettings(
+      availableTerms: const ['2609', '2602'],
+      studentName: signedIn ? _studentName : null,
+      studentNo: signedIn ? _studentNo : null,
+      lastCheckedAt: signedIn ? _date : null,
+      autoUpdatePausedReason: pauseReason,
+    ),
+  );
+
+  @override
+  Future<void> signInAndImport({
+    required String username,
+    required String password,
+    String? termCode,
+  }) async {
+    loginCalls++;
+    submittedUsername = username;
+    submittedPasswordMatches = password == _password;
+    final before = state.requireValue;
+    state = AsyncData(
+      WemustSyncState(
+        settings: before.settings,
+        isSignedIn: before.isSignedIn,
+        isSyncing: true,
+      ),
+    );
+    await loginGate?.future;
+    final failure = loginError;
+    if (failure != null) {
+      state = AsyncData(
+        WemustSyncState(
+          settings: before.settings,
+          isSignedIn: before.isSignedIn,
+          lastError: failure,
+        ),
+      );
+      throw failure;
+    }
+    state = AsyncData(
+      WemustSyncState(
+        isSignedIn: true,
+        settings: before.settings.copyWith(
+          autoUpdatePausedReason: null,
+          studentName: _studentName,
+          studentNo: _studentNo,
+          lastCheckedAt: _date,
+          lastUpdatedAt: _date,
+          lastSummary: _summary(added: 18),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<void> syncNow({bool manual = true, String? termCode}) async {
+    updateCalls++;
+    syncedTerm = termCode ?? settings.selectedTerm;
+    state = AsyncData(
+      WemustSyncState(settings: settings, isSignedIn: true, isSyncing: true),
+    );
+    await updateGate?.future;
+    state = AsyncData(
+      WemustSyncState(
+        isSignedIn: true,
+        reminderFailures: reminderFailures,
+        settings: settings.copyWith(
+          lastCheckedAt: _date,
+          lastUpdatedAt: nextSummary.hasChanges
+              ? _date
+              : settings.lastUpdatedAt,
+          lastSummary: nextSummary,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<void> updateSettings(
+    WemustSyncSettings Function(WemustSyncSettings) update,
+  ) async {
+    final before = state.requireValue;
+    state = AsyncData(
+      WemustSyncState(
+        settings: update(before.settings),
+        isSignedIn: before.isSignedIn,
+        lastError: before.lastError,
+      ),
+    );
+  }
+
+  @override
+  Future<void> signOut() async {
+    signOutCalls++;
+    state = const AsyncData(WemustSyncState(settings: WemustSyncSettings()));
+  }
+}
+
+const _wallpaper = BackgroundSettings(
+  enabled: true,
+  assets: {
+    'fixture': BackgroundAsset(
+      id: 'fixture',
+      name: 'Fixture',
+      kind: BackgroundMediaKind.image,
+      width: 720,
+      height: 1280,
+    ),
+  },
+  pages: {
+    BackgroundPage.import: PageBackgroundSettings(
+      assetId: 'fixture',
+      surfaceOpacity: .6,
+    ),
+  },
+);
+
+Future<ProviderContainer> _pump(
+  WidgetTester tester,
+  _FakeWemustNotifier notifier, {
+  Size size = const Size(540, 850),
+  Locale locale = _en,
+  Widget? home,
+  bool reducedMotion = false,
+  double textScale = 1,
+  bool wallpaper = false,
+}) async {
+  await tester.binding.setSurfaceSize(size);
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  final routeObserver = AppMessageRouteObserver();
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        wemustSyncProvider.overrideWith(() => notifier),
+        appNavIndexProvider.overrideWith((ref) => AppTab.import.index),
+      ],
+      child: MaterialApp(
+        locale: locale,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: wallpaper ? AppTheme.dark() : AppTheme.light(),
+        navigatorObservers: [routeObserver],
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations: reducedMotion,
+            textScaler: TextScaler.linear(textScale),
+          ),
+          child: BackgroundPageTheme(
+            owner: BackgroundPage.import,
+            settings: wallpaper ? _wallpaper : const BackgroundSettings(),
+            child: AppScaffoldMessenger(
+              routeObserver: routeObserver,
+              child: child!,
+            ),
+          ),
+        ),
+        home:
+            home ??
+            const Scaffold(
+              body: SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: WemustImportCard(),
+              ),
+            ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return ProviderScope.containerOf(
+    tester.element(find.byType(WemustImportCard)),
+  );
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('sign-in validates inputs, shows errors and imports once', (
+    tester,
+  ) async {
+    final notifier = _FakeWemustNotifier(signedIn: false);
+    final container = await _pump(tester, notifier, size: const Size(390, 800));
+    expect(find.text(_l10n.wemustImportTitle), findsOneWidget);
+    await _tap(tester, _control('sign-in'));
+    expect(find.text(_l10n.wemustSignInTitle), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(_editor('username')).textInputAction,
+      TextInputAction.next,
+    );
+    expect(
+      tester.widget<EditableText>(_editor('password')).obscureText,
+      isTrue,
+    );
+    await _tap(tester, find.byTooltip(_l10n.wemustShowPassword));
+    expect(
+      tester.widget<EditableText>(_editor('password')).obscureText,
+      isFalse,
+    );
+    for (final name in ['username', 'password']) {
+      final field = tester.widget<TextField>(_control(name));
+      expect(field.autocorrect, isFalse);
+      expect(field.enableSuggestions, isFalse);
+      expect(field.enableIMEPersonalizedLearning, isFalse);
+      expect(field.autofillHints, isNull);
+      expect(field.decoration?.border, isA<OutlineInputBorder>());
+    }
+    await _tap(tester, find.byTooltip(_l10n.wemustHidePassword));
+    expect(
+      tester.widget<EditableText>(_editor('password')).obscureText,
+      isTrue,
+    );
+
+    await _tap(tester, _control('submit'));
+    expect(find.text(_l10n.wemustMissingCredentials), findsOneWidget);
+    expect(notifier.loginCalls, 0);
+
+    await tester.enterText(_editor('username'), '  $_studentNo  ');
+    await tester.enterText(_editor('password'), _password);
+    notifier.loginError = const WemustClientException(
+      WemustAuthErrorCode.invalidCredentials,
+      'Raw failure details',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(notifier.submittedUsername, _studentNo);
+    expect(notifier.submittedPasswordMatches, isTrue);
+    expect(find.text(_l10n.wemustInvalidCredentials), findsOneWidget);
+    expect(find.text('Raw failure details'), findsNothing);
+    expect(find.text(_l10n.wemustSignInTitle), findsOneWidget);
+
+    notifier.loginError = null;
+    final login = notifier.loginGate = Completer<void>();
+    await tester.tap(_control('submit'));
+    await tester.pump();
+    expect(tester.widget<FilledButton>(_control('submit')).onPressed, isNull);
+    expect(find.byType(CircularProgressIndicator), findsWidgets);
+    await tester.tap(_control('submit'), warnIfMissed: false);
+    await tester.pump();
+    expect(notifier.loginCalls, 2);
+    login.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text(_l10n.wemustSignInTitle), findsNothing);
+    expect(find.text(_studentName), findsOneWidget);
+    expect(find.text(_l10n.wemustConnected), findsOneWidget);
+    expect(_snackText(_l10n.wemustChanges(18, 0, 0)), findsOneWidget);
+    await _tap(tester, find.text(_l10n.importViewGrid));
+    expect(container.read(appNavIndexProvider), AppTab.grid.index);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('320dp sign-in stays usable above the keyboard at large text', (
+    tester,
+  ) async {
+    final notifier = _FakeWemustNotifier(signedIn: false);
+    await _pump(
+      tester,
+      notifier,
+      size: const Size(320, 540),
+      textScale: 1.6,
+      reducedMotion: true,
+      wallpaper: true,
+    );
+    await _tap(tester, _control('sign-in'));
+
+    tester.view.viewInsets = FakeViewPadding(
+      bottom: 260 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_control('submit'));
+    await tester.pumpAndSettle();
+    expect(_control('submit').hitTestable(), findsOneWidget);
+    await _tap(tester, _control('submit'));
+    expect(find.text(_l10n.wemustMissingCredentials), findsOneWidget);
+    expect(notifier.loginCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'manual update uses the selected term and reports reminder failures',
+    (tester) async {
+      final notifier = _FakeWemustNotifier();
+      await _pump(tester, notifier);
+      final term = _control('term');
+      expect(tester.widget<DropdownButtonFormField<String>>(term), isNotNull);
+      expect(tester.state<FormFieldState<String>>(term).value, '');
+      await _tap(tester, term);
+      await _tap(tester, find.text('2609').last);
+      expect(notifier.settings.selectedTerm, '2609');
+
+      await _tap(tester, _control('update'));
+      expect(notifier.syncedTerm, '2609');
+      expect(_snackText(_l10n.wemustLatest), findsOneWidget);
+      ScaffoldMessenger.of(
+        tester.element(find.byType(WemustImportCard)),
+      ).removeCurrentSnackBar();
+      await tester.pumpAndSettle();
+
+      notifier.nextSummary = _summary(added: 2, updated: 3, removed: 1);
+      notifier.reminderFailures = 2;
+      final update = notifier.updateGate = Completer<void>();
+      await tester.tap(_control('update'));
+      await tester.pump();
+      expect(tester.widget<FilledButton>(_control('update')).onPressed, isNull);
+      expect(find.text(_l10n.wemustUpdating), findsOneWidget);
+      update.complete();
+      await tester.pumpAndSettle();
+      expect(_snackText(_l10n.wemustChanges(2, 3, 1)), findsOneWidget);
+      expect(_snackText(_l10n.resyncPartialFailed(2)), findsOneWidget);
+      expect(notifier.updateCalls, 2);
+    },
+  );
+
+  testWidgets(
+    'view schedule returns from a secondary ImportPage to the shell',
+    (tester) async {
+      final notifier = _FakeWemustNotifier();
+      final container = await _pump(tester, notifier);
+      final navigator = Navigator.of(
+        tester.element(find.byType(WemustImportCard)),
+      );
+      const parent = Key('fixture-secondary-parent');
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: SizedBox(key: parent)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute(
+            settings: const RouteSettings(
+              name: 'orbit-standalone-tab',
+              arguments: BackgroundPage.import,
+            ),
+            builder: (_) => const ImportPage(showBackButton: true),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await _tap(tester, _control('update'));
+      await _tap(tester, find.text(_l10n.importViewGrid));
+      expect(container.read(appNavIndexProvider), AppTab.grid.index);
+      expect(find.byType(ImportPage), findsNothing);
+      expect(find.byKey(parent), findsNothing);
+    },
+  );
+
+  testWidgets('update intervals persist and control the Wi-Fi option', (
+    tester,
+  ) async {
+    final notifier = _FakeWemustNotifier();
+    await _pump(tester, notifier, size: const Size(1100, 900));
+    final interval = _control('interval');
+    final wifi = _control('wifi-only');
+    expect(interval, findsNothing);
+    await _tap(tester, _control('auto-update'));
+    expect(
+      tester
+          .widget<SegmentedButton<WemustAutoUpdateInterval>>(interval)
+          .selected,
+      {WemustAutoUpdateInterval.every12Hours},
+    );
+
+    await _tap(tester, wifi);
+    expect(notifier.settings.wifiOnly, isTrue);
+    for (final (hours, value) in const [
+      (6, WemustAutoUpdateInterval.every6Hours),
+      (24, WemustAutoUpdateInterval.every24Hours),
+      (12, WemustAutoUpdateInterval.every12Hours),
+    ]) {
+      await _tap(
+        tester,
+        find.descendant(
+          of: interval,
+          matching: find.text(_l10n.wemustHours(hours)),
+        ),
+      );
+      expect(notifier.settings.autoUpdateInterval, value);
+      expect(tester.widget<SwitchListTile>(wifi).value, isTrue);
+    }
+    await _tap(
+      tester,
+      find.descendant(
+        of: interval,
+        matching: find.text(_l10n.wemustManualOnly),
+      ),
+    );
+    expect(
+      notifier.settings.autoUpdateInterval,
+      WemustAutoUpdateInterval.manualOnly,
+    );
+    expect(wifi, findsNothing);
+    await _tap(
+      tester,
+      find.descendant(of: interval, matching: find.text(_l10n.wemustHours(6))),
+    );
+    expect(tester.widget<SwitchListTile>(wifi).value, isTrue);
+    await _tap(tester, _control('auto-update'));
+    expect(interval, findsNothing);
+    expect(wifi, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('authentication pause exposes a prefilled sign-in dialog', (
+    tester,
+  ) async {
+    final notifier = _FakeWemustNotifier(pauseReason: 'account_locked');
+    await _pump(tester, notifier);
+    expect(find.text(_l10n.wemustReconnectRequired), findsOneWidget);
+    expect(find.text(_l10n.wemustAccountLocked), findsOneWidget);
+    await _tap(tester, _control('relogin'));
+    expect(
+      tester.widget<EditableText>(_editor('username')).controller.text,
+      _studentNo,
+    );
+    expect(
+      tester.widget<EditableText>(_editor('password')).controller.text,
+      isEmpty,
+    );
+  });
+
+  testWidgets('sign-out requires confirmation and restores the import entry', (
+    tester,
+  ) async {
+    final notifier = _FakeWemustNotifier();
+    await _pump(tester, notifier);
+    await _tap(tester, _control('switch-account'));
+    expect(find.text(_l10n.wemustSignOutTitle), findsOneWidget);
+    expect(find.text(_l10n.wemustSignOutDescription), findsOneWidget);
+    expect(notifier.signOutCalls, 0);
+    await _tap(tester, _control('cancel'));
+    expect(find.text(_studentName), findsOneWidget);
+
+    await _tap(tester, _control('switch-account'));
+    await _tap(tester, _control('sign-out'));
+    expect(notifier.signOutCalls, 1);
+    expect(_control('sign-in'), findsOneWidget);
+    expect(_control('update'), findsNothing);
+    expect(find.text(_studentName), findsNothing);
+  });
+
+  for (final (width, locale) in const [
+    (320.0, Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans')),
+    (390.0, Locale('zh')),
+    (1100.0, Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant')),
+  ]) {
+    testWidgets('ImportPage fits at ${width.toInt()} dp in $locale', (
+      tester,
+    ) async {
+      final narrow = width == 320;
+      final notifier = _FakeWemustNotifier();
+      await _pump(
+        tester,
+        notifier,
+        size: Size(width, narrow ? 640 : 900),
+        locale: locale,
+        home: ImportPage(showBackButton: narrow),
+        reducedMotion: narrow,
+        textScale: narrow ? 1.4 : 1,
+        wallpaper: narrow,
+      );
+      final l10n = lookupAppLocalizations(locale);
+      expect(
+        tester.getSize(_control('update')).width,
+        tester.getSize(_control('switch-account')).width,
+      );
+      if (narrow) {
+        expect(find.byType(BackButton), findsOneWidget);
+        final card = find.descendant(
+          of: find.byType(WemustImportCard),
+          matching: find.byType(Card),
+        );
+        expect(card.hitTestable(), findsOneWidget);
+        final material = tester.widget<Material>(
+          find.descendant(of: card, matching: find.byType(Material)).first,
+        );
+        expect(material.color?.a, closeTo(.6, .001));
+      }
+      await _tap(tester, _control('auto-update'));
+      await tester.ensureVisible(_control('interval'));
+      await tester.pumpAndSettle();
+      if (narrow) {
+        expect(
+          tester.widget(_control('interval')),
+          isA<DropdownButtonFormField<WemustAutoUpdateInterval>>(),
+        );
+      }
+      expect(tester.takeException(), isNull);
+
+      final scrollable = find
+          .descendant(
+            of: find.byType(ImportPage),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text(l10n.wemustLocalSection),
+        150,
+        scrollable: scrollable,
+      );
+      expect(find.text(l10n.wemustLocalSection), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}

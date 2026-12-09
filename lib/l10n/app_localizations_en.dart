@@ -562,6 +562,179 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importViewGrid => 'View schedule';
 
   @override
+  String get wemustOnlineSection => 'WeMUST online sync';
+
+  @override
+  String get wemustLocalSection => 'Import from local files (Excel / CSV)';
+
+  @override
+  String get wemustImportTitle => 'WeMUST timetable import';
+
+  @override
+  String get wemustImportDescription =>
+      'Sign in to import your Macau University of Science and Technology timetable from WeMUST. Update it in one tap or automatically. Credentials are encrypted on this device.';
+
+  @override
+  String get wemustSignInImport => 'Sign in to WeMUST and import';
+
+  @override
+  String get wemustSignInTitle => 'Sign in to WeMUST';
+
+  @override
+  String get wemustStudentNumber => 'Student number';
+
+  @override
+  String get wemustPassword => 'Password';
+
+  @override
+  String get wemustShowPassword => 'Show password';
+
+  @override
+  String get wemustHidePassword => 'Hide password';
+
+  @override
+  String get wemustCredentialSafety =>
+      'Your student number and password are encrypted, stored on this device only, and excluded from cloud sync. Check your password to avoid a lockout after repeated failed attempts.';
+
+  @override
+  String get wemustSignIn => 'Sign in';
+
+  @override
+  String get wemustMissingCredentials =>
+      'Enter your student number and password.';
+
+  @override
+  String get wemustInvalidCredentials =>
+      'The student number or password is incorrect.';
+
+  @override
+  String get wemustAccountLocked =>
+      'WeMUST has locked this account. Try again after it unlocks.';
+
+  @override
+  String get wemustCaptchaRequired =>
+      'WeMUST requires a verification code. Complete verification in WeMUST, then try again here.';
+
+  @override
+  String get wemustNetworkError =>
+      'Couldn\'t connect to WeMUST. Check your network and try again.';
+
+  @override
+  String get wemustLoginUnavailable =>
+      'Couldn\'t complete WeMUST sign-in. Try again later.';
+
+  @override
+  String get wemustSessionExpired =>
+      'Your WeMUST session expired. Sign in again.';
+
+  @override
+  String get wemustSyncFailed =>
+      'Couldn\'t update the WeMUST timetable. Try again later.';
+
+  @override
+  String get wemustSettingsFailed =>
+      'Couldn\'t save WeMUST settings. Try again.';
+
+  @override
+  String get wemustAccount => 'WeMUST account';
+
+  @override
+  String get wemustConnected => 'Connected';
+
+  @override
+  String get wemustUpdating => 'Updating';
+
+  @override
+  String get wemustReconnectRequired => 'Sign-in required';
+
+  @override
+  String get wemustRelogin => 'Sign in again';
+
+  @override
+  String get wemustTerm => 'Term';
+
+  @override
+  String get wemustAutomaticTerm => 'Auto (current term)';
+
+  @override
+  String get wemustUpdateSchedule => 'Update timetable';
+
+  @override
+  String get wemustSwitchAccount => 'Switch / sign out';
+
+  @override
+  String get wemustSignOutTitle => 'Sign out of WeMUST?';
+
+  @override
+  String get wemustSignOutDescription =>
+      'Signing out clears the WeMUST credentials saved on this device. Your imported timetable stays in Orbit.';
+
+  @override
+  String get wemustSignOut => 'Sign out';
+
+  @override
+  String get wemustLatest => 'Your timetable is up to date';
+
+  @override
+  String wemustChanges(int added, int updated, int removed) {
+    return 'Updated · $added added · $updated changed · $removed removed';
+  }
+
+  @override
+  String wemustSummary(String term, int total, String changes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: '$total classes',
+      one: '1 class',
+    );
+    return 'Term $term · $_temp0 · $changes';
+  }
+
+  @override
+  String wemustLastChecked(String date) {
+    return 'Last checked $date';
+  }
+
+  @override
+  String wemustLastUpdated(String date) {
+    return 'Last updated $date';
+  }
+
+  @override
+  String get wemustAutoUpdateTitle => 'Automatic timetable updates';
+
+  @override
+  String get wemustManualOnly => 'Manual';
+
+  @override
+  String get wemustManualOnlyDescription => 'Manual updates only';
+
+  @override
+  String wemustEveryHours(int hours) {
+    return 'Every $hours hours';
+  }
+
+  @override
+  String wemustHours(int hours) {
+    return '$hours hours';
+  }
+
+  @override
+  String get wemustUnmeteredNetwork => 'Wi-Fi & Ethernet';
+
+  @override
+  String get wemustAnyNetwork => 'Wi-Fi & mobile data';
+
+  @override
+  String wemustAutoUpdateDescription(String interval, String network) {
+    return '$interval · $network';
+  }
+
+  @override
+  String get wemustWifiOnly => 'Auto-update on Wi-Fi only';
+
+  @override
   String resyncPartialFailed(int count) {
     return '$count reminder(s) could not be scheduled';
   }

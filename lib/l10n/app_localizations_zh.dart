@@ -531,6 +531,164 @@ class AppLocalizationsZh extends AppLocalizations {
   String get importViewGrid => '查看課表';
 
   @override
+  String get wemustOnlineSection => 'WeMUST 線上同步';
+
+  @override
+  String get wemustLocalSection => '從本機檔案匯入（Excel / CSV）';
+
+  @override
+  String get wemustImportTitle => 'WeMUST 自動匯入課表';
+
+  @override
+  String get wemustImportDescription =>
+      '登入澳門科技大學 WeMUST 帳號，即可匯入課表並使用一鍵更新和自動同步。登入資料只在本機加密儲存。';
+
+  @override
+  String get wemustSignInImport => '登入 WeMUST 並匯入課表';
+
+  @override
+  String get wemustSignInTitle => '登入 WeMUST';
+
+  @override
+  String get wemustStudentNumber => '學號';
+
+  @override
+  String get wemustPassword => '密碼';
+
+  @override
+  String get wemustShowPassword => '顯示密碼';
+
+  @override
+  String get wemustHidePassword => '隱藏密碼';
+
+  @override
+  String get wemustCredentialSafety =>
+      '學號和密碼只在本機加密儲存，不會上傳至雲端。請核對密碼，以免連續輸錯導致帳號鎖定。';
+
+  @override
+  String get wemustSignIn => '登入';
+
+  @override
+  String get wemustMissingCredentials => '請輸入學號和密碼。';
+
+  @override
+  String get wemustInvalidCredentials => '學號或密碼不正確。';
+
+  @override
+  String get wemustAccountLocked => 'WeMUST 帳號已鎖定，請在解鎖後再試。';
+
+  @override
+  String get wemustCaptchaRequired => 'WeMUST 要求驗證碼。請先在 WeMUST 完成驗證，再回來重試。';
+
+  @override
+  String get wemustNetworkError => '無法連線至 WeMUST，請檢查網絡後再試。';
+
+  @override
+  String get wemustLoginUnavailable => '未能完成 WeMUST 登入，請稍後再試。';
+
+  @override
+  String get wemustSessionExpired => 'WeMUST 登入已逾時，請重新登入。';
+
+  @override
+  String get wemustSyncFailed => '未能更新 WeMUST 課表，請稍後再試。';
+
+  @override
+  String get wemustSettingsFailed => '未能儲存 WeMUST 設定，請再試。';
+
+  @override
+  String get wemustAccount => 'WeMUST 帳號';
+
+  @override
+  String get wemustConnected => '已連線';
+
+  @override
+  String get wemustUpdating => '更新中';
+
+  @override
+  String get wemustReconnectRequired => '需重新登入';
+
+  @override
+  String get wemustRelogin => '重新登入';
+
+  @override
+  String get wemustTerm => '學期';
+
+  @override
+  String get wemustAutomaticTerm => '自動（目前學期）';
+
+  @override
+  String get wemustUpdateSchedule => '一鍵更新課表';
+
+  @override
+  String get wemustSwitchAccount => '切換／登出帳號';
+
+  @override
+  String get wemustSignOutTitle => '登出 WeMUST？';
+
+  @override
+  String get wemustSignOutDescription =>
+      '登出只會清除本機儲存的 WeMUST 登入資料，已匯入的課表會保留在 Orbit。';
+
+  @override
+  String get wemustSignOut => '登出';
+
+  @override
+  String get wemustLatest => '課表已是最新';
+
+  @override
+  String wemustChanges(int added, int updated, int removed) {
+    return '已更新：新增 $added · 變更 $updated · 移除 $removed';
+  }
+
+  @override
+  String wemustSummary(String term, int total, String changes) {
+    return '$term 學期 · 共 $total 節課 · $changes';
+  }
+
+  @override
+  String wemustLastChecked(String date) {
+    return '上次檢查 $date';
+  }
+
+  @override
+  String wemustLastUpdated(String date) {
+    return '上次更新 $date';
+  }
+
+  @override
+  String get wemustAutoUpdateTitle => '自動更新課表';
+
+  @override
+  String get wemustManualOnly => '僅手動';
+
+  @override
+  String get wemustManualOnlyDescription => '僅手動更新';
+
+  @override
+  String wemustEveryHours(int hours) {
+    return '每 $hours 小時';
+  }
+
+  @override
+  String wemustHours(int hours) {
+    return '$hours 小時';
+  }
+
+  @override
+  String get wemustUnmeteredNetwork => 'Wi-Fi 與乙太網絡';
+
+  @override
+  String get wemustAnyNetwork => 'Wi-Fi 與流動數據';
+
+  @override
+  String wemustAutoUpdateDescription(String interval, String network) {
+    return '$interval · $network';
+  }
+
+  @override
+  String get wemustWifiOnly => '僅在 Wi-Fi 下自動更新';
+
+  @override
   String resyncPartialFailed(int count) {
     return '$count 條提醒未能排定';
   }
@@ -2819,6 +2977,164 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get importViewGrid => '查看课表';
 
   @override
+  String get wemustOnlineSection => 'WeMUST 在线同步';
+
+  @override
+  String get wemustLocalSection => '从本地文件导入（Excel / CSV）';
+
+  @override
+  String get wemustImportTitle => 'WeMUST 自动导入课表';
+
+  @override
+  String get wemustImportDescription =>
+      '登录澳门科技大学 WeMUST 账号，即可导入课表并使用一键更新和自动同步。登录凭证仅在本机加密存储。';
+
+  @override
+  String get wemustSignInImport => '登录 WeMUST 并导入课表';
+
+  @override
+  String get wemustSignInTitle => '登录 WeMUST';
+
+  @override
+  String get wemustStudentNumber => '学号';
+
+  @override
+  String get wemustPassword => '密码';
+
+  @override
+  String get wemustShowPassword => '显示密码';
+
+  @override
+  String get wemustHidePassword => '隐藏密码';
+
+  @override
+  String get wemustCredentialSafety =>
+      '学号与密码仅在本机加密保存，不会上传至云端。请核对密码，以免连续输错导致账号锁定。';
+
+  @override
+  String get wemustSignIn => '登录';
+
+  @override
+  String get wemustMissingCredentials => '请输入学号和密码。';
+
+  @override
+  String get wemustInvalidCredentials => '学号或密码不正确。';
+
+  @override
+  String get wemustAccountLocked => 'WeMUST 账号已锁定，请在解锁后重试。';
+
+  @override
+  String get wemustCaptchaRequired => 'WeMUST 要求验证码。请先在 WeMUST 完成验证，再回来重试。';
+
+  @override
+  String get wemustNetworkError => '无法连接 WeMUST，请检查网络后重试。';
+
+  @override
+  String get wemustLoginUnavailable => '无法完成 WeMUST 登录，请稍后重试。';
+
+  @override
+  String get wemustSessionExpired => 'WeMUST 登录已过期，请重新登录。';
+
+  @override
+  String get wemustSyncFailed => '无法更新 WeMUST 课表，请稍后重试。';
+
+  @override
+  String get wemustSettingsFailed => '无法保存 WeMUST 设置，请重试。';
+
+  @override
+  String get wemustAccount => 'WeMUST 账号';
+
+  @override
+  String get wemustConnected => '已连接';
+
+  @override
+  String get wemustUpdating => '更新中';
+
+  @override
+  String get wemustReconnectRequired => '需重新登录';
+
+  @override
+  String get wemustRelogin => '重新登录';
+
+  @override
+  String get wemustTerm => '学期';
+
+  @override
+  String get wemustAutomaticTerm => '自动（当前学期）';
+
+  @override
+  String get wemustUpdateSchedule => '一键更新课表';
+
+  @override
+  String get wemustSwitchAccount => '切换/退出账号';
+
+  @override
+  String get wemustSignOutTitle => '退出 WeMUST？';
+
+  @override
+  String get wemustSignOutDescription =>
+      '退出仅移除本机保存的 WeMUST 凭证，已导入的课表会保留在 Orbit。';
+
+  @override
+  String get wemustSignOut => '退出账号';
+
+  @override
+  String get wemustLatest => '课表已是最新';
+
+  @override
+  String wemustChanges(int added, int updated, int removed) {
+    return '已更新：新增 $added · 变更 $updated · 移除 $removed';
+  }
+
+  @override
+  String wemustSummary(String term, int total, String changes) {
+    return '$term 学期 · 共 $total 节课 · $changes';
+  }
+
+  @override
+  String wemustLastChecked(String date) {
+    return '上次检查 $date';
+  }
+
+  @override
+  String wemustLastUpdated(String date) {
+    return '上次更新 $date';
+  }
+
+  @override
+  String get wemustAutoUpdateTitle => '自动更新课表';
+
+  @override
+  String get wemustManualOnly => '仅手动';
+
+  @override
+  String get wemustManualOnlyDescription => '仅手动更新';
+
+  @override
+  String wemustEveryHours(int hours) {
+    return '每 $hours 小时';
+  }
+
+  @override
+  String wemustHours(int hours) {
+    return '$hours 小时';
+  }
+
+  @override
+  String get wemustUnmeteredNetwork => 'Wi-Fi 与以太网';
+
+  @override
+  String get wemustAnyNetwork => 'Wi-Fi 与流量';
+
+  @override
+  String wemustAutoUpdateDescription(String interval, String network) {
+    return '$interval · $network';
+  }
+
+  @override
+  String get wemustWifiOnly => '仅在 Wi-Fi 下自动更新';
+
+  @override
   String resyncPartialFailed(int count) {
     return '$count 条提醒未能排定';
   }
@@ -5105,6 +5421,164 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get importViewGrid => '查看課表';
+
+  @override
+  String get wemustOnlineSection => 'WeMUST 線上同步';
+
+  @override
+  String get wemustLocalSection => '從本機檔案匯入（Excel / CSV）';
+
+  @override
+  String get wemustImportTitle => 'WeMUST 自動匯入課表';
+
+  @override
+  String get wemustImportDescription =>
+      '登入澳門科技大學 WeMUST 帳號，即可匯入課表並使用一鍵更新和自動同步。登入憑證僅在本機加密儲存。';
+
+  @override
+  String get wemustSignInImport => '登入 WeMUST 並匯入課表';
+
+  @override
+  String get wemustSignInTitle => '登入 WeMUST';
+
+  @override
+  String get wemustStudentNumber => '學號';
+
+  @override
+  String get wemustPassword => '密碼';
+
+  @override
+  String get wemustShowPassword => '顯示密碼';
+
+  @override
+  String get wemustHidePassword => '隱藏密碼';
+
+  @override
+  String get wemustCredentialSafety =>
+      '學號和密碼僅在本機加密儲存，不會上傳至雲端。請核對密碼，以免連續輸錯導致帳號鎖定。';
+
+  @override
+  String get wemustSignIn => '登入';
+
+  @override
+  String get wemustMissingCredentials => '請輸入學號和密碼。';
+
+  @override
+  String get wemustInvalidCredentials => '學號或密碼不正確。';
+
+  @override
+  String get wemustAccountLocked => 'WeMUST 帳號已鎖定，請在解鎖後再試。';
+
+  @override
+  String get wemustCaptchaRequired => 'WeMUST 要求驗證碼。請先在 WeMUST 完成驗證，再回來重試。';
+
+  @override
+  String get wemustNetworkError => '無法連線至 WeMUST，請檢查網路後再試。';
+
+  @override
+  String get wemustLoginUnavailable => '無法完成 WeMUST 登入，請稍後再試。';
+
+  @override
+  String get wemustSessionExpired => 'WeMUST 登入已逾時，請重新登入。';
+
+  @override
+  String get wemustSyncFailed => '無法更新 WeMUST 課表，請稍後再試。';
+
+  @override
+  String get wemustSettingsFailed => '無法儲存 WeMUST 設定，請再試。';
+
+  @override
+  String get wemustAccount => 'WeMUST 帳號';
+
+  @override
+  String get wemustConnected => '已連線';
+
+  @override
+  String get wemustUpdating => '更新中';
+
+  @override
+  String get wemustReconnectRequired => '需重新登入';
+
+  @override
+  String get wemustRelogin => '重新登入';
+
+  @override
+  String get wemustTerm => '學期';
+
+  @override
+  String get wemustAutomaticTerm => '自動（目前學期）';
+
+  @override
+  String get wemustUpdateSchedule => '一鍵更新課表';
+
+  @override
+  String get wemustSwitchAccount => '切換／登出帳號';
+
+  @override
+  String get wemustSignOutTitle => '登出 WeMUST？';
+
+  @override
+  String get wemustSignOutDescription =>
+      '登出僅清除本機儲存的 WeMUST 登入憑證，已匯入的課表會保留在 Orbit。';
+
+  @override
+  String get wemustSignOut => '登出';
+
+  @override
+  String get wemustLatest => '課表已是最新';
+
+  @override
+  String wemustChanges(int added, int updated, int removed) {
+    return '已更新：新增 $added · 變更 $updated · 移除 $removed';
+  }
+
+  @override
+  String wemustSummary(String term, int total, String changes) {
+    return '$term 學期 · 共 $total 節課 · $changes';
+  }
+
+  @override
+  String wemustLastChecked(String date) {
+    return '上次檢查 $date';
+  }
+
+  @override
+  String wemustLastUpdated(String date) {
+    return '上次更新 $date';
+  }
+
+  @override
+  String get wemustAutoUpdateTitle => '自動更新課表';
+
+  @override
+  String get wemustManualOnly => '僅手動';
+
+  @override
+  String get wemustManualOnlyDescription => '僅手動更新';
+
+  @override
+  String wemustEveryHours(int hours) {
+    return '每 $hours 小時';
+  }
+
+  @override
+  String wemustHours(int hours) {
+    return '$hours 小時';
+  }
+
+  @override
+  String get wemustUnmeteredNetwork => 'Wi-Fi 與乙太網路';
+
+  @override
+  String get wemustAnyNetwork => 'Wi-Fi 與行動數據';
+
+  @override
+  String wemustAutoUpdateDescription(String interval, String network) {
+    return '$interval · $network';
+  }
+
+  @override
+  String get wemustWifiOnly => '僅在 Wi-Fi 下自動更新';
 
   @override
   String resyncPartialFailed(int count) {

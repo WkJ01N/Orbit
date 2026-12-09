@@ -14,6 +14,7 @@ import 'package:orbit/features/import/import_labels.dart';
 import 'package:orbit/features/import/import_plan_editor.dart';
 import 'package:orbit/features/import/import_template_editor.dart';
 import 'package:orbit/features/import/import_templates_page.dart';
+import 'package:orbit/features/import/wemust_import_card.dart';
 import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/import_providers.dart';
@@ -422,6 +423,10 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   @override
   Widget build(BuildContext context) {
     final l = importL10n(context);
+    final theme = Theme.of(context);
+    final sectionTitleStyle = theme.textTheme.titleSmall?.copyWith(
+      color: theme.colorScheme.primary,
+    );
     ref.listen(importConfigurationProvider, (previous, next) {
       if (previous?.valueOrNull == next.valueOrNull ||
           next.valueOrNull == null) {
@@ -469,6 +474,22 @@ class _ImportPageState extends ConsumerState<ImportPage> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
+                    PageModule(
+                      child: Text(
+                        l.wemustOnlineSection,
+                        style: sectionTitleStyle,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const WemustImportCard(),
+                    const SizedBox(height: 16),
+                    PageModule(
+                      child: Text(
+                        l.wemustLocalSection,
+                        style: sectionTitleStyle,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     ExpansionTile(
                       title: PageModule(child: Text(l.importFormatTitle)),
                       children: [

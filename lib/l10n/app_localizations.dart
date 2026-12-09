@@ -1126,6 +1126,288 @@ abstract class AppLocalizations {
   /// **'View schedule'**
   String get importViewGrid;
 
+  /// No description provided for @wemustOnlineSection.
+  ///
+  /// In en, this message translates to:
+  /// **'WeMUST online sync'**
+  String get wemustOnlineSection;
+
+  /// No description provided for @wemustLocalSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Import from local files (Excel / CSV)'**
+  String get wemustLocalSection;
+
+  /// No description provided for @wemustImportTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'WeMUST timetable import'**
+  String get wemustImportTitle;
+
+  /// No description provided for @wemustImportDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to import your Macau University of Science and Technology timetable from WeMUST. Update it in one tap or automatically. Credentials are encrypted on this device.'**
+  String get wemustImportDescription;
+
+  /// No description provided for @wemustSignInImport.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to WeMUST and import'**
+  String get wemustSignInImport;
+
+  /// No description provided for @wemustSignInTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to WeMUST'**
+  String get wemustSignInTitle;
+
+  /// No description provided for @wemustStudentNumber.
+  ///
+  /// In en, this message translates to:
+  /// **'Student number'**
+  String get wemustStudentNumber;
+
+  /// No description provided for @wemustPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Password'**
+  String get wemustPassword;
+
+  /// No description provided for @wemustShowPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Show password'**
+  String get wemustShowPassword;
+
+  /// No description provided for @wemustHidePassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide password'**
+  String get wemustHidePassword;
+
+  /// No description provided for @wemustCredentialSafety.
+  ///
+  /// In en, this message translates to:
+  /// **'Your student number and password are encrypted, stored on this device only, and excluded from cloud sync. Check your password to avoid a lockout after repeated failed attempts.'**
+  String get wemustCredentialSafety;
+
+  /// No description provided for @wemustSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in'**
+  String get wemustSignIn;
+
+  /// No description provided for @wemustMissingCredentials.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your student number and password.'**
+  String get wemustMissingCredentials;
+
+  /// No description provided for @wemustInvalidCredentials.
+  ///
+  /// In en, this message translates to:
+  /// **'The student number or password is incorrect.'**
+  String get wemustInvalidCredentials;
+
+  /// No description provided for @wemustAccountLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'WeMUST has locked this account. Try again after it unlocks.'**
+  String get wemustAccountLocked;
+
+  /// No description provided for @wemustCaptchaRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'WeMUST requires a verification code. Complete verification in WeMUST, then try again here.'**
+  String get wemustCaptchaRequired;
+
+  /// No description provided for @wemustNetworkError.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t connect to WeMUST. Check your network and try again.'**
+  String get wemustNetworkError;
+
+  /// No description provided for @wemustLoginUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t complete WeMUST sign-in. Try again later.'**
+  String get wemustLoginUnavailable;
+
+  /// No description provided for @wemustSessionExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Your WeMUST session expired. Sign in again.'**
+  String get wemustSessionExpired;
+
+  /// No description provided for @wemustSyncFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t update the WeMUST timetable. Try again later.'**
+  String get wemustSyncFailed;
+
+  /// No description provided for @wemustSettingsFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save WeMUST settings. Try again.'**
+  String get wemustSettingsFailed;
+
+  /// No description provided for @wemustAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'WeMUST account'**
+  String get wemustAccount;
+
+  /// No description provided for @wemustConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get wemustConnected;
+
+  /// No description provided for @wemustUpdating.
+  ///
+  /// In en, this message translates to:
+  /// **'Updating'**
+  String get wemustUpdating;
+
+  /// No description provided for @wemustReconnectRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-in required'**
+  String get wemustReconnectRequired;
+
+  /// No description provided for @wemustRelogin.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in again'**
+  String get wemustRelogin;
+
+  /// No description provided for @wemustTerm.
+  ///
+  /// In en, this message translates to:
+  /// **'Term'**
+  String get wemustTerm;
+
+  /// No description provided for @wemustAutomaticTerm.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto (current term)'**
+  String get wemustAutomaticTerm;
+
+  /// No description provided for @wemustUpdateSchedule.
+  ///
+  /// In en, this message translates to:
+  /// **'Update timetable'**
+  String get wemustUpdateSchedule;
+
+  /// No description provided for @wemustSwitchAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch / sign out'**
+  String get wemustSwitchAccount;
+
+  /// No description provided for @wemustSignOutTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign out of WeMUST?'**
+  String get wemustSignOutTitle;
+
+  /// No description provided for @wemustSignOutDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Signing out clears the WeMUST credentials saved on this device. Your imported timetable stays in Orbit.'**
+  String get wemustSignOutDescription;
+
+  /// No description provided for @wemustSignOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign out'**
+  String get wemustSignOut;
+
+  /// No description provided for @wemustLatest.
+  ///
+  /// In en, this message translates to:
+  /// **'Your timetable is up to date'**
+  String get wemustLatest;
+
+  /// No description provided for @wemustChanges.
+  ///
+  /// In en, this message translates to:
+  /// **'Updated · {added} added · {updated} changed · {removed} removed'**
+  String wemustChanges(int added, int updated, int removed);
+
+  /// No description provided for @wemustSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Term {term} · {total, plural, one{1 class} other{{total} classes}} · {changes}'**
+  String wemustSummary(String term, int total, String changes);
+
+  /// No description provided for @wemustLastChecked.
+  ///
+  /// In en, this message translates to:
+  /// **'Last checked {date}'**
+  String wemustLastChecked(String date);
+
+  /// No description provided for @wemustLastUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Last updated {date}'**
+  String wemustLastUpdated(String date);
+
+  /// No description provided for @wemustAutoUpdateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic timetable updates'**
+  String get wemustAutoUpdateTitle;
+
+  /// No description provided for @wemustManualOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual'**
+  String get wemustManualOnly;
+
+  /// No description provided for @wemustManualOnlyDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual updates only'**
+  String get wemustManualOnlyDescription;
+
+  /// No description provided for @wemustEveryHours.
+  ///
+  /// In en, this message translates to:
+  /// **'Every {hours} hours'**
+  String wemustEveryHours(int hours);
+
+  /// No description provided for @wemustHours.
+  ///
+  /// In en, this message translates to:
+  /// **'{hours} hours'**
+  String wemustHours(int hours);
+
+  /// No description provided for @wemustUnmeteredNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi & Ethernet'**
+  String get wemustUnmeteredNetwork;
+
+  /// No description provided for @wemustAnyNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi & mobile data'**
+  String get wemustAnyNetwork;
+
+  /// No description provided for @wemustAutoUpdateDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'{interval} · {network}'**
+  String wemustAutoUpdateDescription(String interval, String network);
+
+  /// No description provided for @wemustWifiOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-update on Wi-Fi only'**
+  String get wemustWifiOnly;
+
   /// No description provided for @resyncPartialFailed.
   ///
   /// In en, this message translates to:

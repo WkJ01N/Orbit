@@ -134,8 +134,10 @@ void main() {
       await tester.ensureVisible(find.text('Select XLSX / CSV schedule files'));
       await tapWorker(tester, find.text('Select XLSX / CSV schedule files'));
       expect(picker.extensions, ['xlsx', 'csv']);
+      final selectedFile = find.textContaining('courses.csv');
+      await reveal(tester, selectedFile);
       expect(
-        find.textContaining('courses.csv'),
+        selectedFile,
         findsWidgets,
         reason: tester
             .widgetList<Text>(find.byType(Text))
