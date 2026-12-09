@@ -17,7 +17,6 @@ Future<void> _openPanel(
   required double width,
   bool disableAnimations = false,
   double panelHeight = 240,
-  bool showDragHandle = false,
   ValueChanged<int?>? onResult,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -40,7 +39,6 @@ Future<void> _openPanel(
               final result = await showAdaptiveBottomSheet<int>(
                 context: context,
                 isScrollControlled: true,
-                showDragHandle: showDragHandle,
                 builder: (context) => SizedBox(
                   key: _panel,
                   width: 520,
@@ -66,6 +64,25 @@ Future<void> _openPanel(
   await tester.pump();
 }
 
+void _expectHandle(WidgetTester tester, Finder content) {
+  final sheet = find.byType(BottomSheet);
+  final handle = find.byType(OrbitBottomSheetHandle);
+  final bar = find.descendant(of: handle, matching: find.byType(DecoratedBox));
+  expect(handle, findsOneWidget);
+  expect(tester.widget<BottomSheet>(sheet).showDragHandle, isFalse);
+  expect(tester.getSize(bar), const Size(36, 4));
+  expect(tester.getCenter(bar).dx, tester.getCenter(sheet).dx);
+  expect(tester.getTopLeft(bar).dy - tester.getTopLeft(sheet).dy, 10);
+  expect(tester.getTopLeft(content).dy - tester.getBottomLeft(bar).dy, 12);
+  final decoration =
+      tester.widget<DecoratedBox>(bar).decoration as ShapeDecoration;
+  expect(decoration.shape, const StadiumBorder());
+  expect(
+    decoration.color,
+    Theme.of(tester.element(bar)).colorScheme.outlineVariant,
+  );
+}
+
 void main() {
   testWidgets('narrow sheet eases up, fades the barrier and follows a drag', (
     tester,
@@ -79,13 +96,14 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 140));
     final top = tester.getTopLeft(panel).dy;
-    expect(top, closeTo(800 - 240 * Curves.easeOutCubic.transform(.5), 1));
+    expect(top, closeTo(800 - 266 * Curves.easeOutCubic.transform(.5) + 26, 1));
     final barrier = tester.widget<AnimatedModalBarrier>(
       find.byType(AnimatedModalBarrier),
     );
     expect(barrier.color.value!.a, inExclusiveRange(0, Colors.black54.a));
 
     await tester.pumpAndSettle();
+    _expectHandle(tester, panel);
     final gesture = await tester.startGesture(
       tester.getTopLeft(panel) + const Offset(120, 24),
     );
@@ -136,6 +154,7 @@ void main() {
       expect(scale.scale.value, inExclusiveRange(.94, 1));
       await tester.pumpAndSettle();
       expect(tester.getSize(panel).width, 480);
+      expect(find.byType(OrbitBottomSheetHandle), findsNothing);
 
       await tester.tap(find.byKey(_close));
       await tester.pump();
@@ -156,17 +175,12 @@ void main() {
       tester.view.viewPadding = const FakeViewPadding(top: 34);
       addTearDown(tester.view.resetPadding);
       addTearDown(tester.view.resetViewPadding);
-      await _openPanel(
-        tester,
-        width: 320,
-        panelHeight: 1200,
-        showDragHandle: true,
-      );
+      await _openPanel(tester, width: 320, panelHeight: 1200);
       await tester.pumpAndSettle();
 
       final panel = find.byKey(_panel);
       final bottomSheet = tester.widget<BottomSheet>(find.byType(BottomSheet));
-      expect(bottomSheet.showDragHandle, isTrue);
+      _expectHandle(tester, panel);
       expect(bottomSheet.constraints?.maxHeight, closeTo(800 * .88, .01));
       expect(tester.getTopLeft(panel).dy, greaterThan(34));
       expect(tester.getBottomLeft(panel).dy, 800);
@@ -229,10 +243,7 @@ void main() {
         ModalRoute.of(tester.element(editor)),
         isA<ModalBottomSheetRoute>(),
       );
-      expect(
-        tester.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
-        isTrue,
-      );
+      _expectHandle(tester, editor);
       expect(tester.getTopLeft(editor).dy, greaterThan(36));
 
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);

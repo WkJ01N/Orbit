@@ -12,7 +12,6 @@ import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/android_widget_settings.dart';
 import 'package:orbit/models/android_widget_text.dart';
-import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/providers/widget_providers.dart';
 import 'package:orbit/services/android_widget_service.dart';
 import 'package:uuid/uuid.dart';
@@ -197,149 +196,149 @@ class _AndroidWidgetSettingsPageState
     final notifier = ref.read(androidWidgetSettingsProvider.notifier);
     final status = _status;
 
-    return Scaffold(
-      appBar: BackgroundAppBar(child: AppBar(title: Text(text.title))),
-      body: BackgroundRegion(
-        region: BackgroundRegionId.content,
-        child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          children: [
-            SettingsGroup(
-              title: text.previewSection,
-              children: [_WidgetPreviewCard(settings: settings, text: text)],
-            ),
-            SettingsGroup(
-              title: text.addSection,
-              children: [
-                PageModule(
-                  child: ListTile(
-                    key: const Key('pin-next-class-widget'),
-                    leading: const Icon(Icons.view_agenda_outlined),
-                    title: Text(text.nextClassTitle),
-                    subtitle: Text(
-                      status == null
-                          ? text.nextClassSubtitle
-                          : '${text.nextClassSubtitle}\n${text.addedCount(status.nextClassCount)}',
-                    ),
-                    isThreeLine: status != null,
-                    trailing: _pinButton(
-                      AndroidWidgetKind.nextClass,
-                      text.addAction,
-                    ),
+    return BackgroundScaffold(
+      appBar: AppBar(title: Text(text.title)),
+      body: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: [
+          SettingsGroup(
+            horizontalMargin: 0,
+            title: text.previewSection,
+            children: [_WidgetPreviewCard(settings: settings, text: text)],
+          ),
+          SettingsGroup(
+            horizontalMargin: 0,
+            title: text.addSection,
+            children: [
+              PageModule(
+                child: ListTile(
+                  key: const Key('pin-next-class-widget'),
+                  leading: const Icon(Icons.view_agenda_outlined),
+                  title: Text(text.nextClassTitle),
+                  subtitle: Text(
+                    status == null
+                        ? text.nextClassSubtitle
+                        : '${text.nextClassSubtitle}\n${text.addedCount(status.nextClassCount)}',
+                  ),
+                  isThreeLine: status != null,
+                  trailing: _pinButton(
+                    AndroidWidgetKind.nextClass,
+                    text.addAction,
                   ),
                 ),
-                PageModule(
-                  child: ListTile(
-                    key: const Key('pin-today-schedule-widget'),
-                    leading: const Icon(Icons.calendar_view_day_outlined),
-                    title: Text(text.todayScheduleTitle),
-                    subtitle: Text(
-                      status == null
-                          ? text.todayScheduleSubtitle
-                          : '${text.todayScheduleSubtitle}\n${text.addedCount(status.todayScheduleCount)}',
-                    ),
-                    isThreeLine: status != null,
-                    trailing: _pinButton(
-                      AndroidWidgetKind.todaySchedule,
-                      text.addAction,
-                    ),
+              ),
+              PageModule(
+                child: ListTile(
+                  key: const Key('pin-today-schedule-widget'),
+                  leading: const Icon(Icons.calendar_view_day_outlined),
+                  title: Text(text.todayScheduleTitle),
+                  subtitle: Text(
+                    status == null
+                        ? text.todayScheduleSubtitle
+                        : '${text.todayScheduleSubtitle}\n${text.addedCount(status.todayScheduleCount)}',
+                  ),
+                  isThreeLine: status != null,
+                  trailing: _pinButton(
+                    AndroidWidgetKind.todaySchedule,
+                    text.addAction,
                   ),
                 ),
-              ],
-            ),
-            SettingsGroup(
-              title: text.displaySection,
-              children: [
-                PageModule(
-                  child: SwitchListTile(
-                    key: const Key('widget-show-deadlines-switch'),
-                    title: Text(text.showDeadlinesTitle),
-                    subtitle: Text(text.showDeadlinesSubtitle),
-                    value: settings.showDeadlines,
-                    onChanged: notifier.setShowDeadlines,
-                  ),
+              ),
+            ],
+          ),
+          SettingsGroup(
+            horizontalMargin: 0,
+            title: text.displaySection,
+            children: [
+              PageModule(
+                child: SwitchListTile(
+                  key: const Key('widget-show-deadlines-switch'),
+                  title: Text(text.showDeadlinesTitle),
+                  subtitle: Text(text.showDeadlinesSubtitle),
+                  value: settings.showDeadlines,
+                  onChanged: notifier.setShowDeadlines,
                 ),
-                SettingsSubpanel(
+              ),
+              SettingsSubpanel(
+                enabled: settings.showDeadlines,
+                child: SettingsChoiceTile(
                   enabled: settings.showDeadlines,
-                  child: SettingsChoiceTile(
-                    enabled: settings.showDeadlines,
-                    title: Text(text.lookaheadTitle),
-                    trailing: DropdownButton<int>(
-                      key: const Key('widget-lookahead-dropdown'),
-                      value: settings.deadlineLookaheadDays,
-                      underline: const SizedBox.shrink(),
-                      onChanged: settings.showDeadlines
-                          ? (value) {
-                              if (value != null) {
-                                notifier.setDeadlineLookaheadDays(value);
-                              }
+                  title: Text(text.lookaheadTitle),
+                  trailing: DropdownButton<int>(
+                    key: const Key('widget-lookahead-dropdown'),
+                    value: settings.deadlineLookaheadDays,
+                    underline: const SizedBox.shrink(),
+                    onChanged: settings.showDeadlines
+                        ? (value) {
+                            if (value != null) {
+                              notifier.setDeadlineLookaheadDays(value);
                             }
-                          : null,
-                      items: AndroidWidgetSettings.allowedLookaheadDays
-                          .map(
-                            (days) => DropdownMenuItem<int>(
-                              value: days,
-                              child: Text(text.lookaheadDaysLabel(days)),
-                            ),
-                          )
-                          .toList(),
+                          }
+                        : null,
+                    items: AndroidWidgetSettings.allowedLookaheadDays
+                        .map(
+                          (days) => DropdownMenuItem<int>(
+                            value: days,
+                            child: Text(text.lookaheadDaysLabel(days)),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            text.opacityTitle,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          text.opacitySubtitle(settings.backgroundOpacity),
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ],
                     ),
-                  ),
+                    Slider(
+                      key: const Key('widget-opacity-slider'),
+                      value: settings.backgroundOpacity.toDouble(),
+                      min: AndroidWidgetSettings.minOpacity.toDouble(),
+                      max: AndroidWidgetSettings.maxOpacity.toDouble(),
+                      divisions:
+                          AndroidWidgetSettings.maxOpacity -
+                          AndroidWidgetSettings.minOpacity,
+                      label: '${settings.backgroundOpacity}%',
+                      onChanged: (value) =>
+                          notifier.setBackgroundOpacity(value.round()),
+                    ),
+                  ],
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              text.opacityTitle,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            text.opacitySubtitle(settings.backgroundOpacity),
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  color: Theme.of(context).colorScheme.primary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        ],
-                      ),
-                      Slider(
-                        key: const Key('widget-opacity-slider'),
-                        value: settings.backgroundOpacity.toDouble(),
-                        min: AndroidWidgetSettings.minOpacity.toDouble(),
-                        max: AndroidWidgetSettings.maxOpacity.toDouble(),
-                        divisions:
-                            AndroidWidgetSettings.maxOpacity -
-                            AndroidWidgetSettings.minOpacity,
-                        label: '${settings.backgroundOpacity}%',
-                        onChanged: (value) =>
-                            notifier.setBackgroundOpacity(value.round()),
-                      ),
-                    ],
-                  ),
+              ),
+              PageModule(
+                child: ListTile(
+                  key: const Key('widget-refresh-now'),
+                  leading: const Icon(Icons.refresh_rounded),
+                  title: Text(text.refreshTitle),
+                  subtitle: Text(text.refreshSubtitle),
+                  onTap: _refreshNow,
                 ),
-                PageModule(
-                  child: ListTile(
-                    key: const Key('widget-refresh-now'),
-                    leading: const Icon(Icons.refresh_rounded),
-                    title: Text(text.refreshTitle),
-                    subtitle: Text(text.refreshSubtitle),
-                    onTap: _refreshNow,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-          ],
-        ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
       ),
     );
   }

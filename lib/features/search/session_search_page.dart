@@ -97,7 +97,7 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(vertical: 16),
             child: PageModule(
               child: TextField(
                 controller: _controller,
@@ -117,7 +117,7 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
           ),
           if (!_loading && _results.length >= _resultLimit)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              padding: const EdgeInsets.only(bottom: 8),
               child: PageModule(
                 child: Text(
                   l10n.searchResultsTruncated(_resultLimit),

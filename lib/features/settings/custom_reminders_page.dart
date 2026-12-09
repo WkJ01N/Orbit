@@ -449,7 +449,7 @@ class _CustomReminderEditorState extends ConsumerState<CustomReminderEditor> {
         body: Form(
           key: _form,
           child: ListView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.symmetric(vertical: 20),
             children: [
               PageModule(
                 child: TextFormField(

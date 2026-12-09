@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/background/background_media.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:orbit/features/grid/grid_page.dart';
 import 'package:orbit/features/import/import_page.dart';
 import 'package:orbit/features/settings/settings_page.dart';
@@ -105,7 +106,7 @@ class BackgroundSettingsPage extends ConsumerWidget {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(vertical: 16),
               child: PageModule(
                 child: FilledButton.icon(
                   key: const Key('background-configure'),
@@ -757,91 +758,94 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
             ),
           ),
         ),
-        body: Column(
-          children: [
-            if (_busy) const LinearProgressIndicator(),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: PageModule(
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+        body: OrbitPageBody(
+          child: Column(
+            children: [
+              if (_busy) const LinearProgressIndicator(),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: PageModule(
+                    child: Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
                     ),
                   ),
                 ),
+              Expanded(
+                child: _step == 0
+                    ? _pageChooser(t)
+                    : wide
+                    ? Row(
+                        children: [
+                          Expanded(child: _preview(viewport, t)),
+                          const SizedBox(width: 16),
+                          SizedBox(width: 340, child: _controls(t)),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          Expanded(child: _preview(viewport, t)),
+                          PageModule(
+                            child: TextButton.icon(
+                              onPressed: () => setState(
+                                () => _expandedControls = !_expandedControls,
+                              ),
+                              icon: Icon(
+                                _expandedControls
+                                    ? Icons.expand_more
+                                    : Icons.expand_less,
+                              ),
+                              label: Text(t.t('Adjustments', '调整选项', '調整選項')),
+                            ),
+                          ),
+                          SizedBox(
+                            height: math.min(
+                              _expandedControls ? 300 : 150,
+                              viewport.height * (_expandedControls ? .42 : .23),
+                            ),
+                            child: _controls(t),
+                          ),
+                        ],
+                      ),
               ),
-            Expanded(
-              child: _step == 0
-                  ? _pageChooser(t)
-                  : wide
-                  ? Row(
-                      children: [
-                        Expanded(child: _preview(viewport, t)),
-                        SizedBox(width: 340, child: _controls(t)),
-                      ],
-                    )
-                  : Column(
-                      children: [
-                        Expanded(child: _preview(viewport, t)),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Row(
+                    children: [
+                      if (_step > 0)
                         PageModule(
-                          child: TextButton.icon(
-                            onPressed: () => setState(
-                              () => _expandedControls = !_expandedControls,
-                            ),
-                            icon: Icon(
-                              _expandedControls
-                                  ? Icons.expand_more
-                                  : Icons.expand_less,
-                            ),
-                            label: Text(t.t('Adjustments', '调整选项', '調整選項')),
+                          child: TextButton(
+                            onPressed: _busy ? null : _previous,
+                            child: Text(t.t('Back', '上一步', '上一步')),
                           ),
                         ),
-                        SizedBox(
-                          height: math.min(
-                            _expandedControls ? 300 : 150,
-                            viewport.height * (_expandedControls ? .42 : .23),
-                          ),
-                          child: _controls(t),
-                        ),
-                      ],
-                    ),
-            ),
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  children: [
-                    if (_step > 0)
+                      const Spacer(),
                       PageModule(
-                        child: TextButton(
-                          onPressed: _busy ? null : _previous,
-                          child: Text(t.t('Back', '上一步', '上一步')),
+                        child: FilledButton(
+                          key: const Key('background-next-save'),
+                          onPressed: _busy
+                              ? null
+                              : _step == 2
+                              ? () => _save()
+                              : _next,
+                          child: Text(
+                            _step == 2
+                                ? t.t('Save', '保存', '儲存')
+                                : t.t('Next', '下一步', '下一步'),
+                          ),
                         ),
                       ),
-                    const Spacer(),
-                    PageModule(
-                      child: FilledButton(
-                        key: const Key('background-next-save'),
-                        onPressed: _busy
-                            ? null
-                            : _step == 2
-                            ? () => _save()
-                            : _next,
-                        child: Text(
-                          _step == 2
-                              ? t.t('Save', '保存', '儲存')
-                              : t.t('Next', '下一步', '下一步'),
-                        ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -940,7 +944,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
     ];
     return SingleChildScrollView(
       key: ValueKey('controls-${_page.name}-$_step'),
-      padding: EdgeInsets.symmetric(horizontal: desktop ? 16 : 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
         children: [
           if (_step == 2) ...[

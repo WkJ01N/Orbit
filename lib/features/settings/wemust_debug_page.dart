@@ -1,5 +1,6 @@
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:flutter/material.dart';
+import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/models/navigation_assist_text.dart';
@@ -70,35 +71,37 @@ class _WemustDebugPageState extends ConsumerState<WemustDebugPage> {
           ),
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          SelectableText(diagnostic),
-          const SizedBox(height: 16),
-          PageModule(child: Text(t.manualPath)),
-          PageModule(
-            child: FilledButton(
-              onPressed: _busy ? null : () => _test(true),
-              child: Text(t.openTimetable),
-            ),
-          ),
-          PageModule(
-            child: OutlinedButton(
-              onPressed: _busy ? null : () => _test(false),
-              child: Text(
-                t.pick('Open WeMust only', '仅打开 WeMust', '僅開啟 WeMust'),
+      body: OrbitPageBody(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          children: [
+            SelectableText(diagnostic),
+            const SizedBox(height: 16),
+            PageModule(child: Text(t.manualPath)),
+            PageModule(
+              child: FilledButton(
+                onPressed: _busy ? null : () => _test(true),
+                child: Text(t.openTimetable),
               ),
             ),
-          ),
-          if (_busy) const LinearProgressIndicator(),
-          PageModule(
-            child: TextButton(
-              onPressed: () =>
-                  Clipboard.setData(ClipboardData(text: diagnostic)),
-              child: Text(t.pick('Copy diagnostics', '复制诊断信息', '複製診斷資訊')),
+            PageModule(
+              child: OutlinedButton(
+                onPressed: _busy ? null : () => _test(false),
+                child: Text(
+                  t.pick('Open WeMust only', '仅打开 WeMust', '僅開啟 WeMust'),
+                ),
+              ),
             ),
-          ),
-        ],
+            if (_busy) const LinearProgressIndicator(),
+            PageModule(
+              child: TextButton(
+                onPressed: () =>
+                    Clipboard.setData(ClipboardData(text: diagnostic)),
+                child: Text(t.pick('Copy diagnostics', '复制诊断信息', '複製診斷資訊')),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

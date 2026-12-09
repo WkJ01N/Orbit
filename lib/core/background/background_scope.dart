@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:orbit/models/background_settings.dart';
 
 class BackgroundRegionRegistration {
@@ -357,6 +358,9 @@ class BackgroundScaffold extends StatelessWidget {
     appBar: appBar == null ? null : BackgroundAppBar(child: appBar!),
     body: body == null
         ? null
-        : BackgroundRegion(region: BackgroundRegionId.content, child: body!),
+        : BackgroundRegion(
+            region: BackgroundRegionId.content,
+            child: OrbitPageBody(child: body!),
+          ),
   );
 }

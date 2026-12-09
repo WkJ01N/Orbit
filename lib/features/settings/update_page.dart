@@ -5,6 +5,7 @@ import 'package:orbit/models/navigation_assist_text.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/app_info.dart';
@@ -272,7 +273,7 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
     return BackgroundScaffold(
       appBar: AppBar(title: PageModule(child: Text(t.check))),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(vertical: 16),
         children: [
           PageModule(
             child: Text(
@@ -575,31 +576,33 @@ class _ReleaseHistoryPageState extends ConsumerState<_ReleaseHistoryPage> {
           child: Text(t.pick('Version history', '历史版本', '歷史版本')),
         ),
       ),
-      body: ListView(
-        children: [
-          for (final item in _items)
-            PageModule(
-              child: ListTile(
-                title: Text('v${item.version}'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.pop(context, item.version),
+      body: OrbitPageBody(
+        child: ListView(
+          children: [
+            for (final item in _items)
+              PageModule(
+                child: ListTile(
+                  title: Text('v${item.version}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(context, item.version),
+                ),
               ),
-            ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: PageModule(child: Text(_error!)),
-            ),
-          if (_busy)
-            const LinearProgressIndicator()
-          else if (_more)
-            PageModule(
-              child: TextButton(
-                onPressed: _load,
-                child: Text(t.pick('Load more', '加载更多', '載入更多')),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: PageModule(child: Text(_error!)),
               ),
-            ),
-        ],
+            if (_busy)
+              const LinearProgressIndicator()
+            else if (_more)
+              PageModule(
+                child: TextButton(
+                  onPressed: _load,
+                  child: Text(t.pick('Load more', '加载更多', '載入更多')),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

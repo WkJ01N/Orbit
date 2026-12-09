@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/formatters/date_time_formatters.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/theme/app_theme.dart';
-import 'package:orbit/core/theme/layout_breakpoints.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/color_picker_dialog.dart';
+import 'package:orbit/core/widgets/orbit_detail_card.dart';
 import 'package:orbit/features/archive/archive_actions.dart';
 import 'package:orbit/features/reminder/strong_badge.dart';
 import 'package:orbit/features/session/session_action_menu.dart';
@@ -52,8 +51,7 @@ class SessionDetailSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context)!;
-    final bottomSheet =
-        MediaQuery.sizeOf(context).width < kNarrowDialogBreakpoint;
+    final bottomSheet = ModalRoute.of(context) is ModalBottomSheetRoute;
     final showTeachers = !session.isExam && session.teachers.isNotEmpty;
     final faculty = session.faculty.trim();
     final note = session.note;
@@ -69,34 +67,22 @@ class SessionDetailSheet extends ConsumerWidget {
       left: false,
       right: false,
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, bottomSheet ? 10 : 20, 20, 20),
+        padding: EdgeInsets.fromLTRB(20, bottomSheet ? 0 : 20, 20, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (bottomSheet) ...[
-              Center(
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: scheme.outlineVariant,
-                    shape: const StadiumBorder(),
-                  ),
-                  child: const SizedBox(width: 36, height: 4),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
             _SessionHeading(session: session),
             const SizedBox(height: 14),
-            _DetailCard(
+            OrbitDetailCard(
               color: scheme.surfaceContainerHigh,
               children: [
-                _DetailRow(
+                OrbitDetailRow(
                   icon: Icons.calendar_today_outlined,
                   label: l10n.fieldDate,
                   child: Text(formatIsoDate(session.date)),
                 ),
-                _DetailRow(
+                OrbitDetailRow(
                   icon: Icons.schedule_outlined,
                   child: Wrap(
                     spacing: 8,
@@ -117,7 +103,7 @@ class SessionDetailSheet extends ConsumerWidget {
                   ),
                 ),
                 if (session.room.trim().isNotEmpty)
-                  _DetailRow(
+                  OrbitDetailRow(
                     icon: Icons.room_outlined,
                     label: l10n.fieldRoom,
                     child: Text(
@@ -128,7 +114,7 @@ class SessionDetailSheet extends ConsumerWidget {
                 if (strong)
                   StrongCourseBadge(
                     session: session,
-                    layout: (icon, label) => _DetailRow(
+                    layout: (icon, label) => OrbitDetailRow(
                       icon: icon,
                       textStyle: Theme.of(context).textTheme.labelSmall,
                       child: Text(label),
@@ -138,11 +124,11 @@ class SessionDetailSheet extends ConsumerWidget {
             ),
             if (showTeachers || faculty.isNotEmpty) ...[
               const SizedBox(height: 8),
-              _DetailCard(
+              OrbitDetailCard(
                 color: scheme.surfaceContainerLow,
                 children: [
                   if (showTeachers)
-                    _DetailRow(
+                    OrbitDetailRow(
                       icon: Icons.person_outline_rounded,
                       child: Text(
                         session.teachers.join(
@@ -151,7 +137,7 @@ class SessionDetailSheet extends ConsumerWidget {
                       ),
                     ),
                   if (faculty.isNotEmpty)
-                    _DetailRow(
+                    OrbitDetailRow(
                       icon: Icons.school_outlined,
                       label: l10n.fieldFaculty,
                       child: Text(faculty),
@@ -161,10 +147,10 @@ class SessionDetailSheet extends ConsumerWidget {
             ],
             if (note != null && note.trim().isNotEmpty) ...[
               const SizedBox(height: 8),
-              _DetailCard(
+              OrbitDetailCard(
                 color: scheme.tertiaryContainer.withValues(alpha: .38),
                 children: [
-                  _DetailRow(
+                  OrbitDetailRow(
                     icon: Icons.notes_rounded,
                     label: l10n.sessionNoteTitle,
                     child: Text(note),
@@ -317,117 +303,6 @@ class _SessionTag extends StatelessWidget {
       ),
     );
   }
-}
-
-class _DetailCard extends StatelessWidget {
-  const _DetailCard({required this.color, required this.children});
-
-  final Color color;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 6,
-          children: children,
-        ),
-      ),
-    );
-  }
-}
-
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({
-    required this.icon,
-    required this.child,
-    this.label,
-    this.textStyle,
-  });
-
-  final IconData icon;
-  final Widget child;
-  final String? label;
-  final TextStyle? textStyle;
-
-  static const _iconSize = 18.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final style = textStyle ?? theme.textTheme.bodyMedium;
-    final fontSize = MediaQuery.textScalerOf(
-      context,
-    ).scale(style?.fontSize ?? 14);
-    return Semantics(
-      label: label,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          _DetailIconBaseline(
-            // Digits, capitals and CJK ink sit about .35 em above the
-            // alphabetic baseline. Align to the first line's ink center.
-            baseline: _iconSize / 2 + fontSize * .35,
-            child: Icon(
-              icon,
-              size: _iconSize,
-              applyTextScaling: false,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: DefaultTextStyle.merge(style: style, child: child),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DetailIconBaseline extends SingleChildRenderObjectWidget {
-  const _DetailIconBaseline({required this.baseline, required super.child});
-
-  final double baseline;
-
-  @override
-  _RenderDetailIconBaseline createRenderObject(BuildContext context) =>
-      _RenderDetailIconBaseline(baseline);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderDetailIconBaseline renderObject,
-  ) => renderObject.baseline = baseline;
-}
-
-class _RenderDetailIconBaseline extends RenderProxyBox {
-  _RenderDetailIconBaseline(this._baseline);
-
-  double _baseline;
-
-  set baseline(double value) {
-    if (value == _baseline) return;
-    _baseline = value;
-    markNeedsLayout();
-  }
-
-  @override
-  double computeDistanceToActualBaseline(TextBaseline baseline) => _baseline;
-
-  @override
-  double computeDryBaseline(
-    covariant BoxConstraints constraints,
-    TextBaseline baseline,
-  ) => _baseline;
 }
 
 class _SessionActionButtons extends StatelessWidget {

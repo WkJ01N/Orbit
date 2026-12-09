@@ -1,5 +1,6 @@
 import 'package:orbit/models/v162_text.dart';
 import 'package:flutter/material.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/models/deadline_text.dart';
 import 'package:orbit/features/session/batch_session_edit_sheet.dart';
@@ -10,10 +11,9 @@ enum SessionAddKind { single, batch, deadline, exam }
 
 Future<void> showSessionAddAction(BuildContext context) async {
   final l10n = AppLocalizations.of(context)!;
-  final kind = await showModalBottomSheet<SessionAddKind>(
+  final kind = await showAdaptiveBottomSheet<SessionAddKind>(
     context: context,
-    showDragHandle: true,
-    builder: (sheetContext) => SafeArea(
+    builder: (sheetContext) => SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

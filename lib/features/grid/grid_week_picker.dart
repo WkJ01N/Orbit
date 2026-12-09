@@ -203,7 +203,12 @@ class _WeekPickerPanelState extends State<_WeekPickerPanel> {
         top: false,
         child: Padding(
           key: const Key('grid-week-picker-panel'),
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+          padding: EdgeInsets.fromLTRB(
+            12,
+            ModalRoute.of(context) is ModalBottomSheetRoute ? 0 : 12,
+            12,
+            16,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

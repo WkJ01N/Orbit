@@ -342,7 +342,7 @@ class _SemesterManagementPageState
           }
           final items = snapshot.data!.semesters;
           return ListView.builder(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(vertical: 16),
             itemCount: items.length,
             itemBuilder: (_, i) {
               final s = items[i];

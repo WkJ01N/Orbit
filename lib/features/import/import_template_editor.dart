@@ -330,13 +330,13 @@ class _ImportTemplateEditorState extends State<ImportTemplateEditor> {
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= 800) {
+        if (constraints.maxWidth >= 680) {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(child: table),
               const SizedBox(width: 16),
-              SizedBox(width: 380, child: controls),
+              Expanded(child: controls),
             ],
           );
         }
@@ -354,339 +354,333 @@ class _ImportTemplateEditorState extends State<ImportTemplateEditor> {
     final titles = [l.importLayoutStep, l.importFieldsStep, l.importTestStep];
     return BackgroundScaffold(
       appBar: AppBar(title: Text(l.importTemplates)),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1200),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  '${_step + 1}/3 · ${titles[_step]}',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: [
-                    if (_step == 0) ...[
-                      _input(_name, l.importTemplateName),
-                      DropdownButtonFormField<ImportLayout>(
-                        initialValue: _layout,
-                        isExpanded: true,
-                        items: [
-                          DropdownMenuItem(
-                            value: ImportLayout.list,
-                            child: Text(l.importListLayout),
-                          ),
-                          DropdownMenuItem(
-                            value: ImportLayout.grid,
-                            child: Text(l.importGridLayout),
-                          ),
-                        ],
-                        onChanged: (v) {
-                          if (v == null) return;
-                          _invalidate();
-                          setState(() {
-                            _layout = v;
-                            _testField = null;
-                            _fields = Map.of(
-                              v == ImportLayout.grid
-                                  ? ScheduleImportService.basicGrid.fields
-                                  : <ImportField, FieldMapping>{},
-                            );
-                            _hints = Map.of(
-                              v == ImportLayout.grid
-                                  ? ScheduleImportService
-                                        .basicGrid
-                                        .editorHints
-                                        .fields
-                                  : <ImportField, VisualExtractionHint>{},
-                            );
-                            _block = v == ImportLayout.grid
-                                ? ScheduleImportService.basicGrid.blockRule
-                                : const RegexRule();
-                            _blockMode = v == ImportLayout.grid
-                                ? 'blankLines'
-                                : 'single';
-                          });
-                        },
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              '${_step + 1}/3 · ${titles[_step]}',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                if (_step == 0) ...[
+                  _input(_name, l.importTemplateName),
+                  DropdownButtonFormField<ImportLayout>(
+                    initialValue: _layout,
+                    isExpanded: true,
+                    items: [
+                      DropdownMenuItem(
+                        value: ImportLayout.list,
+                        child: Text(l.importListLayout),
                       ),
-                      const SizedBox(height: 16),
-                      _workspace(
-                        onCell: _markCell,
-                        inspector: [
-                          Text(l.importTapCellHint),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              _toolChip(_CellTool.headerRow, l.importHeaderRow),
-                              _toolChip(_CellTool.firstRow, l.importFirstRow),
-                              _toolChip(_CellTool.lastRow, l.importLastRow),
-                              if (_layout == ImportLayout.grid) ...[
-                                _toolChip(
-                                  _CellTool.firstColumn,
-                                  l.importFirstColumn,
-                                ),
-                                _toolChip(
-                                  _CellTool.lastColumn,
-                                  l.importLastColumn,
-                                ),
-                                _toolChip(
-                                  _CellTool.weekday,
-                                  l.importWeekdaySource,
-                                ),
-                                _toolChip(
-                                  _CellTool.period,
-                                  l.importPeriodsSource,
-                                ),
-                              ],
-                            ],
-                          ),
-                          ExpansionTile(
-                            title: Text(l.importAdvanced),
-                            childrenPadding: const EdgeInsets.only(top: 12),
-                            children: [
-                              _input(_header, l.importHeaderRow),
-                              _input(_first, l.importFirstRow),
-                              _input(_last, l.importLastRow),
-                              if (_layout == ImportLayout.grid) ...[
-                                _input(_left, l.importFirstColumn),
-                                _input(_right, l.importLastColumn),
-                                _input(_days, l.importWeekdayColumns),
-                                _input(_periods, l.importPeriodRows),
-                              ],
-                            ],
-                          ),
-                        ],
+                      DropdownMenuItem(
+                        value: ImportLayout.grid,
+                        child: Text(l.importGridLayout),
                       ),
                     ],
-                    if (_step == 1) ...[
-                      Text(l.importHelp),
+                    onChanged: (v) {
+                      if (v == null) return;
+                      _invalidate();
+                      setState(() {
+                        _layout = v;
+                        _testField = null;
+                        _fields = Map.of(
+                          v == ImportLayout.grid
+                              ? ScheduleImportService.basicGrid.fields
+                              : <ImportField, FieldMapping>{},
+                        );
+                        _hints = Map.of(
+                          v == ImportLayout.grid
+                              ? ScheduleImportService
+                                    .basicGrid
+                                    .editorHints
+                                    .fields
+                              : <ImportField, VisualExtractionHint>{},
+                        );
+                        _block = v == ImportLayout.grid
+                            ? ScheduleImportService.basicGrid.blockRule
+                            : const RegexRule();
+                        _blockMode = v == ImportLayout.grid
+                            ? 'blankLines'
+                            : 'single';
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  _workspace(
+                    onCell: _markCell,
+                    inspector: [
+                      Text(l.importTapCellHint),
                       const SizedBox(height: 8),
-                      _workspace(
-                        onCell: _mapSelectedField,
-                        inspector: [
-                          Text(l.importTapColumnHint),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final field in ImportField.values)
-                                ChoiceChip(
-                                  label: Text(importFieldLabel(l, field)),
-                                  selected: _selectedField == field,
-                                  onSelected: (_) =>
-                                      setState(() => _selectedField = field),
-                                ),
-                            ],
-                          ),
-                          for (final field in ImportField.values)
-                            ListTile(
-                              selected: _selectedField == field,
-                              title: Text(importFieldLabel(l, field)),
-                              subtitle: _fields[field] == null
-                                  ? Text(l.importNone)
-                                  : Text(_mappingLabel(_fields[field]!)),
-                              onTap: () => _editField(field),
-                              trailing: _fields[field] == null
-                                  ? const Icon(Icons.add)
-                                  : IconButton(
-                                      tooltip: l.actionDelete,
-                                      icon: const Icon(
-                                        Icons.remove_circle_outline,
-                                      ),
-                                      onPressed: () {
-                                        _invalidate();
-                                        setState(() {
-                                          _fields.remove(field);
-                                          _hints.remove(field);
-                                          if (_testField == field) {
-                                            _testField = null;
-                                          }
-                                        });
-                                      },
-                                    ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _toolChip(_CellTool.headerRow, l.importHeaderRow),
+                          _toolChip(_CellTool.firstRow, l.importFirstRow),
+                          _toolChip(_CellTool.lastRow, l.importLastRow),
+                          if (_layout == ImportLayout.grid) ...[
+                            _toolChip(
+                              _CellTool.firstColumn,
+                              l.importFirstColumn,
                             ),
-                          const Divider(),
-                          DropdownButtonFormField<String>(
-                            initialValue: _blockMode,
-                            decoration: InputDecoration(
-                              labelText: l.importBlockPattern,
-                            ),
-                            items: [
-                              DropdownMenuItem(
-                                value: 'single',
-                                child: Text(l.importBlockModeSingle),
-                              ),
-                              DropdownMenuItem(
-                                value: 'blankLines',
-                                child: Text(l.importBlockModeBlankLines),
-                              ),
-                              DropdownMenuItem(
-                                value: 'regex',
-                                child: Text(l.importBlockModeRegex),
-                              ),
-                            ],
-                            onChanged: (value) {
-                              if (value == null) return;
-                              _invalidate();
-                              setState(() {
-                                _blockMode = value;
-                                if (value == 'single') {
-                                  _block = const RegexRule();
-                                  _repeat = false;
-                                } else if (value == 'blankLines') {
-                                  _block = const RegexRule(
-                                    pattern: r'\r?\n\s*\r?\n',
-                                  );
-                                  _repeat = false;
-                                }
-                              });
-                            },
-                          ),
-                          if (_blockMode == 'regex') ...[
-                            RegexRuleEditor(
-                              initial: _block,
-                              onChanged: (rule) {
-                                _invalidate();
-                                setState(() => _block = rule);
-                              },
-                            ),
-                            SwitchListTile(
-                              title: Text(l.importRepeatBlocks),
-                              value: _repeat,
-                              onChanged: (v) {
-                                _invalidate();
-                                setState(() => _repeat = v);
-                              },
-                            ),
+                            _toolChip(_CellTool.lastColumn, l.importLastColumn),
+                            _toolChip(_CellTool.weekday, l.importWeekdaySource),
+                            _toolChip(_CellTool.period, l.importPeriodsSource),
+                          ],
+                        ],
+                      ),
+                      ExpansionTile(
+                        title: Text(l.importAdvanced),
+                        childrenPadding: const EdgeInsets.only(top: 12),
+                        children: [
+                          _input(_header, l.importHeaderRow),
+                          _input(_first, l.importFirstRow),
+                          _input(_last, l.importLastRow),
+                          if (_layout == ImportLayout.grid) ...[
+                            _input(_left, l.importFirstColumn),
+                            _input(_right, l.importLastColumn),
+                            _input(_days, l.importWeekdayColumns),
+                            _input(_periods, l.importPeriodRows),
                           ],
                         ],
                       ),
                     ],
-                    if (_step == 2) ...[
-                      TextField(
-                        controller: _sample,
-                        minLines: 4,
-                        maxLines: 10,
-                        decoration: InputDecoration(
-                          labelText: l.importTestText,
-                          border: const OutlineInputBorder(),
-                        ),
+                  ),
+                ],
+                if (_step == 1) ...[
+                  Text(l.importHelp),
+                  const SizedBox(height: 8),
+                  _workspace(
+                    onCell: _mapSelectedField,
+                    inspector: [
+                      Text(l.importTapColumnHint),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final field in ImportField.values)
+                            ChoiceChip(
+                              label: Text(importFieldLabel(l, field)),
+                              selected: _selectedField == field,
+                              onSelected: (_) =>
+                                  setState(() => _selectedField = field),
+                            ),
+                        ],
                       ),
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<ImportField>(
-                        initialValue: _testField,
+                      for (final field in ImportField.values)
+                        ListTile(
+                          selected: _selectedField == field,
+                          title: Text(importFieldLabel(l, field)),
+                          subtitle: _fields[field] == null
+                              ? Text(l.importNone)
+                              : Text(_mappingLabel(_fields[field]!)),
+                          onTap: () => _editField(field),
+                          trailing: _fields[field] == null
+                              ? const Icon(Icons.add)
+                              : IconButton(
+                                  tooltip: l.actionDelete,
+                                  icon: const Icon(Icons.remove_circle_outline),
+                                  onPressed: () {
+                                    _invalidate();
+                                    setState(() {
+                                      _fields.remove(field);
+                                      _hints.remove(field);
+                                      if (_testField == field) {
+                                        _testField = null;
+                                      }
+                                    });
+                                  },
+                                ),
+                        ),
+                      const Divider(),
+                      DropdownButtonFormField<String>(
+                        initialValue: _blockMode,
                         isExpanded: true,
-                        decoration: InputDecoration(labelText: l.importPattern),
+                        decoration: InputDecoration(
+                          labelText: l.importBlockPattern,
+                        ),
                         items: [
-                          DropdownMenuItem<ImportField>(
-                            value: null,
-                            child: Text(l.importBlockPattern),
+                          DropdownMenuItem(
+                            value: 'single',
+                            child: Text(
+                              l.importBlockModeSingle,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                          ..._fields.keys.map(
-                            (f) => DropdownMenuItem(
-                              value: f,
-                              child: Text(importFieldLabel(l, f)),
+                          DropdownMenuItem(
+                            value: 'blankLines',
+                            child: Text(
+                              l.importBlockModeBlankLines,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          DropdownMenuItem(
+                            value: 'regex',
+                            child: Text(
+                              l.importBlockModeRegex,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ],
-                        onChanged: (f) {
+                        onChanged: (value) {
+                          if (value == null) return;
                           _invalidate();
-                          setState(() => _testField = f);
-                        },
-                      ),
-                      OutlinedButton(
-                        onPressed: () async {
-                          final chosen = await chooseImportContext(
-                            context,
-                            widget.configuration,
-                            _context,
-                          );
-                          if (chosen != null && mounted) {
-                            _invalidate();
-                            setState(() => _context = chosen);
-                          }
-                        },
-                        child: Text(l.importPlans),
-                      ),
-                      FilledButton.icon(
-                        onPressed: _busy ? null : _test,
-                        icon: const Icon(Icons.science_outlined),
-                        label: Text(l.importRunTest),
-                      ),
-                      if (_busy) ...[
-                        const LinearProgressIndicator(),
-                        TextButton(
-                          onPressed: _invalidate,
-                          child: Text(l.importCancelTask),
-                        ),
-                      ],
-                      if (_regexResult != null) ...[
-                        Text(l.importMatches),
-                        SelectableText(_regexResult!.groups.join('\n')),
-                        SelectableText(_regexResult!.captures.join('\n')),
-                      ],
-                      if (_preview != null)
-                        ImportResultView(result: _preview!, showTraces: true),
-                    ],
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          _error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-                  ],
-                ),
-              ),
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      if (_step > 0)
-                        TextButton(
-                          onPressed: () => setState(() => _step--),
-                          child: Text(l.importBack),
-                        ),
-                      const Spacer(),
-                      if (_step < 2)
-                        FilledButton(
-                          onPressed: () {
-                            setState(() => _step++);
-                            if (_step == 2) {
-                              _previewDebounce?.cancel();
-                              _previewDebounce = Timer(
-                                const Duration(milliseconds: 100),
-                                _test,
+                          setState(() {
+                            _blockMode = value;
+                            if (value == 'single') {
+                              _block = const RegexRule();
+                              _repeat = false;
+                            } else if (value == 'blankLines') {
+                              _block = const RegexRule(
+                                pattern: r'\r?\n\s*\r?\n',
                               );
+                              _repeat = false;
                             }
+                          });
+                        },
+                      ),
+                      if (_blockMode == 'regex') ...[
+                        RegexRuleEditor(
+                          initial: _block,
+                          onChanged: (rule) {
+                            _invalidate();
+                            setState(() => _block = rule);
                           },
-                          child: Text(l.importNext),
-                        )
-                      else
-                        FilledButton(
-                          onPressed: _busy ? null : _save,
-                          child: Text(l.importSave),
                         ),
+                        SwitchListTile(
+                          title: Text(l.importRepeatBlocks),
+                          value: _repeat,
+                          onChanged: (v) {
+                            _invalidate();
+                            setState(() => _repeat = v);
+                          },
+                        ),
+                      ],
                     ],
                   ),
-                ),
-              ),
-            ],
+                ],
+                if (_step == 2) ...[
+                  TextField(
+                    controller: _sample,
+                    minLines: 4,
+                    maxLines: 10,
+                    decoration: InputDecoration(
+                      labelText: l.importTestText,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<ImportField>(
+                    initialValue: _testField,
+                    isExpanded: true,
+                    decoration: InputDecoration(labelText: l.importPattern),
+                    items: [
+                      DropdownMenuItem<ImportField>(
+                        value: null,
+                        child: Text(l.importBlockPattern),
+                      ),
+                      ..._fields.keys.map(
+                        (f) => DropdownMenuItem(
+                          value: f,
+                          child: Text(importFieldLabel(l, f)),
+                        ),
+                      ),
+                    ],
+                    onChanged: (f) {
+                      _invalidate();
+                      setState(() => _testField = f);
+                    },
+                  ),
+                  OutlinedButton(
+                    onPressed: () async {
+                      final chosen = await chooseImportContext(
+                        context,
+                        widget.configuration,
+                        _context,
+                      );
+                      if (chosen != null && mounted) {
+                        _invalidate();
+                        setState(() => _context = chosen);
+                      }
+                    },
+                    child: Text(l.importPlans),
+                  ),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _test,
+                    icon: const Icon(Icons.science_outlined),
+                    label: Text(l.importRunTest),
+                  ),
+                  if (_busy) ...[
+                    const LinearProgressIndicator(),
+                    TextButton(
+                      onPressed: _invalidate,
+                      child: Text(l.importCancelTask),
+                    ),
+                  ],
+                  if (_regexResult != null) ...[
+                    Text(l.importMatches),
+                    SelectableText(_regexResult!.groups.join('\n')),
+                    SelectableText(_regexResult!.captures.join('\n')),
+                  ],
+                  if (_preview != null)
+                    ImportResultView(result: _preview!, showTraces: true),
+                ],
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      _error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 16),
+              ],
+            ),
           ),
-        ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Row(
+                children: [
+                  if (_step > 0)
+                    TextButton(
+                      onPressed: () => setState(() => _step--),
+                      child: Text(l.importBack),
+                    ),
+                  const Spacer(),
+                  if (_step < 2)
+                    FilledButton(
+                      onPressed: () {
+                        setState(() => _step++);
+                        if (_step == 2) {
+                          _previewDebounce?.cancel();
+                          _previewDebounce = Timer(
+                            const Duration(milliseconds: 100),
+                            _test,
+                          );
+                        }
+                      },
+                      child: Text(l.importNext),
+                    )
+                  else
+                    FilledButton(
+                      onPressed: _busy ? null : _save,
+                      child: Text(l.importSave),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

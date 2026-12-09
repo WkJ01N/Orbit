@@ -1,4 +1,5 @@
 import 'package:orbit/core/widgets/statistics_deletion_choice.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'dart:io';
 import 'package:orbit/features/archive/archive_actions.dart';
@@ -89,9 +90,9 @@ class SessionActionMenu {
       );
     }
 
-    return showModalBottomSheet<SessionAction>(
+    return showAdaptiveBottomSheet<SessionAction>(
       context: context,
-      builder: (context) => SafeArea(
+      builder: (context) => SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

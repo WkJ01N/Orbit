@@ -15,7 +15,7 @@ class PrivacyPolicyPage extends StatelessWidget {
     return BackgroundScaffold(
       appBar: AppBar(title: PageModule(child: Text(text.title))),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+        padding: const EdgeInsets.only(top: 16, bottom: 32),
         children: [
           PageModule(child: Text(text.intro, style: style.bodyLarge)),
           const SizedBox(height: 20),

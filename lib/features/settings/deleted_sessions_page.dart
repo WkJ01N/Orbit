@@ -160,7 +160,7 @@ class _DeletedSessionsPageState extends ConsumerState<DeletedSessionsPage> {
                 ),
               ),
               SafeArea(
-                minimum: const EdgeInsets.all(16),
+                minimum: const EdgeInsets.symmetric(vertical: 16),
                 child: SizedBox(
                   width: double.infinity,
                   child: PageModule(

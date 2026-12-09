@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/formatters/date_time_formatters.dart';
-import 'package:orbit/core/theme/layout_breakpoints.dart';
 import 'package:orbit/core/widgets/adaptive_action_pair.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/features/grid/grid_delete_confirmation.dart';
 import 'package:orbit/features/grid/grid_delete_targets.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
@@ -19,61 +19,48 @@ Future<bool> showGridBatchDeleteDialog(
   required DateTime displayedWeekStart,
 }) async {
   final text = GridActionText.of(context);
-  final mode = await showModalBottomSheet<GridBatchDeleteMode>(
+  final mode = await showAdaptiveBottomSheet<GridBatchDeleteMode>(
     context: context,
-    showDragHandle: true,
-    builder: (context) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(AppLocalizations.of(context)!.gridBatchDeleteTitle),
-            ),
-            ListTile(
-              key: const Key('delete-by-course'),
-              leading: const Icon(Icons.school_outlined),
-              title: Text(text.byCourse),
-              subtitle: Text(text.courseHint),
-              onTap: () => Navigator.pop(context, GridBatchDeleteMode.course),
-            ),
-            ListTile(
-              key: const Key('delete-by-range'),
-              leading: const Icon(Icons.date_range),
-              title: Text(text.byRange),
-              subtitle: Text(text.rangeHint),
-              onTap: () =>
-                  Navigator.pop(context, GridBatchDeleteMode.timeRange),
-            ),
-            ListTile(
-              key: const Key('delete-manually'),
-              leading: const Icon(Icons.checklist),
-              title: Text(text.manually),
-              subtitle: Text(text.manualHint),
-              onTap: () => Navigator.pop(context, GridBatchDeleteMode.manual),
-            ),
-          ],
-        ),
+    builder: (context) => SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            title: Text(AppLocalizations.of(context)!.gridBatchDeleteTitle),
+          ),
+          ListTile(
+            key: const Key('delete-by-course'),
+            leading: const Icon(Icons.school_outlined),
+            title: Text(text.byCourse),
+            subtitle: Text(text.courseHint),
+            onTap: () => Navigator.pop(context, GridBatchDeleteMode.course),
+          ),
+          ListTile(
+            key: const Key('delete-by-range'),
+            leading: const Icon(Icons.date_range),
+            title: Text(text.byRange),
+            subtitle: Text(text.rangeHint),
+            onTap: () => Navigator.pop(context, GridBatchDeleteMode.timeRange),
+          ),
+          ListTile(
+            key: const Key('delete-manually'),
+            leading: const Icon(Icons.checklist),
+            title: Text(text.manually),
+            subtitle: Text(text.manualHint),
+            onTap: () => Navigator.pop(context, GridBatchDeleteMode.manual),
+          ),
+        ],
       ),
     ),
   );
   if (mode == GridBatchDeleteMode.manual) return true;
   if (mode == null || !context.mounted) return false;
-  if (MediaQuery.sizeOf(context).width < kNarrowDialogBreakpoint) {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) =>
-          _GridBatchDeleteForm(mode: mode, weekStart: displayedWeekStart),
-    );
-  } else {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => Dialog(
-        child: _GridBatchDeleteForm(mode: mode, weekStart: displayedWeekStart),
-      ),
-    );
-  }
+  await showAdaptiveBottomSheet<void>(
+    context: context,
+    maxDialogWidth: 560,
+    builder: (_) =>
+        _GridBatchDeleteForm(mode: mode, weekStart: displayedWeekStart),
+  );
   return false;
 }
 
@@ -223,179 +210,175 @@ class _GridBatchDeleteFormState extends ConsumerState<_GridBatchDeleteForm> {
       start: _timeRange ? _start : null,
       end: _timeRange ? _end : null,
     );
-    return SafeArea(
+    return SizedBox(
+      width: 560,
+      height: (size.height * .85).clamp(0, 720),
       child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        padding: EdgeInsets.fromLTRB(
+          16,
+          ModalRoute.of(context) is ModalBottomSheetRoute ? 0 : 16,
+          16,
+          16,
         ),
-        child: SizedBox(
-          width: 560,
-          height: (size.height * .85).clamp(0, 720),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  _timeRange ? text.byRange : text.byCourse,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  decoration: InputDecoration(
-                    labelText: text.searchCourses,
-                    prefixIcon: const Icon(Icons.search),
-                  ),
-                  onChanged: (value) => setState(() => _query = value),
-                ),
-                Expanded(
-                  child: _error != null
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(_error!),
-                              TextButton(
-                                onPressed: _load,
-                                child: Text(l10n.actionRetry),
-                              ),
-                            ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _timeRange ? text.byRange : text.byCourse,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              decoration: InputDecoration(
+                labelText: text.searchCourses,
+                prefixIcon: const Icon(Icons.search),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            Expanded(
+              child: _error != null
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_error!),
+                          TextButton(
+                            onPressed: _load,
+                            child: Text(l10n.actionRetry),
                           ),
-                        )
-                      : _sessions == null
-                      ? const Center(child: CircularProgressIndicator())
-                      : ListView(
+                        ],
+                      ),
+                    )
+                  : _sessions == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView(
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(text.includeArchived),
+                          value: _includeArchived,
+                          onChanged: (value) => setState(() {
+                            _includeArchived = value;
+                            _resetChoices();
+                          }),
+                        ),
+                        if (_timeRange) ...[
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(l10n.gridBatchDeleteStart),
+                            subtitle: Text(formatDateTimeMinute(_start)),
+                            trailing: const Icon(Icons.edit_calendar),
+                            onTap: () => _pick(true),
+                          ),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(l10n.gridBatchDeleteEnd),
+                            subtitle: Text(formatDateTimeMinute(_end)),
+                            trailing: const Icon(Icons.edit_calendar),
+                            onTap: () => _pick(false),
+                          ),
+                          if (!_end.isAfter(_start))
+                            Text(
+                              l10n.gridBatchDeleteInvalidRange,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                        ],
+                        Wrap(
                           children: [
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(text.includeArchived),
-                              value: _includeArchived,
-                              onChanged: (value) => setState(() {
-                                _includeArchived = value;
-                                _resetChoices();
-                              }),
+                            TextButton(
+                              onPressed: shown.isEmpty
+                                  ? null
+                                  : () => setState(() {
+                                      _courseKeys.addAll(
+                                        shown.map((entry) => entry.key),
+                                      );
+                                      _resetChoices();
+                                    }),
+                              child: Text(text.selectAll),
                             ),
-                            if (_timeRange) ...[
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(l10n.gridBatchDeleteStart),
-                                subtitle: Text(formatDateTimeMinute(_start)),
-                                trailing: const Icon(Icons.edit_calendar),
-                                onTap: () => _pick(true),
-                              ),
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(l10n.gridBatchDeleteEnd),
-                                subtitle: Text(formatDateTimeMinute(_end)),
-                                trailing: const Icon(Icons.edit_calendar),
-                                onTap: () => _pick(false),
-                              ),
-                              if (!_end.isAfter(_start))
-                                Text(
-                                  l10n.gridBatchDeleteInvalidRange,
-                                  style: TextStyle(
-                                    color: Theme.of(context).colorScheme.error,
-                                  ),
-                                ),
-                            ],
-                            Wrap(
-                              children: [
-                                TextButton(
-                                  onPressed: shown.isEmpty
-                                      ? null
-                                      : () => setState(() {
-                                          _courseKeys.addAll(
-                                            shown.map((entry) => entry.key),
-                                          );
-                                          _resetChoices();
-                                        }),
-                                  child: Text(text.selectAll),
-                                ),
-                                TextButton(
-                                  onPressed: _courseKeys.isEmpty
-                                      ? null
-                                      : () => setState(() {
-                                          _courseKeys.clear();
-                                          _resetChoices();
-                                        }),
-                                  child: Text(text.clearAll),
-                                ),
-                              ],
+                            TextButton(
+                              onPressed: _courseKeys.isEmpty
+                                  ? null
+                                  : () => setState(() {
+                                      _courseKeys.clear();
+                                      _resetChoices();
+                                    }),
+                              child: Text(text.clearAll),
                             ),
-                            if (shown.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Text(text.noCourses),
-                              ),
-                            ...shown.map((entry) {
-                              final session = entry.value.first;
-                              final archived = entry.value
-                                  .where((s) => s.archived)
-                                  .length;
-                              return CheckboxListTile(
-                                key: ValueKey('delete-course-${entry.key}'),
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(session.courseName),
-                                subtitle: Text(
-                                  '${session.courseCode} · ${session.section} · ${session.semester}\n'
-                                  '${text.classCount(entry.value.length)}${archived > 0 ? ' · ${text.archivedCount(archived)}' : ''}',
-                                ),
-                                value: _courseKeys.contains(entry.key),
-                                onChanged: (_) => setState(() {
-                                  if (!_courseKeys.remove(entry.key)) {
-                                    _courseKeys.add(entry.key);
-                                  }
-                                  _resetChoices();
-                                }),
-                              );
-                            }),
-                            if (candidates.crossing.isNotEmpty) ...[
-                              const Divider(),
-                              Text(
-                                text.boundary,
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              Text(text.boundaryHint),
-                              ...candidates.crossing.map(
-                                (session) => CheckboxListTile(
-                                  key: ValueKey(
-                                    'delete-boundary-${session.id}',
-                                  ),
-                                  title: Text(session.courseName),
-                                  subtitle: Text(
-                                    gridDeleteSessionDescription(session, text),
-                                  ),
-                                  value:
-                                      _boundaryIds.contains(session.id) &&
-                                      !_excludedIds.contains(session.id),
-                                  onChanged: (_) => setState(() {
-                                    _excludedIds.remove(session.id);
-                                    if (!_boundaryIds.remove(session.id)) {
-                                      _boundaryIds.add(session.id);
-                                    }
-                                  }),
-                                ),
-                              ),
-                            ],
                           ],
                         ),
-                ),
-                Text(text.deleting(_targets().length)),
-                const SizedBox(height: 8),
-                AdaptiveActionPair(
-                  first: TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: Text(l10n.actionCancel, textAlign: TextAlign.center),
-                  ),
-                  second: FilledButton(
-                    key: const Key('grid-delete-preview'),
-                    onPressed: _targets().isEmpty ? null : _preview,
-                    child: Text(text.preview, textAlign: TextAlign.center),
-                  ),
-                ),
-              ],
+                        if (shown.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(text.noCourses),
+                          ),
+                        ...shown.map((entry) {
+                          final session = entry.value.first;
+                          final archived = entry.value
+                              .where((s) => s.archived)
+                              .length;
+                          return CheckboxListTile(
+                            key: ValueKey('delete-course-${entry.key}'),
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(session.courseName),
+                            subtitle: Text(
+                              '${session.courseCode} · ${session.section} · ${session.semester}\n'
+                              '${text.classCount(entry.value.length)}${archived > 0 ? ' · ${text.archivedCount(archived)}' : ''}',
+                            ),
+                            value: _courseKeys.contains(entry.key),
+                            onChanged: (_) => setState(() {
+                              if (!_courseKeys.remove(entry.key)) {
+                                _courseKeys.add(entry.key);
+                              }
+                              _resetChoices();
+                            }),
+                          );
+                        }),
+                        if (candidates.crossing.isNotEmpty) ...[
+                          const Divider(),
+                          Text(
+                            text.boundary,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          Text(text.boundaryHint),
+                          ...candidates.crossing.map(
+                            (session) => CheckboxListTile(
+                              key: ValueKey('delete-boundary-${session.id}'),
+                              title: Text(session.courseName),
+                              subtitle: Text(
+                                gridDeleteSessionDescription(session, text),
+                              ),
+                              value:
+                                  _boundaryIds.contains(session.id) &&
+                                  !_excludedIds.contains(session.id),
+                              onChanged: (_) => setState(() {
+                                _excludedIds.remove(session.id);
+                                if (!_boundaryIds.remove(session.id)) {
+                                  _boundaryIds.add(session.id);
+                                }
+                              }),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
             ),
-          ),
+            Text(text.deleting(_targets().length)),
+            const SizedBox(height: 8),
+            AdaptiveActionPair(
+              first: TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(l10n.actionCancel, textAlign: TextAlign.center),
+              ),
+              second: FilledButton(
+                key: const Key('grid-delete-preview'),
+                onPressed: _targets().isEmpty ? null : _preview,
+                child: Text(text.preview, textAlign: TextAlign.center),
+              ),
+            ),
+          ],
         ),
       ),
     );

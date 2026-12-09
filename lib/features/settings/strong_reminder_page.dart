@@ -225,7 +225,7 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
         body: Form(
           key: _form,
           child: ListView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.symmetric(vertical: 20),
             children: [
               PageModule(child: Text(l.reminderStrongDescription)),
               SettingsGroup(

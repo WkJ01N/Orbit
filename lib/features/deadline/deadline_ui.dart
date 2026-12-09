@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/theme/layout_breakpoints.dart';
 import 'package:orbit/core/widgets/accent_card.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/orbit_detail_card.dart';
 import 'package:orbit/services/course_catalog.dart';
 import 'package:orbit/features/session/course_history_list.dart';
 import 'package:orbit/models/deadline_strong_text.dart';
@@ -29,13 +31,11 @@ const deadlineCompletionFeedbackDuration = Duration(milliseconds: 240);
 Future<void> showDeadlineEditor(BuildContext context, {Deadline? deadline}) =>
     showAdaptiveBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
       builder: (_) => _DeadlineEditor(deadline: deadline),
     );
 
 Future<void> showDeadlineDetails(BuildContext context, Deadline deadline) =>
-    showDialog<void>(
+    showAdaptiveBottomSheet<void>(
       context: context,
       builder: (_) => _DeadlineDetails(deadline: deadline),
     );
@@ -43,20 +43,22 @@ Future<void> showDeadlineDetails(BuildContext context, Deadline deadline) =>
 Future<void> showDeadlinesForDay(
   BuildContext context,
   List<Deadline> deadlines,
-) => showModalBottomSheet<void>(
+) => showAdaptiveBottomSheet<void>(
   context: context,
-  showDragHandle: true,
-  isScrollControlled: true,
   builder: (sheetContext) => SafeArea(
+    top: false,
+    left: false,
+    right: false,
     child: ListView(
       shrinkWrap: true,
+      padding: EdgeInsets.zero,
       children: [
         for (final deadline in deadlines)
           DeadlineListTile(
             deadline: deadline,
             onTap: () {
               Navigator.pop(sheetContext);
-              showDeadlineDetails(context, deadline);
+              unawaited(showDeadlineDetails(context, deadline));
             },
           ),
       ],
@@ -221,25 +223,12 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
     final dueSoon =
         !deadline.completed && !overdue && remaining <= const Duration(days: 1);
     // Keep the status capsule's geometry stable until the item changes groups.
-    final (label, background, foreground) = deadline.completed
-        ? (
-            text.completed,
-            colors.secondaryContainer,
-            colors.onSecondaryContainer,
-          )
-        : overdue
-        ? (text.overdue, colors.errorContainer, colors.onErrorContainer)
-        : dueSoon
-        ? (
-            text.timeLeft(remaining),
-            colors.tertiaryContainer,
-            colors.onTertiaryContainer,
-          )
-        : (
-            text.timeLeft(remaining),
-            colors.surfaceContainerHighest,
-            colors.onSurfaceVariant,
-          );
+    final (label, background, foreground) = _deadlineStatus(
+      deadline,
+      remaining,
+      text,
+      colors,
+    );
     final accent =
         widget.courseAccent ??
         (deadline.completed
@@ -391,6 +380,36 @@ Deadline _toggleDeadlineCompletion(Deadline deadline, DateTime now) =>
       clearCompleted: deadline.completed,
       clearArchived: deadline.completed,
     );
+
+(String, Color, Color) _deadlineStatus(
+  Deadline deadline,
+  Duration remaining,
+  DeadlineText text,
+  ColorScheme colors,
+) {
+  if (deadline.completed) {
+    return (
+      text.completed,
+      colors.secondaryContainer,
+      colors.onSecondaryContainer,
+    );
+  }
+  if (remaining <= Duration.zero) {
+    return (text.overdue, colors.errorContainer, colors.onErrorContainer);
+  }
+  if (remaining <= const Duration(days: 1)) {
+    return (
+      text.timeLeft(remaining),
+      colors.tertiaryContainer,
+      colors.onTertiaryContainer,
+    );
+  }
+  return (
+    text.timeLeft(remaining),
+    colors.surfaceContainerHighest,
+    colors.onSurfaceVariant,
+  );
+}
 
 String _dateTime(BuildContext context, DateTime value) => DateFormat.yMd(
   Localizations.localeOf(context).toString(),
@@ -1206,7 +1225,14 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              MediaQuery.sizeOf(context).width < kNarrowDialogBreakpoint
+                  ? 0
+                  : 20,
+              20,
+              12,
+            ),
             child: Text(
               widget.deadline == null ? text.addDeadline : text.editDeadline,
               style: theme.textTheme.titleLarge,
@@ -1241,121 +1267,270 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
   }
 }
 
-class _DeadlineDetails extends ConsumerWidget {
+class _DeadlineDetails extends ConsumerStatefulWidget {
   const _DeadlineDetails({required this.deadline});
   final Deadline deadline;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final text = DeadlineText.of(context);
-    Future<void> change(Deadline value, {bool delete = false}) async {
-      if (delete) {
-        await ref.read(appDatabaseProvider).deleteDeadline(value);
-      } else {
-        await ref.read(appDatabaseProvider).saveDeadline(value);
-      }
-      ref.read(deadlinesRefreshProvider.notifier).state++;
-      ref.read(reminderSettingsProvider.notifier).scheduleResync();
-      if (context.mounted) Navigator.pop(context);
-    }
+  ConsumerState<_DeadlineDetails> createState() => _DeadlineDetailsState();
+}
 
-    return AlertDialog(
-      scrollable: true,
-      title: Text(deadline.title),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(deadline.subject),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text('${text.due}: ${_dateTime(context, deadline.dueAt)}'),
-              if (deadline.hasStrongReminder)
-                Tooltip(
-                  message: DeadlineStrongText.of(context).strong,
-                  child: Icon(
-                    Icons.notifications_active_outlined,
-                    size: 20,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-            ],
+class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
+  static const _actionStyle = ButtonStyle(
+    fixedSize: WidgetStatePropertyAll(Size.fromHeight(48)),
+    minimumSize: WidgetStatePropertyAll(Size(0, 48)),
+    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.standard,
+  );
+
+  bool _working = false;
+
+  Future<void> _perform(Future<bool> Function() operation) async {
+    if (_working) return;
+    setState(() => _working = true);
+    try {
+      final changed = await operation();
+      if (changed && mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showAppSnackBar(
+          SnackBar(content: Text(DeadlineText.of(context).saveFailed)),
+          isError: true,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<bool> _change(Deadline value, {bool delete = false}) async {
+    final database = ref.read(appDatabaseProvider);
+    final refresh = ref.read(deadlinesRefreshProvider.notifier);
+    final reminders = ref.read(reminderSettingsProvider.notifier);
+    if (delete) {
+      await database.deleteDeadline(value);
+    } else {
+      await database.saveDeadline(value);
+    }
+    if (refresh.mounted) {
+      refresh.state++;
+      reminders.scheduleResync();
+    }
+    return true;
+  }
+
+  Future<bool> _confirmDelete() async {
+    final text = DeadlineText.of(context);
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(text.deleteConfirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(text.cancel),
           ),
-          if (deadline.hasStrongReminder)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                DeadlineStrongText.of(context).openHint,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-          if (deadline.completed)
-            Text(text.completed)
-          else if (deadline.dueAt.isBefore(
-            ref.read(currentTimeClockProvider)(),
-          ))
-            Text(text.overdue),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(text.delete),
+          ),
         ],
       ),
-      actionsOverflowButtonSpacing: 8,
-      actions: [
-        if (deadline.completed && !deadline.archived)
-          TextButton(
-            onPressed: () async {
-              if (await archiveDeadlineAction(context, ref, deadline) &&
-                  context.mounted) {
-                Navigator.pop(context);
-              }
-            },
-            child: Text(OrbitFeatureText.of(context).archive),
-          ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(text.cancel),
+    );
+    if (!mounted || approved != true) return false;
+    return _change(widget.deadline, delete: true);
+  }
+
+  void _edit() {
+    final navigator = Navigator.of(context);
+    navigator.pop();
+    unawaited(showDeadlineEditor(navigator.context, deadline: widget.deadline));
+  }
+
+  Widget _label(String label) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1));
+
+  @override
+  Widget build(BuildContext context) {
+    final deadline = widget.deadline;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final text = DeadlineText.of(context);
+    final strong = DeadlineStrongText.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    final now = ref.read(currentTimeClockProvider)();
+    final (status, background, foreground) = _deadlineStatus(
+      deadline,
+      deadline.dueAt.difference(now),
+      text,
+      colors,
+    );
+    final leads =
+        deadline.leadMinutes.where(deadline.reminderEnabledAt).toList()
+          ..sort((a, b) => b.compareTo(a));
+    final enableStrong = leads.any(deadline.usesStrongReminderAt);
+    final narrow = MediaQuery.sizeOf(context).width < kNarrowDialogBreakpoint;
+    final outline = OutlinedButton.styleFrom(
+      backgroundColor: colors.surfaceContainerLow,
+      side: BorderSide(color: colors.outlineVariant.withValues(alpha: .7)),
+    ).merge(_actionStyle);
+    final danger = OutlinedButton.styleFrom(
+      foregroundColor: colors.error,
+      backgroundColor: colors.error.withValues(alpha: .06),
+      side: BorderSide(color: colors.error.withValues(alpha: .35)),
+    ).merge(_actionStyle);
+
+    Widget badge(String label, Color fill, Color ink) => DecoratedBox(
+      decoration: ShapeDecoration(color: fill, shape: const StadiumBorder()),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Text(
+          label,
+          style: theme.textTheme.labelMedium?.copyWith(color: ink),
         ),
-        TextButton(
-          onPressed: () async {
-            final approved = await showDialog<bool>(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: Text(text.deleteConfirm),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: Text(text.cancel),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: Text(text.delete),
-                  ),
-                ],
+      ),
+    );
+
+    return SafeArea(
+      top: false,
+      left: false,
+      right: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(20, narrow ? 0 : 20, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                deadline.title,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            );
-            if (approved == true) await change(deadline, delete: true);
-          },
-          child: Text(text.delete),
-        ),
-        TextButton(
-          onPressed: () {
-            final nextContext = Navigator.of(context).context;
-            Navigator.pop(context);
-            showDeadlineEditor(nextContext, deadline: deadline);
-          },
-          child: Text(text.editDeadline),
-        ),
-        FilledButton(
-          onPressed: () => change(
-            _toggleDeadlineCompletion(
-              deadline,
-              ref.read(currentTimeClockProvider)(),
             ),
-          ),
-          child: Text(deadline.completed ? text.reopen : text.complete),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                badge(status, background, foreground),
+                badge(
+                  deadline.subject,
+                  colors.surfaceContainerHighest,
+                  colors.onSurfaceVariant,
+                ),
+              ],
+            ),
+            OrbitDetailCard(
+              color: colors.surfaceContainerHigh,
+              children: [
+                OrbitDetailRow(
+                  icon: Icons.school_outlined,
+                  label: text.subject,
+                  child: Text(deadline.subject),
+                ),
+                OrbitDetailRow(
+                  icon: Icons.event_outlined,
+                  label: text.due,
+                  child: Text(_dateTime(context, deadline.dueAt)),
+                ),
+                OrbitDetailRow(
+                  icon: Icons.schedule_outlined,
+                  label: text.reminders,
+                  child: Text(
+                    leads.isEmpty
+                        ? strong.disabled
+                        : leads.map(text.leadLabel).join(' · '),
+                  ),
+                ),
+                if (enableStrong)
+                  OrbitDetailRow(
+                    icon: Icons.notifications_active_outlined,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 2,
+                      children: [
+                        Text(strong.strong),
+                        Text(strong.openHint, style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('deadline-details-delete'),
+                        onPressed: _working
+                            ? null
+                            : () => _perform(_confirmDelete),
+                        style: danger,
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        label: _label(text.delete),
+                      ),
+                    ),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('deadline-details-edit'),
+                        onPressed: _working ? null : _edit,
+                        style: outline,
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: _label(l10n.editSessionShort),
+                      ),
+                    ),
+                  ],
+                ),
+                FilledButton.icon(
+                  key: const Key('deadline-details-completion'),
+                  onPressed: _working
+                      ? null
+                      : () => _perform(
+                          () => _change(
+                            _toggleDeadlineCompletion(
+                              deadline,
+                              ref.read(currentTimeClockProvider)(),
+                            ),
+                          ),
+                        ),
+                  style: _actionStyle,
+                  icon: Icon(
+                    deadline.completed
+                        ? Icons.replay_rounded
+                        : Icons.check_circle_outline,
+                    size: 18,
+                  ),
+                  label: _label(
+                    deadline.completed ? text.reopen : text.complete,
+                  ),
+                ),
+                if (deadline.completed && !deadline.archived)
+                  OutlinedButton.icon(
+                    key: const Key('deadline-details-archive'),
+                    onPressed: _working
+                        ? null
+                        : () => _perform(
+                            () => archiveDeadlineAction(context, ref, deadline),
+                          ),
+                    style: outline,
+                    icon: const Icon(Icons.archive_outlined, size: 18),
+                    label: _label(OrbitFeatureText.of(context).archive),
+                  ),
+              ],
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

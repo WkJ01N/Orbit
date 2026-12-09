@@ -85,56 +85,54 @@ class _ClassLeadTemplateSheetState
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
 
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                l10n.classLeadTemplateSheetTitle,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                l10n.classLeadTemplatePlaceholderHint(
-                  '{course}',
-                  '{room}',
-                  '{time}',
-                  '{minutes}',
-                ),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 16),
-              _field(l10n.classLeadTitleLabel, _titleController),
-              _field(l10n.classLeadBodyLabel, _bodyController),
-              const SizedBox(height: 12),
-              AdaptiveActionPair(
-                first: TextButton(
-                  onPressed: _saving ? null : _reset,
-                  child: Text(
-                    l10n.nextDayTemplateReset,
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-                second: FilledButton(
-                  onPressed: _saving ? null : _save,
-                  child: _saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(l10n.actionApply, textAlign: TextAlign.center),
-                ),
-              ),
-            ],
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        ModalRoute.of(context) is ModalBottomSheetRoute ? 0 : 16,
+        20,
+        24,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.classLeadTemplateSheetTitle,
+            style: Theme.of(context).textTheme.titleLarge,
           ),
-        ),
+          const SizedBox(height: 8),
+          Text(
+            l10n.classLeadTemplatePlaceholderHint(
+              '{course}',
+              '{room}',
+              '{time}',
+              '{minutes}',
+            ),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
+          _field(l10n.classLeadTitleLabel, _titleController),
+          _field(l10n.classLeadBodyLabel, _bodyController),
+          const SizedBox(height: 12),
+          AdaptiveActionPair(
+            first: TextButton(
+              onPressed: _saving ? null : _reset,
+              child: Text(
+                l10n.nextDayTemplateReset,
+                textAlign: TextAlign.center,
+              ),
+            ),
+            second: FilledButton(
+              onPressed: _saving ? null : _save,
+              child: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(l10n.actionApply, textAlign: TextAlign.center),
+            ),
+          ),
+        ],
       ),
     );
   }

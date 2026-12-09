@@ -72,7 +72,7 @@ class _SignedOutBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final text = _SyncText.of(context);
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.symmetric(vertical: 24),
       children: [
         Icon(
           configured ? Icons.cloud_sync_outlined : Icons.cloud_off_outlined,
@@ -225,7 +225,7 @@ class _SignedInBody extends ConsumerWidget {
           ),
         if (status.phase == SyncPhase.needsInitialMerge)
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(vertical: 16),
             child: PageModule(
               child: FilledButton.icon(
                 onPressed: () => _resumeInitialMerge(context, ref),
@@ -311,7 +311,7 @@ class _AutoSyncSection extends ConsumerWidget {
     final settings = ref.watch(autoSyncSettingsProvider);
     return settings.when(
       loading: () => const Padding(
-        padding: EdgeInsets.all(24),
+        padding: EdgeInsets.symmetric(vertical: 24),
         child: Center(child: CircularProgressIndicator()),
       ),
       error: (_, _) => PageModule(
@@ -329,7 +329,7 @@ class _AutoSyncSection extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: const EdgeInsets.only(top: 12, bottom: 4),
             child: PageModule(
               child: Text(
                 text.autoSync,
@@ -386,7 +386,7 @@ class _AutoSyncSection extends ConsumerWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            padding: const EdgeInsets.only(top: 4, bottom: 16),
             child: PageModule(
               child: DropdownButtonFormField<SyncNetworkPolicy>(
                 initialValue: value.networkPolicy,
@@ -484,7 +484,7 @@ class _SyncConflictsPageState extends ConsumerState<SyncConflictsPage> {
               final conflict = conflicts[index];
               return PageModule(
                 child: Card(
-                  margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  margin: const EdgeInsets.symmetric(vertical: 8),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -577,7 +577,7 @@ class _SyncConflictHistoryPageState
                 if (index == 0) {
                   return PageModule(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                      padding: const EdgeInsets.only(top: 16, bottom: 8),
                       child: Text(text.conflictHistoryHint),
                     ),
                   );
@@ -1629,7 +1629,7 @@ class _ErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
     child: Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.symmetric(vertical: 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

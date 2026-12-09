@@ -362,7 +362,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ListTile, 'Course name'));
+      final courseField = find.widgetWithText(ListTile, 'Course name');
+      await tester.ensureVisible(courseField);
+      await tester.pumpAndSettle();
+      await tester.tap(courseField);
       await tester.pumpAndSettle();
       final pattern = find.widgetWithText(
         TextField,

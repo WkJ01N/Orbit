@@ -10,16 +10,38 @@ const _sheetMotion = AnimationStyle(
   reverseCurve: Curves.easeInCubic,
 );
 
+const _sheetRadius = Radius.circular(24);
+
+class OrbitBottomSheetHandle extends StatelessWidget {
+  const OrbitBottomSheetHandle({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 10, bottom: 12),
+    child: Center(
+      heightFactor: 1,
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: Theme.of(context).colorScheme.outlineVariant,
+          shape: const StadiumBorder(),
+        ),
+        child: const SizedBox(width: 36, height: 4),
+      ),
+    ),
+  );
+}
+
 /// Shows a bottom sheet on narrow screens and a centred [Dialog] on wider
 /// ones (width >= [kNarrowDialogBreakpoint]).
 ///
-/// [isScrollControlled] and [showDragHandle] only apply on narrow screens.
-/// Both presentations keep the content above the keyboard.
+/// Both presentations keep the content above the keyboard. The narrow sheet
+/// provides its own handle above the content when [showHandle] is true.
 Future<T?> showAdaptiveBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
-  bool isScrollControlled = false,
-  bool? showDragHandle,
+  bool isScrollControlled = true,
+  bool showHandle = true,
+  double maxHeightFactor = 0.88,
   double maxDialogWidth = 480,
 }) {
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
@@ -42,6 +64,10 @@ Future<T?> showAdaptiveBottomSheet<T>({
             hitTestBehavior: SemanticsHitTestBehavior.opaque,
             child: themes.wrap(
               Dialog(
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.all(_sheetRadius),
+                ),
+                clipBehavior: Clip.antiAlias,
                 insetPadding: const EdgeInsets.symmetric(
                   horizontal: 40,
                   vertical: 32,
@@ -61,8 +87,12 @@ Future<T?> showAdaptiveBottomSheet<T>({
     context: context,
     isScrollControlled: isScrollControlled,
     useSafeArea: true,
-    showDragHandle: showDragHandle,
-    constraints: BoxConstraints(maxHeight: size.height * 0.88),
+    showDragHandle: false,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: _sheetRadius),
+    ),
+    clipBehavior: Clip.antiAlias,
+    constraints: BoxConstraints(maxHeight: size.height * maxHeightFactor),
     sheetAnimationStyle: reduceMotion
         ? AnimationStyle.noAnimation
         : _sheetMotion,
@@ -71,7 +101,19 @@ Future<T?> showAdaptiveBottomSheet<T>({
       child: MediaQuery.removeViewInsets(
         context: context,
         removeBottom: true,
-        child: Builder(builder: builder),
+        child: SafeArea(
+          top: false,
+          left: false,
+          right: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showHandle) const OrbitBottomSheetHandle(),
+              Flexible(child: Builder(builder: builder)),
+            ],
+          ),
+        ),
       ),
     ),
   );

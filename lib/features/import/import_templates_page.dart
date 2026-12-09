@@ -169,7 +169,7 @@ class _ImportTemplatesPageState extends ConsumerState<ImportTemplatesPage> {
               child: PageModule(child: Text(importErrorMessage(l, e))),
             ),
             data: (config) => ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(vertical: 16),
               children: [
                 Wrap(
                   spacing: 8,

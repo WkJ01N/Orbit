@@ -36,12 +36,7 @@ class SessionEditSheet extends ConsumerStatefulWidget {
   }
 
   static Future<bool?> _show(BuildContext context, SessionEditSheet sheet) =>
-      showAdaptiveBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (_) => SafeArea(top: false, child: sheet),
-      );
+      showAdaptiveBottomSheet<bool>(context: context, builder: (_) => sheet);
 
   @override
   ConsumerState<SessionEditSheet> createState() => _SessionEditSheetState();
@@ -581,7 +576,12 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
         }
       },
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          ModalRoute.of(context) is ModalBottomSheetRoute ? 0 : 16,
+          20,
+          24,
+        ),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

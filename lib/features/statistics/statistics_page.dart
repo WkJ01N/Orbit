@@ -147,7 +147,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
             ),
           );
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(vertical: 16),
             children: [
               PageModule(
                 child: DropdownButtonFormField<String>(
@@ -284,7 +284,7 @@ class FinishedCoursesPage extends StatelessWidget {
       title: PageModule(child: Text(V162Text.of(context).allCourses)),
     ),
     body: ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       itemCount: courses.length + 1,
       itemBuilder: (_, index) {
         if (index == 0) {

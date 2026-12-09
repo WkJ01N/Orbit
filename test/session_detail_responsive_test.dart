@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/features/reminder/strong_badge.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -39,8 +40,10 @@ void main() {
     Locale locale = const Locale('en'),
     bool strong = false,
   }) async {
-    await tester.binding.setSurfaceSize(Size(width, 740));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = Size(width, 740);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -200,6 +203,20 @@ void main() {
       'grouped details and actions fit at ${width.toInt()}dp and 1.8× text',
       (tester) async {
         await open(tester, width, 1.8, brightness: Brightness.dark);
+        final handle = find.byType(OrbitBottomSheetHandle);
+        if (width == 320) {
+          final sheet = find.byType(BottomSheet);
+          final detail = find.byType(SessionDetailSheet);
+          expect(handle, findsOneWidget);
+          expect(tester.getSize(handle).height, 26);
+          expect(
+            tester.getTopLeft(detail).dy - tester.getTopLeft(sheet).dy,
+            26,
+          );
+        } else {
+          expect(find.byType(Dialog), findsOneWidget);
+          expect(handle, findsNothing);
+        }
         expect(find.text('Mathematics'), findsOneWidget);
         expect(find.text('MATH101'), findsOneWidget);
         expect(find.text('2026-10-01'), findsOneWidget);

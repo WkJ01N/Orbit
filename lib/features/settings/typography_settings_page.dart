@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
@@ -172,101 +173,92 @@ class _TypographySettingsPageState
     final value = ref.watch(typographySettingsProvider);
     return Scaffold(
       appBar: AppBar(title: PageModule(child: Text(text.title))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              PageModule(child: Text(text.independent)),
-              if (value.loadWarning)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: PageModule(child: Text(text.warning)),
-                ),
-              for (final launch in [false, true])
-                PageModule(
-                  child: ListTile(
-                    key: Key(launch ? 'launch-font-choice' : 'app-font-choice'),
-                    enabled: !_busy,
-                    title: Text(launch ? text.launch : text.app),
-                    subtitle: Text(
-                      text.name(
-                        launch ? value.launchFontId : value.appFontId,
-                        value
-                            .imports[launch
-                                ? value.launchFontId
-                                : value.appFontId]
-                            ?.name,
-                      ),
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => FontPickerPage(launch: launch),
-                      ),
-                    ),
-                  ),
-                ),
+      body: OrbitPageBody(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          children: [
+            PageModule(child: Text(text.independent)),
+            if (value.loadWarning)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: PageModule(child: Text(text.warning)),
+              ),
+            for (final launch in [false, true])
               PageModule(
                 child: ListTile(
-                  leading: const Icon(Icons.font_download_outlined),
-                  title: Text(V162Text.of(context).fallbacks),
-                  subtitle: Text(V163Text.of(context).fallbackDescription),
+                  key: Key(launch ? 'launch-font-choice' : 'app-font-choice'),
+                  enabled: !_busy,
+                  title: Text(launch ? text.launch : text.app),
+                  subtitle: Text(
+                    text.name(
+                      launch ? value.launchFontId : value.appFontId,
+                      value
+                          .imports[launch
+                              ? value.launchFontId
+                              : value.appFontId]
+                          ?.name,
+                    ),
+                  ),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: _busy
-                      ? null
-                      : () => Navigator.push<void>(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const FallbackFontsPage(),
-                          ),
-                        ),
-                ),
-              ),
-              const Divider(),
-              PageModule(
-                child: FilledButton.tonalIcon(
-                  style: AppTheme.tonalButtonStyle(context),
-                  onPressed: _busy ? null : _import,
-                  icon: const Icon(Icons.file_upload_outlined),
-                  label: Text(text.importFont),
-                ),
-              ),
-              const SizedBox(height: 8),
-              PageModule(child: Text(text.importHint)),
-              const SizedBox(height: 20),
-              PageModule(
-                child: Text(
-                  text.imported,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              for (final font in value.imports.values)
-                PageModule(
-                  child: ListTile(
-                    title: Text(font.name),
-                    subtitle: Text(font.extension.toUpperCase()),
-                    trailing: PopupMenuButton<String>(
-                      enabled: !_busy,
-                      onSelected: (value) =>
-                          value == 'rename' ? _rename(font) : _delete(font),
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: 'rename',
-                          child: Text(text.rename),
-                        ),
-                        PopupMenuItem(
-                          value: 'delete',
-                          child: Text(text.delete),
-                        ),
-                      ],
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => FontPickerPage(launch: launch),
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+            PageModule(
+              child: ListTile(
+                leading: const Icon(Icons.font_download_outlined),
+                title: Text(V162Text.of(context).fallbacks),
+                subtitle: Text(V163Text.of(context).fallbackDescription),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _busy
+                    ? null
+                    : () => Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const FallbackFontsPage(),
+                        ),
+                      ),
+              ),
+            ),
+            const Divider(),
+            PageModule(
+              child: FilledButton.tonalIcon(
+                style: AppTheme.tonalButtonStyle(context),
+                onPressed: _busy ? null : _import,
+                icon: const Icon(Icons.file_upload_outlined),
+                label: Text(text.importFont),
+              ),
+            ),
+            const SizedBox(height: 8),
+            PageModule(child: Text(text.importHint)),
+            const SizedBox(height: 20),
+            PageModule(
+              child: Text(
+                text.imported,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            for (final font in value.imports.values)
+              PageModule(
+                child: ListTile(
+                  title: Text(font.name),
+                  subtitle: Text(font.extension.toUpperCase()),
+                  trailing: PopupMenuButton<String>(
+                    enabled: !_busy,
+                    onSelected: (value) =>
+                        value == 'rename' ? _rename(font) : _delete(font),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: 'rename', child: Text(text.rename)),
+                      PopupMenuItem(value: 'delete', child: Text(text.delete)),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -344,96 +336,93 @@ class _FallbackFontsPageState extends ConsumerState<FallbackFontsPage> {
     final names = TypographyText(context);
     return Scaffold(
       appBar: AppBar(title: PageModule(child: Text(t.fallbacks))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              PageModule(child: Text(t.fallbackHint)),
-              const SizedBox(height: 16),
-              ReorderableListView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                buildDefaultDragHandles: false,
-                itemCount: value.fallbackFontIds.length,
-                onReorderItem: (old, next) {
-                  if (_busy) return;
-                  final ids = [...value.fallbackFontIds];
-                  ids.insert(next, ids.removeAt(old));
-                  _save(ids);
-                },
-                itemBuilder: (_, index) {
-                  final id = value.fallbackFontIds[index];
-                  return PageModule(
+      body: OrbitPageBody(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          children: [
+            PageModule(child: Text(t.fallbackHint)),
+            const SizedBox(height: 16),
+            ReorderableListView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              buildDefaultDragHandles: false,
+              itemCount: value.fallbackFontIds.length,
+              onReorderItem: (old, next) {
+                if (_busy) return;
+                final ids = [...value.fallbackFontIds];
+                ids.insert(next, ids.removeAt(old));
+                _save(ids);
+              },
+              itemBuilder: (_, index) {
+                final id = value.fallbackFontIds[index];
+                return PageModule(
+                  key: ValueKey(id),
+                  child: ListTile(
                     key: ValueKey(id),
-                    child: ListTile(
-                      key: ValueKey(id),
-                      leading: CircleAvatar(child: Text('${index + 1}')),
-                      title: Text(names.name(id, value.imports[id]?.name)),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: names.delete,
-                            onPressed: _busy
-                                ? null
-                                : () => _save(
-                                    value.fallbackFontIds
-                                        .where((f) => f != id)
-                                        .toList(),
-                                  ),
-                            icon: const Icon(Icons.close),
+                    leading: CircleAvatar(child: Text('${index + 1}')),
+                    title: Text(names.name(id, value.imports[id]?.name)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: names.delete,
+                          onPressed: _busy
+                              ? null
+                              : () => _save(
+                                  value.fallbackFontIds
+                                      .where((f) => f != id)
+                                      .toList(),
+                                ),
+                          icon: const Icon(Icons.close),
+                        ),
+                        ReorderableDragStartListener(
+                          index: index,
+                          enabled: !_busy,
+                          child: const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Icon(Icons.drag_handle),
                           ),
-                          ReorderableDragStartListener(
-                            index: index,
-                            enabled: !_busy,
-                            child: const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: Icon(Icons.drag_handle),
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  );
-                },
-              ),
-              if (value.fallbackFontIds.length < 3)
-                PageModule(
-                  child: FilledButton.tonalIcon(
-                    style: AppTheme.tonalButtonStyle(context),
-                    onPressed: _busy
-                        ? null
-                        : () => Navigator.push<void>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const FontPickerPage(
-                                launch: false,
-                                fallback: true,
-                              ),
+                  ),
+                );
+              },
+            ),
+            if (value.fallbackFontIds.length < 3)
+              PageModule(
+                child: FilledButton.tonalIcon(
+                  style: AppTheme.tonalButtonStyle(context),
+                  onPressed: _busy
+                      ? null
+                      : () => Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const FontPickerPage(
+                              launch: false,
+                              fallback: true,
                             ),
                           ),
-                    icon: const Icon(Icons.add),
-                    label: Text(t.addFallback),
-                  ),
-                ),
-              PageModule(
-                child: ListTile(
-                  leading: const Icon(Icons.phone_android_outlined),
-                  title: Text(names.name('system', null)),
-                  subtitle: Text(t.systemFallback),
+                        ),
+                  icon: const Icon(Icons.add),
+                  label: Text(t.addFallback),
                 ),
               ),
-              const SizedBox(height: 20),
-              PageModule(
-                child: Text(
-                  '大学課表 · 数学／數學 · Orbit 0123456789，。！？',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
+            PageModule(
+              child: ListTile(
+                leading: const Icon(Icons.phone_android_outlined),
+                title: Text(names.name('system', null)),
+                subtitle: Text(t.systemFallback),
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 20),
+            PageModule(
+              child: Text(
+                '大学課表 · 数学／數學 · Orbit 0123456789，。！？',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -587,74 +576,71 @@ class _FontPickerPageState extends ConsumerState<FontPickerPage> {
           ),
         ),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              PageModule(
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Orbit',
-                          style: sample.copyWith(
-                            fontSize: 36,
-                            fontWeight: FontWeight.w800,
-                          ),
+      body: OrbitPageBody(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          children: [
+            PageModule(
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Orbit',
+                        style: sample.copyWith(
+                          fontSize: 36,
+                          fontWeight: FontWeight.w800,
                         ),
-                        Text('大学课表 · 接下来的课程', style: sample),
-                        Text('大學課表 · 接下來的課程', style: sample),
-                        Text('Mathematics · 09:00–10:30 · A101', style: sample),
-                        const SizedBox(height: 12),
-                        Text(
-                          '高等数学／高等數學',
-                          style: sample.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        Text('周一／週一  2026-10-17  0123456789', style: sample),
-                      ],
-                    ),
+                      ),
+                      Text('大学课表 · 接下来的课程', style: sample),
+                      Text('大學課表 · 接下來的課程', style: sample),
+                      Text('Mathematics · 09:00–10:30 · A101', style: sample),
+                      const SizedBox(height: 12),
+                      Text(
+                        '高等数学／高等數學',
+                        style: sample.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      Text('周一／週一  2026-10-17  0123456789', style: sample),
+                    ],
                   ),
                 ),
               ),
-              PageModule(
-                child: FilledButton(
-                  key: const Key('apply-font'),
-                  onPressed: _busy
-                      ? null
-                      : () => _select(_selected, apply: available),
-                  child: Text(
-                    available
-                        ? text.apply
-                        : NavigationAssistText.of(
-                            context,
-                          ).pick('Download and preview', '下载并预览', '下載並預覽'),
-                  ),
+            ),
+            PageModule(
+              child: FilledButton(
+                key: const Key('apply-font'),
+                onPressed: _busy
+                    ? null
+                    : () => _select(_selected, apply: available),
+                child: Text(
+                  available
+                      ? text.apply
+                      : NavigationAssistText.of(
+                          context,
+                        ).pick('Download and preview', '下载并预览', '下載並預覽'),
                 ),
               ),
-              if (_busy) const LinearProgressIndicator(),
-              for (final id in choices.where(
-                (id) => !widget.fallback || !value.fallbackFontIds.contains(id),
-              ))
-                PageModule(
-                  child: ListTile(
-                    key: ValueKey('font-option-$id'),
-                    enabled: !_busy,
-                    leading: Icon(
-                      _selected == id
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_off,
-                    ),
-                    title: Text(text.name(id, value.imports[id]?.name)),
-                    onTap: () => _select(id),
+            ),
+            if (_busy) const LinearProgressIndicator(),
+            for (final id in choices.where(
+              (id) => !widget.fallback || !value.fallbackFontIds.contains(id),
+            ))
+              PageModule(
+                child: ListTile(
+                  key: ValueKey('font-option-$id'),
+                  enabled: !_busy,
+                  leading: Icon(
+                    _selected == id
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_off,
                   ),
+                  title: Text(text.name(id, value.imports[id]?.name)),
+                  onTap: () => _select(id),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );

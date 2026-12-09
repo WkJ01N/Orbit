@@ -27,7 +27,7 @@ class ImportPlansPage extends ConsumerWidget {
               child: PageModule(child: Text(importErrorMessage(l, e))),
             ),
             data: (config) => ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(vertical: 16),
               children: [
                 PageModule(child: Text(l.importTemporaryContext)),
                 const SizedBox(height: 16),

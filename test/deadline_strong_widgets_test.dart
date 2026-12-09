@@ -53,6 +53,7 @@ class _Database implements AppDatabase {
   _Database(this.values);
   List<Deadline> values;
   List<Deadline> saved = [];
+  List<String> deleted = [];
   Map<String, Set<int>>? disabled;
   bool fail = false;
   @override
@@ -61,6 +62,20 @@ class _Database implements AppDatabase {
   @override
   Future<void> saveDeadlines(List<Deadline> d) async {
     saved = d;
+  }
+
+  @override
+  Future<void> saveDeadline(Deadline deadline) async {
+    saved = [deadline];
+    values = [
+      for (final value in values) value.id == deadline.id ? deadline : value,
+    ];
+  }
+
+  @override
+  Future<void> deleteDeadline(Deadline deadline) async {
+    deleted.add(deadline.id);
+    values = values.where((value) => value.id != deadline.id).toList();
   }
 
   @override
@@ -153,6 +168,101 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(StrongSessionService.windows, null),
   );
+
+  testWidgets('DDL details keep completion, reopen and archive actions', (
+    tester,
+  ) async {
+    final db = _Database([_ddl('detail-actions')]);
+    await _pump(
+      tester,
+      db: db,
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () => showDeadlineDetails(context, db.values.single),
+            child: const Text('Open details'),
+          ),
+        ),
+      ),
+    );
+    final open = find.text('Open details');
+    final complete = find.byKey(const Key('deadline-details-completion'));
+    final archive = find.byKey(const Key('deadline-details-archive'));
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(archive, findsNothing);
+    await tester.tap(complete);
+    await tester.pumpAndSettle();
+    expect(db.saved.single.completed, isTrue);
+    expect(complete, findsNothing);
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    final completeFrame = tester.getRect(complete);
+    final archiveFrame = tester.getRect(archive);
+    expect(archiveFrame.size, completeFrame.size);
+    expect(archiveFrame.left, completeFrame.left);
+    expect(find.text('Reopen'), findsOneWidget);
+    expect(find.byIcon(Icons.replay_rounded), findsOneWidget);
+    await tester.tap(archive);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(complete);
+    await tester.pumpAndSettle();
+    expect(db.saved.single.completed, isFalse);
+    expect(complete, findsNothing);
+  });
+
+  testWidgets('DDL details open the editor and require deletion confirmation', (
+    tester,
+  ) async {
+    final db = _Database([_ddl('detail-delete')]);
+    await _pump(
+      tester,
+      db: db,
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () => showDeadlineDetails(context, db.values.single),
+            child: const Text('Open details'),
+          ),
+        ),
+      ),
+    );
+    final open = find.text('Open details');
+    final delete = find.byKey(const Key('deadline-details-delete'));
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('deadline-details-edit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit DDL'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete this DDL?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(db.deleted, isEmpty);
+    expect(delete, findsOneWidget);
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Delete'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(db.deleted, ['detail-delete']);
+    expect(delete, findsNothing);
+  });
+
   testWidgets(
     'reuse copies per-time strong choices but restores disabled slots for a new batch',
     (tester) async {

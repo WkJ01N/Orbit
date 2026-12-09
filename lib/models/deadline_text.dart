@@ -35,7 +35,7 @@ class DeadlineText {
   String get cancel => pick('Cancel', '取消', '取消');
   String get delete => pick('Delete', '删除', '刪除');
   String get complete => pick('Mark complete', '标记完成', '標記完成');
-  String get reopen => pick('Mark incomplete', '标记未完成', '標記未完成');
+  String get reopen => pick('Reopen', '重新打开', '重新開啟');
   String get completed => pick('Completed', '已完成', '已完成');
   String get overdue => pick('Overdue', '已逾期', '已逾期');
   String completedCount(int count) => '$completed ($count)';

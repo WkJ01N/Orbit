@@ -223,13 +223,13 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
           : ListView(
               children: [
                 Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
                   child: PageModule(child: Text(t.scopeHint)),
                 ),
                 if (_busy) const LinearProgressIndicator(),
                 if (_error != null)
                   Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.symmetric(vertical: 16),
                     child: PageModule(child: Text(_error!)),
                   ),
                 RadioGroup<SyncScopeMode>(

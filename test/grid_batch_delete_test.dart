@@ -1,12 +1,18 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/data/repositories/schedule_repository.dart';
+import 'package:orbit/features/grid/grid_batch_delete_dialog.dart';
 import 'package:orbit/features/grid/session_range_utils.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/account_sync.dart';
+import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/services/xlsx_parser.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -32,6 +38,13 @@ CourseSession _session({
   );
 }
 
+class _ReadOnlyRepository extends ScheduleRepository {
+  _ReadOnlyRepository(AppDatabase database) : super(database, XlsxParser());
+
+  @override
+  Future<List<CourseSession>> getAllSessions() async => [];
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -54,6 +67,62 @@ void main() {
     await database.close();
     await tempDir.delete(recursive: true);
   });
+
+  for (final width in [320.0, 1100.0]) {
+    testWidgets('both batch delete panels adapt at ${width.toInt()}dp', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 740);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            scheduleRepositoryProvider.overrideWithValue(
+              _ReadOnlyRepository(database),
+            ),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) => TextButton(
+                  onPressed: () => showGridBatchDeleteDialog(
+                    context,
+                    ref,
+                    displayedWeekStart: DateTime(2026, 6, 1),
+                  ),
+                  child: const Text('Open batch delete'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open batch delete'));
+      await tester.pumpAndSettle();
+      final handle = find.byType(OrbitBottomSheetHandle);
+      final dialog = find.byType(Dialog);
+      if (width == 320) {
+        expect(tester.getSize(handle).height, 26);
+      } else {
+        expect(handle, findsNothing);
+        expect(dialog, findsOneWidget);
+      }
+      await tester.tap(find.byKey(const Key('delete-by-course')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('grid-delete-preview')), findsOneWidget);
+      if (width == 320) {
+        expect(tester.getSize(handle).height, 26);
+      } else {
+        expect(handle, findsNothing);
+        expect(dialog, findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   group('isSessionFullyInRange', () {
     final rangeStart = DateTime(2026, 6, 2, 8, 0);

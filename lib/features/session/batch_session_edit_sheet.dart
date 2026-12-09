@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
-import 'package:orbit/core/theme/layout_breakpoints.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/batch_course.dart';
 import 'package:orbit/models/course_session.dart';
@@ -17,41 +17,15 @@ import 'package:orbit/providers/app_providers.dart';
 class BatchSessionEditSheet extends ConsumerStatefulWidget {
   const BatchSessionEditSheet({super.key});
 
-  static Future<bool?> show(BuildContext context) {
-    final sheet = const BatchSessionEditSheet();
-    if (MediaQuery.sizeOf(context).width >= kNarrowDialogBreakpoint) {
-      return showDialog<bool>(
+  static Future<bool?> show(BuildContext context) =>
+      showAdaptiveBottomSheet<bool>(
         context: context,
-        builder: (context) => Dialog(
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 32,
-            vertical: 24,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620, maxHeight: 760),
-            child: sheet,
-          ),
+        maxDialogWidth: 620,
+        builder: (_) => ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 760),
+          child: const BatchSessionEditSheet(),
         ),
       );
-    }
-    return showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: FractionallySizedBox(heightFactor: 0.94, child: sheet),
-      ),
-    );
-  }
 
   @override
   ConsumerState<BatchSessionEditSheet> createState() =>
@@ -363,7 +337,12 @@ class _BatchSessionEditSheetState extends ConsumerState<BatchSessionEditSheet> {
     final l10n = AppLocalizations.of(context)!;
     final locale = Localizations.localeOf(context).toString();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        ModalRoute.of(context) is ModalBottomSheetRoute ? 0 : 16,
+        20,
+        24,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -6,6 +6,7 @@ import 'package:orbit/core/widgets/settings_app_bar.dart';
 // https://github.com/chen08209/FlClash/blob/main/lib/views/theme.dart
 // Orbit uses independently generated coordinated HCT role colors.
 import 'package:flutter/material.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_color_utilities/hct/hct.dart';
 import 'package:orbit/core/theme/app_theme.dart';
@@ -172,6 +173,7 @@ class ThemeSchemePage extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(vertical: 12),
         children: [
           SettingsGroup(
+            horizontalMargin: 0,
             title: l.paletteMode,
             children: [
               PageModule(
@@ -184,6 +186,7 @@ class ThemeSchemePage extends ConsumerWidget {
             ],
           ),
           SettingsGroup(
+            horizontalMargin: 0,
             title: l.themeMulticolor,
             children: [
               SettingsChoiceTile(
@@ -266,6 +269,7 @@ class ThemeSchemePage extends ConsumerWidget {
             ],
           ),
           SettingsGroup(
+            horizontalMargin: 0,
             title: l.paletteColors,
             children: [
               Padding(
@@ -314,7 +318,7 @@ class ThemeSchemePage extends ConsumerWidget {
                                   onLongPress: () => remove(entry),
                                   onTap: () async {
                                     final action =
-                                        await showModalBottomSheet<String>(
+                                        await showAdaptiveBottomSheet<String>(
                                           context: context,
                                           builder: (ctx) => SafeArea(
                                             child: SingleChildScrollView(
@@ -451,6 +455,7 @@ class ThemeSchemePage extends ConsumerWidget {
           ),
           for (final brightness in Brightness.values)
             SettingsGroup(
+              horizontalMargin: 0,
               title:
                   '${l.palettePreview} · ${brightness == Brightness.light ? l.themeModeLight : l.themeModeDark}',
               children: [

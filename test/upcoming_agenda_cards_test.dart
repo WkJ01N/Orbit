@@ -299,7 +299,10 @@ void main() {
         tester.widget<Text>(title).style?.decoration,
         TextDecoration.lineThrough,
       );
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.byKey(const Key('deadline-details-completion')),
+        findsNothing,
+      );
       final entry = database.entries.remove('later')!;
       database.entries['later'] = entry;
       final container = ProviderScope.containerOf(tester.element(toggle));
@@ -380,7 +383,10 @@ void main() {
       );
       await tester.tap(title);
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        find.byKey(const Key('deadline-details-completion')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );

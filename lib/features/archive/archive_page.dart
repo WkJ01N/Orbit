@@ -329,7 +329,7 @@ class _ArchivePageState extends ConsumerState<ArchivePage> {
         children: [
           if (history == null)
             Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.symmetric(vertical: 12),
               child: PageModule(
                 child: SegmentedButton<bool>(
                   segments: [
@@ -346,19 +346,16 @@ class _ArchivePageState extends ConsumerState<ArchivePage> {
                 ),
               ),
             ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: PageModule(
-              child: TextField(
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search),
-                  labelText: text.search,
-                ),
-                onChanged: (q) => setState(() {
-                  _query = q;
-                  _selected.clear();
-                }),
+          PageModule(
+            child: TextField(
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search),
+                labelText: text.search,
               ),
+              onChanged: (q) => setState(() {
+                _query = q;
+                _selected.clear();
+              }),
             ),
           ),
           Row(
@@ -557,7 +554,7 @@ class ArchiveSettingsPage extends ConsumerWidget {
             ),
             for (final ddl in [false, true]) ...[
               Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 child: PageModule(
                   child: Text(
                     ddl ? 'DDL' : text.courses,
@@ -565,33 +562,30 @@ class ArchiveSettingsPage extends ConsumerWidget {
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: PageModule(
-                  child: DropdownButtonFormField<ArchiveSort>(
-                    isExpanded: true,
-                    key: ValueKey(
-                      '${ddl}_${ddl ? s.deadlineSort : s.courseSort}',
-                    ),
-                    initialValue: ddl ? s.deadlineSort : s.courseSort,
-                    items: [
-                      for (final sort in ArchiveSort.values)
-                        DropdownMenuItem(
-                          value: sort,
-                          child: Text(
-                            text.sortName(sort.name),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) {
-                        _save(context, ref, {
-                          ddl ? 'deadlineSort' : 'courseSort': v.name,
-                        });
-                      }
-                    },
+              PageModule(
+                child: DropdownButtonFormField<ArchiveSort>(
+                  isExpanded: true,
+                  key: ValueKey(
+                    '${ddl}_${ddl ? s.deadlineSort : s.courseSort}',
                   ),
+                  initialValue: ddl ? s.deadlineSort : s.courseSort,
+                  items: [
+                    for (final sort in ArchiveSort.values)
+                      DropdownMenuItem(
+                        value: sort,
+                        child: Text(
+                          text.sortName(sort.name),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      _save(context, ref, {
+                        ddl ? 'deadlineSort' : 'courseSort': v.name,
+                      });
+                    }
+                  },
                 ),
               ),
               if ((ddl ? s.deadlineSort : s.courseSort) != ArchiveSort.manual)
@@ -674,7 +668,7 @@ class ArchiveSettingsPage extends ConsumerWidget {
               ),
             ],
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(vertical: 16),
               child: PageModule(child: Text(text.autoHint)),
             ),
           ],

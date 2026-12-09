@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/theme/app_theme.dart';
-import 'package:orbit/core/theme/layout_breakpoints.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -331,88 +330,83 @@ class _CourseAppearancePanelState extends State<_CourseAppearancePanel> {
     final scheme = theme.colorScheme;
     final screen = MediaQuery.sizeOf(context);
     final colorTab = _tab == _AppearanceTab.color;
-    final keyboardInset = screen.width < kNarrowDialogBreakpoint
-        ? MediaQuery.viewInsetsOf(context).bottom
-        : 0.0;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: keyboardInset),
-      child: SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: screen.height * .86),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(l10n.sessionAppearance, style: theme.textTheme.titleLarge),
-                const SizedBox(height: 12),
-                SegmentedButton<_AppearanceTab>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(
-                      value: _AppearanceTab.color,
-                      label: Text(l10n.sessionColorShort),
-                    ),
-                    ButtonSegment(
-                      value: _AppearanceTab.icon,
-                      label: Text(l10n.courseAppearanceIconTab),
-                    ),
-                  ],
-                  selected: {_tab},
-                  onSelectionChanged: _saving
-                      ? null
-                      : (tabs) => setState(() => _tab = tabs.single),
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: screen.height * .86),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          ModalRoute.of(context) is ModalBottomSheetRoute ? 0 : 16,
+          16,
+          12,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(l10n.sessionAppearance, style: theme.textTheme.titleLarge),
+            const SizedBox(height: 12),
+            SegmentedButton<_AppearanceTab>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(
+                  value: _AppearanceTab.color,
+                  label: Text(l10n.sessionColorShort),
                 ),
-                const SizedBox(height: 16),
-                _buildPane(context),
-                const SizedBox(height: 12),
-                if (_saveFailed)
-                  Text(
-                    l10n.courseAppearanceSaveFailed,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: scheme.error,
-                    ),
-                  ),
-                OverflowBar(
-                  spacing: 8,
-                  overflowSpacing: 4,
-                  alignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      key: const Key('course-appearance-reset'),
-                      onPressed:
-                          _saving ||
-                              (colorTab
-                                  ? _color == null && !_invalidHex
-                                  : _icon == null)
-                          ? null
-                          : colorTab
-                          ? () => _selectColor(null)
-                          : () => setState(() => _icon = null),
-                      child: Text(l10n.courseAppearanceReset),
-                    ),
-                    TextButton(
-                      onPressed: _saving ? null : () => Navigator.pop(context),
-                      child: Text(l10n.actionCancel),
-                    ),
-                    FilledButton(
-                      key: const Key('course-appearance-apply'),
-                      onPressed: _saving ? null : _apply,
-                      child: _saving
-                          ? const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Text(l10n.actionApply),
-                    ),
-                  ],
+                ButtonSegment(
+                  value: _AppearanceTab.icon,
+                  label: Text(l10n.courseAppearanceIconTab),
+                ),
+              ],
+              selected: {_tab},
+              onSelectionChanged: _saving
+                  ? null
+                  : (tabs) => setState(() => _tab = tabs.single),
+            ),
+            const SizedBox(height: 16),
+            _buildPane(context),
+            const SizedBox(height: 12),
+            if (_saveFailed)
+              Text(
+                l10n.courseAppearanceSaveFailed,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.error,
+                ),
+              ),
+            OverflowBar(
+              spacing: 8,
+              overflowSpacing: 4,
+              alignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  key: const Key('course-appearance-reset'),
+                  onPressed:
+                      _saving ||
+                          (colorTab
+                              ? _color == null && !_invalidHex
+                              : _icon == null)
+                      ? null
+                      : colorTab
+                      ? () => _selectColor(null)
+                      : () => setState(() => _icon = null),
+                  child: Text(l10n.courseAppearanceReset),
+                ),
+                TextButton(
+                  onPressed: _saving ? null : () => Navigator.pop(context),
+                  child: Text(l10n.actionCancel),
+                ),
+                FilledButton(
+                  key: const Key('course-appearance-apply'),
+                  onPressed: _saving ? null : _apply,
+                  child: _saving
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(l10n.actionApply),
                 ),
               ],
             ),
-          ),
+          ],
         ),
       ),
     );

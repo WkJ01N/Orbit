@@ -1,12 +1,18 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
+import 'package:orbit/core/widgets/orbit_detail_card.dart';
 import 'package:orbit/data/database/app_database.dart';
+import 'package:orbit/features/deadline/deadline_ui.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/deadline_text.dart';
+import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/services/deadline_reminder_planner.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -25,6 +31,96 @@ void main() {
     dueAt: dueAt ?? DateTime(2026, 10, 1, 12),
     leadMinutes: const [1440, 60],
   );
+
+  for (final width in [320.0, 1100.0]) {
+    testWidgets('DDL details use aligned actions at ${width.toInt()}dp', (
+      tester,
+    ) async {
+      final narrow = width == 320;
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = Size(width, 820);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final deadline = sample().copyWith(strongReminderEnabled: true);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentTimeClockProvider.overrideWithValue(
+              () => DateTime(2026, 10, 1, 11),
+            ),
+          ],
+          child: MaterialApp(
+            locale: const Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(1.8)),
+              child: child!,
+            ),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => narrow
+                      ? showDeadlinesForDay(context, [deadline])
+                      : showDeadlineDetails(context, deadline),
+                  child: const Text('Open DDL'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open DDL'));
+      await tester.pumpAndSettle();
+
+      final handle = find.byType(OrbitBottomSheetHandle);
+      if (narrow) {
+        expect(handle, findsOneWidget);
+        await tester.tap(find.byKey(Key('deadline-${deadline.id}')));
+        await tester.pumpAndSettle();
+      }
+      expect(find.byType(BottomSheet), narrow ? findsOneWidget : findsNothing);
+      expect(find.byType(Dialog), narrow ? findsNothing : findsOneWidget);
+      expect(handle, narrow ? findsOneWidget : findsNothing);
+      if (narrow) {
+        expect(
+          tester.getTopLeft(find.text(deadline.title)).dy -
+              tester.getTopLeft(handle).dy,
+          26,
+        );
+      }
+      expect(find.byType(OrbitDetailCard), findsOneWidget);
+      expect(find.byType(OrbitDetailRow), findsNWidgets(4));
+      expect(find.text('1 hour left'), findsOneWidget);
+      expect(find.text('1d · 1h'), findsOneWidget);
+      expect(
+        find.text('Open Orbit to stop this strong reminder.'),
+        findsOneWidget,
+      );
+      expect(find.text('Cancel'), findsNothing);
+
+      final delete = tester.getRect(
+        find.byKey(const Key('deadline-details-delete')),
+      );
+      final edit = tester.getRect(
+        find.byKey(const Key('deadline-details-edit')),
+      );
+      final complete = tester.getRect(
+        find.byKey(const Key('deadline-details-completion')),
+      );
+      expect(delete.size, edit.size);
+      expect(delete.top, edit.top);
+      expect(delete.height, 48);
+      expect(complete.height, 48);
+      expect(complete.left, delete.left);
+      expect(complete.right, edit.right);
+      expect(complete.top, greaterThan(delete.bottom));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   test(
     'local DDL survives reopening, retains stable reminder IDs and tombstone',

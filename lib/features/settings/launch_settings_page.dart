@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/motion/launch_motion.dart';
 import 'package:orbit/core/routing/app_shell.dart';
@@ -203,208 +204,202 @@ class _LaunchSettingsPageState extends ConsumerState<LaunchSettingsPage> {
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
       appBar: AppBar(title: PageModule(child: Text(v.animationTitle))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              PageModule(
-                key: const ValueKey('launch-setting-1'),
-                child: SwitchListTile(
-                  title: Text(v.brandAnimation),
-                  value: settings.brandEnabled,
-                  onChanged: (b) => _update((s) => s.copyWith(brandEnabled: b)),
-                ),
+      body: OrbitPageBody(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          children: [
+            PageModule(
+              key: const ValueKey('launch-setting-1'),
+              child: SwitchListTile(
+                title: Text(v.brandAnimation),
+                value: settings.brandEnabled,
+                onChanged: (b) => _update((s) => s.copyWith(brandEnabled: b)),
               ),
-              _brandOptions(settings, text),
-              PageModule(
-                key: const ValueKey('launch-setting-2'),
-                child: Text(
-                  v.pageAnimations,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+            ),
+            _brandOptions(settings, text),
+            PageModule(
+              key: const ValueKey('launch-setting-2'),
+              child: Text(
+                v.pageAnimations,
+                style: Theme.of(context).textTheme.titleMedium,
               ),
-              SettingsSubpanel(
-                enabled:
-                    settings.pageTransitionStyle != PageTransitionStyle.none,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < 4; i++)
-                      PageModule(
-                        key: ValueKey('launch-page-$i'),
-                        child: SwitchListTile(
-                          title: Text(
-                            [
-                              l10n.navGrid,
-                              l10n.navUpcoming,
-                              l10n.navImport,
-                              l10n.navSettings,
-                            ][i],
-                          ),
-                          value: settings.pageEnabled[i],
-                          onChanged: (b) => _update((s) {
-                            final pages = [...s.pageEnabled];
-                            pages[i] = b;
-                            return s.copyWith(pageEnabled: pages);
-                          }),
+            ),
+            SettingsSubpanel(
+              enabled: settings.pageTransitionStyle != PageTransitionStyle.none,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < 4; i++)
+                    PageModule(
+                      key: ValueKey('launch-page-$i'),
+                      child: SwitchListTile(
+                        title: Text(
+                          [
+                            l10n.navGrid,
+                            l10n.navUpcoming,
+                            l10n.navImport,
+                            l10n.navSettings,
+                          ][i],
                         ),
+                        value: settings.pageEnabled[i],
+                        onChanged: (b) => _update((s) {
+                          final pages = [...s.pageEnabled];
+                          pages[i] = b;
+                          return s.copyWith(pageEnabled: pages);
+                        }),
                       ),
+                    ),
+                ],
+              ),
+            ),
+            PageModule(
+              key: const ValueKey('launch-setting-3'),
+              child: Text(
+                v.animationTriggers,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            PageModule(
+              key: const ValueKey('launch-setting-4'),
+              child: SwitchListTile(
+                title: Text(v.onStartup),
+                value: settings.onStartup,
+                onChanged: (b) => _update((s) => s.copyWith(onStartup: b)),
+              ),
+            ),
+            PageModule(
+              key: const ValueKey('launch-setting-5'),
+              child: SwitchListTile(
+                title: Text(v.onResume),
+                value: settings.onResume,
+                onChanged: (b) => _update((s) => s.copyWith(onResume: b)),
+              ),
+            ),
+            SettingsChoiceTile(
+              key: const ValueKey('launch-setting-6'),
+              title: Text(text.transition),
+              trailing: SizedBox(
+                width: 216,
+                child: DropdownButton<PageTransitionStyle>(
+                  value: settings.pageTransitionStyle,
+                  isExpanded: true,
+                  items: [
+                    DropdownMenuItem(
+                      value: PageTransitionStyle.slideFade,
+                      child: Text(text.slideFade),
+                    ),
+                    DropdownMenuItem(
+                      value: PageTransitionStyle.fade,
+                      child: Text(text.fade),
+                    ),
+                    DropdownMenuItem(
+                      value: PageTransitionStyle.none,
+                      child: Text(text.noAnimation),
+                    ),
                   ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      _update((s) => s.copyWith(pageTransitionStyle: value));
+                    }
+                  },
                 ),
               ),
-              PageModule(
-                key: const ValueKey('launch-setting-3'),
-                child: Text(
-                  v.animationTriggers,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              PageModule(
-                key: const ValueKey('launch-setting-4'),
-                child: SwitchListTile(
-                  title: Text(v.onStartup),
-                  value: settings.onStartup,
-                  onChanged: (b) => _update((s) => s.copyWith(onStartup: b)),
-                ),
-              ),
-              PageModule(
-                key: const ValueKey('launch-setting-5'),
-                child: SwitchListTile(
-                  title: Text(v.onResume),
-                  value: settings.onResume,
-                  onChanged: (b) => _update((s) => s.copyWith(onResume: b)),
-                ),
-              ),
-              SettingsChoiceTile(
-                key: const ValueKey('launch-setting-6'),
-                title: Text(text.transition),
+            ),
+            SettingsSubpanel(
+              key: const Key('launch-transition-options'),
+              expanded:
+                  settings.pageTransitionStyle != PageTransitionStyle.none,
+              child: SettingsChoiceTile(
+                key: const ValueKey('launch-setting-7'),
+                title: Text(text.speed),
                 trailing: SizedBox(
                   width: 216,
-                  child: DropdownButton<PageTransitionStyle>(
-                    value: settings.pageTransitionStyle,
+                  child: DropdownButton<PageTransitionSpeed>(
+                    value: settings.pageTransitionSpeed,
                     isExpanded: true,
+                    itemHeight: null,
                     items: [
-                      DropdownMenuItem(
-                        value: PageTransitionStyle.slideFade,
-                        child: Text(text.slideFade),
-                      ),
-                      DropdownMenuItem(
-                        value: PageTransitionStyle.fade,
-                        child: Text(text.fade),
-                      ),
-                      DropdownMenuItem(
-                        value: PageTransitionStyle.none,
-                        child: Text(text.noAnimation),
-                      ),
+                      for (final speed in PageTransitionSpeed.values)
+                        DropdownMenuItem(
+                          value: speed,
+                          child: Text(
+                            [
+                              text.fast,
+                              text.standard,
+                              text.relaxed,
+                            ][speed.index],
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                     ],
                     onChanged: (value) {
                       if (value != null) {
-                        _update((s) => s.copyWith(pageTransitionStyle: value));
+                        _update((s) => s.copyWith(pageTransitionSpeed: value));
                       }
                     },
                   ),
                 ),
               ),
-              SettingsSubpanel(
-                key: const Key('launch-transition-options'),
-                expanded:
-                    settings.pageTransitionStyle != PageTransitionStyle.none,
-                child: SettingsChoiceTile(
-                  key: const ValueKey('launch-setting-7'),
-                  title: Text(text.speed),
-                  trailing: SizedBox(
-                    width: 216,
-                    child: DropdownButton<PageTransitionSpeed>(
-                      value: settings.pageTransitionSpeed,
-                      isExpanded: true,
-                      itemHeight: null,
-                      items: [
-                        for (final speed in PageTransitionSpeed.values)
-                          DropdownMenuItem(
-                            value: speed,
-                            child: Text(
-                              [
-                                text.fast,
-                                text.standard,
-                                text.relaxed,
-                              ][speed.index],
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          _update(
-                            (s) => s.copyWith(pageTransitionSpeed: value),
-                          );
-                        }
-                      },
-                    ),
+            ),
+            const SizedBox(height: 16),
+            PageModule(
+              key: const ValueKey('launch-setting-12'),
+              child: Text(
+                text.cards,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final mode in CardEntranceMode.values)
+              PageModule(
+                key: ValueKey('launch-card-mode-${mode.name}'),
+                child: ListTile(
+                  key: ValueKey('launch-mode-${mode.name}'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    settings.cardEntrance == mode
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_off,
                   ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              PageModule(
-                key: const ValueKey('launch-setting-12'),
-                child: Text(
-                  text.cards,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              const SizedBox(height: 8),
-              for (final mode in CardEntranceMode.values)
-                PageModule(
-                  key: ValueKey('launch-card-mode-${mode.name}'),
-                  child: ListTile(
-                    key: ValueKey('launch-mode-${mode.name}'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      settings.cardEntrance == mode
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_off,
-                    ),
-                    title: Text(
-                      mode == CardEntranceMode.edge ? text.edge : text.nearby,
-                    ),
-                    onTap: () => _update((s) => s.copyWith(cardEntrance: mode)),
+                  title: Text(
+                    mode == CardEntranceMode.edge ? text.edge : text.nearby,
                   ),
-                ),
-              PageModule(
-                key: const ValueKey('launch-setting-13'),
-                child: Text(
-                  text.stagger,
-                  style: Theme.of(context).textTheme.bodySmall,
+                  onTap: () => _update((s) => s.copyWith(cardEntrance: mode)),
                 ),
               ),
-              const SizedBox(height: 24),
-              PageModule(
-                key: const ValueKey('launch-setting-14'),
-                child: FilledButton.icon(
-                  key: const Key('launch-preview'),
-                  onPressed: _busy
-                      ? null
-                      : () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const _LaunchPreview(),
-                          ),
+            PageModule(
+              key: const ValueKey('launch-setting-13'),
+              child: Text(
+                text.stagger,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            const SizedBox(height: 24),
+            PageModule(
+              key: const ValueKey('launch-setting-14'),
+              child: FilledButton.icon(
+                key: const Key('launch-preview'),
+                onPressed: _busy
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const _LaunchPreview(),
                         ),
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: Text(text.preview),
-                ),
+                      ),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: Text(text.preview),
               ),
-              const SizedBox(height: 12),
-              PageModule(
-                key: const ValueKey('launch-setting-15'),
-                child: Text(
-                  text.hint,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+            ),
+            const SizedBox(height: 12),
+            PageModule(
+              key: const ValueKey('launch-setting-15'),
+              child: Text(
+                text.hint,
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

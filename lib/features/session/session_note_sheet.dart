@@ -1,7 +1,7 @@
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:orbit/core/theme/layout_breakpoints.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/providers/app_providers.dart';
@@ -11,40 +11,11 @@ class SessionNoteSheet extends ConsumerStatefulWidget {
 
   final CourseSession session;
 
-  static Future<bool?> show(BuildContext context, CourseSession session) {
-    final width = MediaQuery.sizeOf(context).width;
-    if (width >= kNarrowDialogBreakpoint) {
-      return showDialog<bool>(
+  static Future<bool?> show(BuildContext context, CourseSession session) =>
+      showAdaptiveBottomSheet<bool>(
         context: context,
-        builder: (context) => Dialog(
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 40,
-            vertical: 32,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: SessionNoteSheet(session: session),
-          ),
-        ),
+        builder: (context) => SessionNoteSheet(session: session),
       );
-    }
-    return showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: SessionNoteSheet(session: session),
-      ),
-    );
-  }
 
   @override
   ConsumerState<SessionNoteSheet> createState() => _SessionNoteSheetState();
@@ -112,7 +83,12 @@ class _SessionNoteSheetState extends ConsumerState<SessionNoteSheet> {
     final l10n = AppLocalizations.of(context)!;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        ModalRoute.of(context) is ModalBottomSheetRoute ? 0 : 16,
+        20,
+        24,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

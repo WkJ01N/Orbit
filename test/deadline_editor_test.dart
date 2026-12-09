@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
@@ -291,9 +292,12 @@ void main() {
     await tester.pumpAndSettle();
     final route = ModalRoute.of(tester.element(find.text('Add DDL')));
     expect(route, isA<ModalBottomSheetRoute>());
+    final sheet = find.byType(BottomSheet);
+    expect(tester.widget<BottomSheet>(sheet).showDragHandle, isFalse);
+    expect(find.byType(OrbitBottomSheetHandle), findsOneWidget);
     expect(
-      tester.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
-      isTrue,
+      tester.getTopLeft(find.text('Add DDL')).dy - tester.getTopLeft(sheet).dy,
+      closeTo(26, .01),
     );
     expect(tester.getTopLeft(find.text('Add DDL')).dy, greaterThan(32));
     expect(find.text('Add DDL'), findsOneWidget);
