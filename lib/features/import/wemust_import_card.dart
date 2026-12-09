@@ -572,7 +572,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
           duration: animation,
           child: _expanded
               ? Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -581,16 +581,19 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                         duration: animation,
                         child: duration == null
                             ? const SizedBox.shrink()
-                            : SwitchListTile(
-                                key: const Key('wemust-wifi-only'),
-                                title: Text(l.wemustWifiOnly),
-                                value: settings.wifiOnly,
-                                contentPadding: EdgeInsets.zero,
-                                onChanged: enabled
-                                    ? (wifiOnly) => _save(
-                                        (s) => s.copyWith(wifiOnly: wifiOnly),
-                                      )
-                                    : null,
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: SwitchListTile(
+                                  key: const Key('wemust-wifi-only'),
+                                  title: Text(l.wemustWifiOnly),
+                                  value: settings.wifiOnly,
+                                  contentPadding: EdgeInsets.zero,
+                                  onChanged: enabled
+                                      ? (wifiOnly) => _save(
+                                          (s) => s.copyWith(wifiOnly: wifiOnly),
+                                        )
+                                      : null,
+                                ),
                               ),
                       ),
                     ],

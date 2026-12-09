@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/background/background_scope.dart';
@@ -231,37 +232,134 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('completion button switches icon without opening details', (
+  testWidgets('completion feedback holds, shrinks and moves the card', (
     tester,
   ) async {
-    final database = _Database([_deadline('later', const Duration(days: 3))]);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final haptics = <Object?>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'HapticFeedback.vibrate') haptics.add(call.arguments);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    final database = _Database([
+      _deadline('later', const Duration(days: 3)),
+      _deadline('last', const Duration(days: 4)),
+    ]);
     final pendingSave = database.pendingSave = Completer<void>();
     final reminders = _Reminders();
     await _pumpUpcoming(tester, database, reminders: reminders);
     final toggle = find.byKey(const Key('deadline-toggle-later'));
+    final title = find.text('Worksheet later');
+    final activeCard = find.byKey(const Key('upcoming-deadline-later'));
+    expect(tester.getCenter(toggle).dx, lessThan(tester.getTopLeft(title).dx));
     await tester.tap(toggle);
     await tester.pump(const Duration(milliseconds: 80));
     expect(database.writes, 1);
+    expect(haptics, ['HapticFeedbackType.lightImpact']);
     expect(tester.widget<IconButton>(toggle).onPressed, isNull);
     expect(
       find.descendant(of: toggle, matching: find.byIcon(Icons.check_circle)),
       findsOneWidget,
     );
+    expect(
+      tester.widget<Text>(title).style?.decoration,
+      TextDecoration.lineThrough,
+    );
     expect(find.byType(AlertDialog), findsNothing);
     pendingSave.complete();
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump();
     expect(database.entries['later']!.completedAt, _now);
     expect(reminders.resyncs, 1);
+    expect(tester.widget<IconButton>(toggle).onPressed, isNull);
+    expect(find.byKey(_completedHeader), findsNothing);
+    final heldHeight = tester.getSize(activeCard).height;
+    await tester.pump(const Duration(milliseconds: 239));
+    expect(tester.getSize(activeCard).height, heldHeight);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump(const Duration(milliseconds: 110));
+    final outgoingHeight = tester.getSize(activeCard).height;
+    expect(outgoingHeight, inExclusiveRange(0, heldHeight));
+    final fade = find.descendant(
+      of: activeCard,
+      matching: find.byType(AnimatedOpacity),
+    );
+    expect(tester.widget<AnimatedOpacity>(fade).opacity, 0);
+    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pumpAndSettle();
     expect(toggle, findsNothing);
     await tester.tap(find.byKey(_completedHeader));
     await tester.pumpAndSettle();
     await tester.tap(toggle);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump();
     expect(database.entries['later']!.completed, isFalse);
     expect(reminders.resyncs, 2);
-    await tester.tap(find.text('Worksheet later'));
+    expect(haptics, List.filled(2, 'HapticFeedbackType.lightImpact'));
+    expect(find.byKey(_completedHeader), findsOneWidget);
+    expect(tester.widget<IconButton>(toggle).onPressed, isNull);
+    expect(
+      find.descendant(
+        of: toggle,
+        matching: find.byIcon(Icons.radio_button_unchecked),
+      ),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pumpAndSettle();
+    expect(find.byKey(_completedHeader), findsNothing);
+    expect(
+      tester.getTopLeft(title).dy,
+      lessThan(tester.getTopLeft(find.text('Worksheet last')).dy),
+    );
+    await tester.tap(title);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reduced motion moves a completed card as soon as it saves', (
+    tester,
+  ) async {
+    final database = _Database([_deadline('later', const Duration(days: 3))]);
+    await _pumpUpcoming(tester, database, reduceMotion: true);
+    final toggle = find.byKey(const Key('deadline-toggle-later'));
+    await tester.tap(toggle);
+    await tester.pump();
+    await tester.pump();
+    expect(database.entries['later']!.completed, isTrue);
+    expect(toggle, findsNothing);
+    expect(find.text('Completed (1)'), findsOneWidget);
+    await tester.tap(find.byKey(_completedHeader));
+    await tester.pump();
+    expect(toggle, findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pump();
+    await tester.pump();
+    expect(database.entries['later']!.completed, isFalse);
+    expect(find.byKey(_completedHeader), findsNothing);
+    expect(toggle, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a failed completion restores the active deadline', (
+    tester,
+  ) async {
+    final database = _Database([_deadline('later', const Duration(days: 3))]);
+    final pendingSave = database.pendingSave = Completer<void>();
+    await _pumpUpcoming(tester, database);
+    final toggle = find.byKey(const Key('deadline-toggle-later'));
+    await tester.tap(toggle);
+    await tester.pump();
+    pendingSave.completeError(StateError('Save failed'));
+    await tester.pumpAndSettle();
+    expect(database.entries['later']!.completed, isFalse);
+    expect(tester.widget<IconButton>(toggle).onPressed, isNotNull);
+    expect(find.byKey(_completedHeader), findsNothing);
+    expect(find.bySubtype<SnackBar>(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

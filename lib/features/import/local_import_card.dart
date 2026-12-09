@@ -256,7 +256,7 @@ class _ImportParsingOptionsState extends State<_ImportParsingOptions> {
     const duration = Duration(milliseconds: 180);
     final body = _expanded
         ? Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 12,

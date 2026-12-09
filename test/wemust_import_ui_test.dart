@@ -758,6 +758,11 @@ void main() {
       await _tap(tester, _control('auto-update'));
       await tester.ensureVisible(_control('interval'));
       await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(_control('interval')).dy -
+            tester.getBottomLeft(_control('auto-update')).dy,
+        greaterThanOrEqualTo(12),
+      );
       if (narrow) {
         expect(
           tester.widget(_control('interval')),

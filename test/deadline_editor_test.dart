@@ -59,6 +59,8 @@ void main() {
       );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
       await tester.tap(find.text('Reuse an existing DDL'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Archived template'));
@@ -90,8 +92,12 @@ void main() {
   ) async {
     tester.view.physicalSize = const Size(320, 600);
     tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 32);
+    tester.view.viewPadding = const FakeViewPadding(top: 32);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
     final date = DateTime(2026, 10, 1);
     final session = CourseSession(
       id: 'math-1',
@@ -143,6 +149,13 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
+    final route = ModalRoute.of(tester.element(find.text('Add DDL')));
+    expect(route, isA<ModalBottomSheetRoute>());
+    expect(
+      tester.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
+      isTrue,
+    );
+    expect(tester.getTopLeft(find.text('Add DDL')).dy, greaterThan(32));
     expect(find.text('Add DDL'), findsOneWidget);
     expect(find.text('Save'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -172,6 +185,12 @@ void main() {
       tester.widget<TextField>(find.byType(TextField).first).readOnly,
       isFalse,
     );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Save');
+    expect(save.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(save).dy, lessThan(360));
     expect(tester.takeException(), isNull);
   });
 }

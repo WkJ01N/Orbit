@@ -762,28 +762,46 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        Finder accent(Color c) => find.byWidgetPredicate(
-          (w) => switch (w) {
-            ColoredBox(:final color) => color == c,
-            Container(:final color, :final decoration) =>
-              color == c ||
-                  (decoration is BoxDecoration && decoration.color == c),
-            _ => false,
-          },
-        );
-        expect(accent(automaticColorForId(0, Brightness.light)), findsWidgets);
-        expect(accent(automaticColorForId(1, Brightness.light)), findsWidgets);
+        void expectAccent(CourseSession session, Color accent) {
+          if (page is UpcomingPage) {
+            final icon = find.byKey(Key('upcoming-course-icon-${session.id}'));
+            final colors = Theme.of(tester.element(icon)).colorScheme;
+            expect(
+              tester.widget<Icon>(icon).color,
+              Color.lerp(colors.onSurface, accent, .5),
+            );
+          } else {
+            expect(
+              find.byWidgetPredicate(
+                (widget) => switch (widget) {
+                  ColoredBox(:final color) => color == accent,
+                  Container(:final color, :final decoration) =>
+                    color == accent ||
+                        (decoration is BoxDecoration &&
+                            decoration.color == accent),
+                  _ => false,
+                },
+              ),
+              findsWidgets,
+            );
+          }
+        }
+
+        final firstColor = automaticColorForId(0, Brightness.light);
+        final secondColor = automaticColorForId(1, Brightness.light);
+        expectAccent(a, firstColor);
+        expectAccent(b, secondColor);
         await container
             .read(courseColorOverridesProvider.notifier)
             .setColor(courseColorKey(a), Colors.red);
         await tester.pumpAndSettle();
-        expect(accent(Colors.red), findsWidgets);
+        expectAccent(a, Colors.red);
         await container
             .read(courseColorOverridesProvider.notifier)
             .clearColor(courseColorKey(a));
         await tester.pumpAndSettle();
-        expect(accent(automaticColorForId(0, Brightness.light)), findsWidgets);
-        expect(accent(automaticColorForId(1, Brightness.light)), findsWidgets);
+        expectAccent(a, firstColor);
+        expectAccent(b, secondColor);
       }
       await tester.pumpWidget(const SizedBox());
     },

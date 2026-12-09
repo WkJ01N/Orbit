@@ -78,7 +78,7 @@ void main() {
     },
   );
 
-  testWidgets('failed manual refresh preserves the previous course list', (
+  testWidgets('failed pull-to-refresh preserves the previous course list', (
     tester,
   ) async {
     var queries = 0;
@@ -99,7 +99,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
     await tester.pumpAndSettle();
     expect(find.text('Mathematics'), findsOneWidget);
     expect(

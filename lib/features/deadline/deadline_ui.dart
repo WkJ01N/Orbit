@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/widgets/accent_card.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/services/course_catalog.dart';
 import 'package:orbit/features/session/course_history_list.dart';
@@ -22,8 +25,10 @@ import 'package:orbit/models/orbit_feature_text.dart';
 const deadlineLeadPresets = [10080, 4320, 1440, 180, 60, 30, 5];
 
 Future<void> showDeadlineEditor(BuildContext context, {Deadline? deadline}) =>
-    showDialog<void>(
+    showAdaptiveBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
       builder: (_) => _DeadlineEditor(deadline: deadline),
     );
 
@@ -108,31 +113,83 @@ class DeadlineCard extends ConsumerStatefulWidget {
     required this.deadline,
     required this.now,
     this.courseAccent,
+    this.onCompletionSaved,
+    this.completionLocked = false,
   });
 
   final Deadline deadline;
   final DateTime now;
   final Color? courseAccent;
+  final ValueChanged<bool>? onCompletionSaved;
+  final bool completionLocked;
 
   @override
   ConsumerState<DeadlineCard> createState() => _DeadlineCardState();
 }
 
-class _DeadlineCardState extends ConsumerState<DeadlineCard> {
+class _DeadlineCardState extends ConsumerState<DeadlineCard>
+    with SingleTickerProviderStateMixin {
+  static final _checkScale = TweenSequence<double>([
+    TweenSequenceItem(
+      tween: Tween(
+        begin: .84,
+        end: 1.2,
+      ).chain(CurveTween(curve: Curves.easeOutCubic)),
+      weight: 55,
+    ),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.2,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeOutCubic)),
+      weight: 45,
+    ),
+  ]);
+  static final _checkFill = TweenSequence<double>([
+    TweenSequenceItem(tween: Tween(begin: 0.0, end: .65), weight: 45),
+    TweenSequenceItem(tween: Tween(begin: .65, end: 0.0), weight: 55),
+  ]);
+
+  late final AnimationController _completionFeedback;
   bool? _pendingCompleted;
+  bool get _completionLocked =>
+      _pendingCompleted != null || widget.completionLocked;
+
+  @override
+  void initState() {
+    super.initState();
+    _completionFeedback = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+      value: 1,
+    );
+  }
+
+  @override
+  void dispose() {
+    _completionFeedback.dispose();
+    super.dispose();
+  }
 
   Future<void> _toggleCompletion() async {
-    if (_pendingCompleted != null) return;
+    if (_completionLocked) return;
     final deadline = widget.deadline;
     final database = ref.read(appDatabaseProvider);
     final refresh = ref.read(deadlinesRefreshProvider.notifier);
     final reminders = ref.read(reminderSettingsProvider.notifier);
     final now = ref.read(currentTimeClockProvider)();
     setState(() => _pendingCompleted = !deadline.completed);
+    unawaited(HapticFeedback.lightImpact());
+    if (!MediaQuery.disableAnimationsOf(context)) {
+      _completionFeedback.forward(from: 0);
+    }
     try {
       final latest = await database.getDeadlineById(deadline.id);
       if (latest != null && latest.completed == deadline.completed) {
         await database.saveDeadline(_toggleDeadlineCompletion(latest, now));
+        if (mounted && !MediaQuery.disableAnimationsOf(context)) {
+          widget.onCompletionSaved?.call(!deadline.completed);
+        }
         if (refresh.mounted) reminders.scheduleResync();
       }
       if (refresh.mounted) refresh.state++;
@@ -189,14 +246,50 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard> {
             ? colors.tertiary
             : colors.primary);
     final tooltip = completed ? text.reopen : text.complete;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final checkIcon = Icon(
+      completed ? Icons.check_circle : Icons.radio_button_unchecked,
+      key: ValueKey(completed),
+      color: completed ? colors.primary : colors.onSurfaceVariant,
+    );
     return AccentCard(
       key: Key('deadline-${deadline.id}'),
       accent: accent,
-      onTap: _pendingCompleted == null
+      onTap: !_completionLocked
           ? () => showDeadlineDetails(context, deadline)
           : null,
       child: Row(
         children: [
+          IconButton(
+            key: Key('deadline-toggle-${deadline.id}'),
+            tooltip: tooltip,
+            onPressed: _completionLocked ? null : _toggleCompletion,
+            icon: reduceMotion
+                ? checkIcon
+                : AnimatedBuilder(
+                    animation: _completionFeedback,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 140),
+                      child: checkIcon,
+                    ),
+                    builder: (context, child) => DecoratedBox(
+                      decoration: ShapeDecoration(
+                        color: colors.primaryContainer.withValues(
+                          alpha: _checkFill.evaluate(_completionFeedback),
+                        ),
+                        shape: const CircleBorder(),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Transform.scale(
+                          scale: _checkScale.evaluate(_completionFeedback),
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 4),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -207,6 +300,7 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard> {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall?.copyWith(
                     color: completed ? colors.onSurfaceVariant : null,
+                    decoration: completed ? TextDecoration.lineThrough : null,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -254,21 +348,6 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard> {
                   ],
                 ),
               ],
-            ),
-          ),
-          IconButton(
-            key: Key('deadline-toggle-${deadline.id}'),
-            tooltip: tooltip,
-            onPressed: _pendingCompleted == null ? _toggleCompletion : null,
-            icon: AnimatedSwitcher(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 160),
-              child: Icon(
-                completed ? Icons.check_circle : Icons.radio_button_unchecked,
-                key: ValueKey(completed),
-                color: completed ? colors.primary : colors.onSurfaceVariant,
-              ),
             ),
           ),
         ],
@@ -744,12 +823,38 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
       courses[deadlineCourseKey(session)] = session.courseName;
     }
     final selected = courses.containsKey(_courseKey) ? _courseKey : '';
-    return AlertDialog(
-      title: Text(
-        widget.deadline == null ? text.addDeadline : text.editDeadline,
-      ),
-      content: SizedBox(
-        width: 420,
+    final theme = Theme.of(context);
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final strongReminders = _strongEnabled
+        ? Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              children: [
+                for (final m
+                    in (_leads.toList()..sort((a, b) => b.compareTo(a))))
+                  _DeadlineReminderSwitch(
+                    switchKey: ValueKey('deadline-strong-lead-$m'),
+                    icon: _strongChoices[m] == true
+                        ? Icons.notifications_active_outlined
+                        : Icons.notifications_none,
+                    title: text.leadLabel(m),
+                    description: _disabledLeads.contains(m)
+                        ? DeadlineStrongText.of(context).disabled
+                        : _strongChoices[m] == true
+                        ? DeadlineStrongText.of(context).strong
+                        : DeadlineStrongText.of(context).normal,
+                    value: _strongChoices[m] == true,
+                    onChanged: _saving
+                        ? null
+                        : (v) => setState(() => _strongChoices[m] = v),
+                  ),
+              ],
+            ),
+          )
+        : const SizedBox.shrink();
+    final form = Flexible(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -992,42 +1097,14 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                           ? null
                           : (v) => setState(() => _strongEnabled = v),
                     ),
-                    AnimatedSize(
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : const Duration(milliseconds: 180),
-                      child: _strongEnabled
-                          ? Column(
-                              children: [
-                                for (final m
-                                    in (_leads.toList()
-                                      ..sort((a, b) => b.compareTo(a))))
-                                  _DeadlineReminderSwitch(
-                                    switchKey: ValueKey(
-                                      'deadline-strong-lead-$m',
-                                    ),
-                                    icon: _strongChoices[m] == true
-                                        ? Icons.notifications_active_outlined
-                                        : Icons.notifications_none,
-                                    title: text.leadLabel(m),
-                                    description: _disabledLeads.contains(m)
-                                        ? DeadlineStrongText.of(
-                                            context,
-                                          ).disabled
-                                        : _strongChoices[m] == true
-                                        ? DeadlineStrongText.of(context).strong
-                                        : DeadlineStrongText.of(context).normal,
-                                    value: _strongChoices[m] == true,
-                                    onChanged: _saving
-                                        ? null
-                                        : (v) => setState(
-                                            () => _strongChoices[m] = v,
-                                          ),
-                                  ),
-                              ],
-                            )
-                          : const SizedBox.shrink(),
-                    ),
+                    if (reducedMotion)
+                      strongReminders
+                    else
+                      AnimatedSize(
+                        alignment: Alignment.topCenter,
+                        duration: const Duration(milliseconds: 180),
+                        child: strongReminders,
+                      ),
                     if (_disabledLeads.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.all(8),
@@ -1044,26 +1121,50 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                 ),
               ),
               if (_error != null)
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
+                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
             ],
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          child: Text(text.cancel),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          child: Text(
-            _batch ? DeadlineBatchText.of(context).preview : text.save,
+    );
+    return SizedBox(
+      width: double.infinity,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+            child: Text(
+              widget.deadline == null ? text.addDeadline : text.editDeadline,
+              style: theme.textTheme.titleLarge,
+            ),
           ),
-        ),
-      ],
+          form,
+          SafeArea(
+            top: false,
+            minimum: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: OverflowBar(
+              alignment: MainAxisAlignment.end,
+              overflowAlignment: OverflowBarAlignment.end,
+              spacing: 8,
+              overflowSpacing: 4,
+              children: [
+                TextButton(
+                  onPressed: _saving ? null : () => Navigator.pop(context),
+                  child: Text(text.cancel),
+                ),
+                FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: Text(
+                    _batch ? DeadlineBatchText.of(context).preview : text.save,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1600,6 +1600,18 @@ abstract class AppLocalizations {
   /// **'In class'**
   String get inClass;
 
+  /// No description provided for @upcomingSessionEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'Ended'**
+  String get upcomingSessionEnded;
+
+  /// No description provided for @upcomingSessionStartsInMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'In {minutes} min'**
+  String upcomingSessionStartsInMinutes(int minutes);
+
   /// No description provided for @upcomingEmptyTitle.
   ///
   /// In en, this message translates to:

@@ -331,6 +331,15 @@
     }
   },
   "inClass": "In class",
+  "upcomingSessionEnded": "Ended",
+  "upcomingSessionStartsInMinutes": "In {minutes} min",
+  "@upcomingSessionStartsInMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
   "upcomingEmptyTitle": "No upcoming classes",
   "upcomingEmptySubtitle": "All classes have ended, or no schedule imported yet",
   "importTitle": "Import schedule",

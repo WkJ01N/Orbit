@@ -805,6 +805,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get inClass => '上課中';
 
   @override
+  String get upcomingSessionEnded => '已結束';
+
+  @override
+  String upcomingSessionStartsInMinutes(int minutes) {
+    return '$minutes 分鐘後';
+  }
+
+  @override
   String get upcomingEmptyTitle => '暫無即將到來的課程';
 
   @override
@@ -3432,6 +3440,14 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get inClass => '上课中';
 
   @override
+  String get upcomingSessionEnded => '已结束';
+
+  @override
+  String upcomingSessionStartsInMinutes(int minutes) {
+    return '$minutes 分钟后';
+  }
+
+  @override
   String get upcomingEmptyTitle => '暂无即将到来的课程';
 
   @override
@@ -6057,6 +6073,14 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get inClass => '上課中';
+
+  @override
+  String get upcomingSessionEnded => '已結束';
+
+  @override
+  String upcomingSessionStartsInMinutes(int minutes) {
+    return '$minutes 分鐘後';
+  }
 
   @override
   String get upcomingEmptyTitle => '暫無即將到來的課程';

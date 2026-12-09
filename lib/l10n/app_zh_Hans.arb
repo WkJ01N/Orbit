@@ -271,6 +271,8 @@
     }
   },
   "inClass": "上课中",
+  "upcomingSessionEnded": "已结束",
+  "upcomingSessionStartsInMinutes": "{minutes} 分钟后",
   "upcomingEmptyTitle": "暂无即将到来的课程",
   "upcomingEmptySubtitle": "所有课程已结束，或尚未导入课表",
   "importTitle": "导入课表",

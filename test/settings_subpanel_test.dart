@@ -53,6 +53,15 @@ void main() {
     final finder = find.byKey(panel);
     final height = tester.getSize(finder).height;
     expect(height, greaterThan(0));
+    final surface = find.descendant(
+      of: finder,
+      matching: find.byType(Material),
+    );
+    expect(
+      tester.getTopLeft(find.byType(TextButton)).dy -
+          tester.getTopLeft(surface.first).dy,
+      8,
+    );
     expanded.value = false;
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 90));

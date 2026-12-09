@@ -448,6 +448,7 @@ class _ImportTemplateEditorState extends State<ImportTemplateEditor> {
                           ),
                           ExpansionTile(
                             title: Text(l.importAdvanced),
+                            childrenPadding: const EdgeInsets.only(top: 12),
                             children: [
                               _input(_header, l.importHeaderRow),
                               _input(_first, l.importFirstRow),
@@ -1243,7 +1244,11 @@ class ImportRawTable extends StatelessWidget {
         ),
       );
     }
-    return ExpansionTile(title: Text(l.importRawTable), children: [table]);
+    return ExpansionTile(
+      title: Text(l.importRawTable),
+      childrenPadding: const EdgeInsets.only(top: 8),
+      children: [table],
+    );
   }
 }
 
@@ -1281,6 +1286,7 @@ class ImportResultView extends StatelessWidget {
               title: Text(
                 '${columnLabel(t.column)}${t.row + 1} · ${l.importExtracted}',
               ),
+              childrenPadding: const EdgeInsets.only(top: 8),
               children: [
                 ListTile(
                   title: Text(l.importOriginal),
@@ -1312,6 +1318,7 @@ class ImportResultView extends StatelessWidget {
             title: Text(
               '${result.sessions.first.date.toIso8601String().split('T').first} – ${result.sessions.last.date.toIso8601String().split('T').first}',
             ),
+            childrenPadding: const EdgeInsets.only(top: 8),
             children: [
               SizedBox(
                 height: 300,

@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
+import 'package:orbit/features/session/semester_field.dart';
+import 'package:orbit/features/session/session_edit_sheet.dart';
+import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/providers/app_providers.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _panel = Key('adaptive-panel');
 const _open = Key('open-adaptive-panel');
@@ -10,6 +16,8 @@ Future<void> _openPanel(
   WidgetTester tester, {
   required double width,
   bool disableAnimations = false,
+  double panelHeight = 240,
+  bool showDragHandle = false,
   ValueChanged<int?>? onResult,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -31,10 +39,12 @@ Future<void> _openPanel(
             onPressed: () async {
               final result = await showAdaptiveBottomSheet<int>(
                 context: context,
+                isScrollControlled: true,
+                showDragHandle: showDragHandle,
                 builder: (context) => SizedBox(
                   key: _panel,
                   width: 520,
-                  height: 240,
+                  height: panelHeight,
                   child: Center(
                     child: TextButton(
                       key: _close,
@@ -138,6 +148,103 @@ void main() {
       expect(result, 42);
     },
   );
+
+  testWidgets(
+    'narrow sheet caps its height and applies the keyboard inset once',
+    (tester) async {
+      tester.view.padding = const FakeViewPadding(top: 34);
+      tester.view.viewPadding = const FakeViewPadding(top: 34);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+      await _openPanel(
+        tester,
+        width: 320,
+        panelHeight: 1200,
+        showDragHandle: true,
+      );
+      await tester.pumpAndSettle();
+
+      final panel = find.byKey(_panel);
+      final bottomSheet = tester.widget<BottomSheet>(find.byType(BottomSheet));
+      expect(bottomSheet.showDragHandle, isTrue);
+      expect(bottomSheet.constraints?.maxHeight, closeTo(800 * .88, .01));
+      expect(tester.getTopLeft(panel).dy, greaterThan(34));
+      expect(tester.getBottomLeft(panel).dy, 800);
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(panel).dy, 540);
+      expect(MediaQuery.viewInsetsOf(tester.element(panel)).bottom, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final exam in [false, true]) {
+    testWidgets('add ${exam ? 'exam' : 'course'} uses a safe narrow sheet', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 650);
+      tester.view.padding = const FakeViewPadding(top: 36, bottom: 20);
+      tester.view.viewPadding = const FakeViewPadding(top: 36, bottom: 20);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sessionsProvider.overrideWith((_) async => []),
+            formSemesterRecordsProvider.overrideWith((_) async => []),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(1.35)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => exam
+                      ? SessionEditSheet.showCreateExam(context)
+                      : SessionEditSheet.showCreate(context),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      final editor = find.byType(SessionEditSheet);
+      expect(tester.widget<SessionEditSheet>(editor).isExam, exam);
+      expect(
+        ModalRoute.of(tester.element(editor)),
+        isA<ModalBottomSheetRoute>(),
+      );
+      expect(
+        tester.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
+        isTrue,
+      );
+      expect(tester.getTopLeft(editor).dy, greaterThan(36));
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(editor).dy, lessThanOrEqualTo(390));
+      final create = find.widgetWithText(FilledButton, 'Create');
+      await tester.ensureVisible(create);
+      expect(create.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final width in [320.0, 1100.0]) {
     testWidgets(

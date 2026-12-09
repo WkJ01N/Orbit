@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/background/background_scope.dart';
@@ -18,6 +19,7 @@ import 'package:orbit/services/wemust_timetable_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _syncKey = Key('upcoming-moodle-sync');
+const _searchKey = Key('upcoming-search');
 const _locale = Locale('en');
 final _l10n = lookupAppLocalizations(_locale);
 final _now = DateTime(2026, 12, 9, 13);
@@ -141,7 +143,9 @@ Future<void> _pumpUpcoming(
   WidgetTester tester,
   _MoodleNotifier notifier, {
   Size size = const Size(540, 850),
+  Locale locale = _locale,
   bool narrow = false,
+  bool showBackButton = false,
 }) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -154,7 +158,7 @@ Future<void> _pumpUpcoming(
         appNavIndexProvider.overrideWith((ref) => AppTab.upcoming.index),
       ],
       child: MaterialApp(
-        locale: _locale,
+        locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         theme: narrow ? AppTheme.dark() : AppTheme.light(),
@@ -169,7 +173,7 @@ Future<void> _pumpUpcoming(
             child: child!,
           ),
         ),
-        home: UpcomingPage(showBackButton: narrow),
+        home: UpcomingPage(showBackButton: showBackButton || narrow),
       ),
     ),
   );
@@ -188,15 +192,55 @@ void main() {
     await _pumpUpcoming(tester, _MoodleNotifier(signedIn: false));
 
     expect(find.byKey(_syncKey), findsNothing);
-    expect(find.byIcon(Icons.refresh), findsOneWidget);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(find.byKey(_searchKey), findsOneWidget);
+    expect(find.byType(RefreshIndicator), findsOneWidget);
   });
 
   testWidgets('hides Moodle sync when disabled', (tester) async {
     await _pumpUpcoming(tester, _MoodleNotifier(enabled: false));
 
     expect(find.byKey(_syncKey), findsNothing);
-    expect(find.byIcon(Icons.refresh), findsOneWidget);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(find.byKey(_searchKey), findsOneWidget);
   });
+
+  for (final locale in [
+    _locale,
+    const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+  ]) {
+    testWidgets('360dp $locale title fits between the app bar buttons', (
+      tester,
+    ) async {
+      final showBackButton = locale.languageCode == 'zh';
+      await _pumpUpcoming(
+        tester,
+        _MoodleNotifier(),
+        size: const Size(360, 760),
+        locale: locale,
+        showBackButton: showBackButton,
+      );
+
+      final leading = showBackButton
+          ? find.byType(BackButton)
+          : find.byKey(const Key('upcoming-add-session'));
+      final title = find.text(lookupAppLocalizations(locale).upcomingTitle);
+      final titleRect = tester.getRect(title);
+      expect(
+        tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+        isFalse,
+      );
+      expect(titleRect.center.dx, closeTo(180, 1));
+      expect(titleRect.left, greaterThan(tester.getRect(leading).right));
+      expect(
+        titleRect.right,
+        lessThan(tester.getRect(find.byKey(_syncKey)).left),
+      );
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      expect(find.byKey(_searchKey), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets(
     '320dp Moodle sync guards repeated taps and refreshes empty DDLs',
@@ -210,10 +254,9 @@ void main() {
       );
 
       final syncButton = find.byKey(_syncKey);
-      final refreshButton = find.byIcon(Icons.refresh);
       expect(
         tester.getCenter(syncButton).dx,
-        lessThan(tester.getCenter(refreshButton).dx),
+        lessThan(tester.getCenter(find.byKey(_searchKey)).dx),
       );
       expect(
         tester.widget<IconButton>(syncButton).tooltip,

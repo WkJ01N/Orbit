@@ -9,7 +9,7 @@ class SettingsSubpanel extends StatelessWidget {
     this.expanded = true,
     this.enabled = true,
     this.margin = const EdgeInsets.fromLTRB(12, 4, 12, 12),
-    this.padding = const EdgeInsets.symmetric(vertical: 4),
+    this.padding = const EdgeInsets.symmetric(vertical: 8),
   });
 
   final Widget child;

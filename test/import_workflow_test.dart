@@ -324,6 +324,11 @@ void main() {
             await tester.pump();
             await reveal(tester, find.byKey(csvDelimiter));
             expect(find.byKey(csvEncoding), findsOneWidget);
+            expect(
+              tester.getTopLeft(find.byKey(csvEncoding)).dy -
+                  tester.getBottomLeft(toggle).dy,
+              greaterThanOrEqualTo(12),
+            );
             await reveal(tester, toggle);
             await tester.tap(toggle);
             await tester.pump();

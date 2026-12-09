@@ -13,17 +13,18 @@ const _sheetMotion = AnimationStyle(
 /// Shows a bottom sheet on narrow screens and a centred [Dialog] on wider
 /// ones (width >= [kNarrowDialogBreakpoint]).
 ///
-/// [isScrollControlled] is forwarded to [showModalBottomSheet] on narrow
-/// screens; it has no effect in dialog mode.
+/// [isScrollControlled] and [showDragHandle] only apply on narrow screens.
+/// Both presentations keep the content above the keyboard.
 Future<T?> showAdaptiveBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool isScrollControlled = false,
+  bool? showDragHandle,
   double maxDialogWidth = 480,
 }) {
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
-  final width = MediaQuery.sizeOf(context).width;
-  if (width >= kNarrowDialogBreakpoint) {
+  final size = MediaQuery.sizeOf(context);
+  if (size.width >= kNarrowDialogBreakpoint) {
     final navigator = Navigator.of(context, rootNavigator: true);
     final themes = InheritedTheme.capture(from: context, to: navigator.context);
     return navigator.push(
@@ -59,10 +60,20 @@ Future<T?> showAdaptiveBottomSheet<T>({
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
+    useSafeArea: true,
+    showDragHandle: showDragHandle,
+    constraints: BoxConstraints(maxHeight: size.height * 0.88),
     sheetAnimationStyle: reduceMotion
         ? AnimationStyle.noAnimation
         : _sheetMotion,
-    builder: builder,
+    builder: (context) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: MediaQuery.removeViewInsets(
+        context: context,
+        removeBottom: true,
+        child: Builder(builder: builder),
+      ),
+    ),
   );
 }
 

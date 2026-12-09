@@ -6,7 +6,7 @@ import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'package:orbit/core/theme/layout_breakpoints.dart';
+import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/features/session/course_scope_dialog.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
@@ -35,40 +35,13 @@ class SessionEditSheet extends ConsumerStatefulWidget {
     return _show(context, const SessionEditSheet());
   }
 
-  static Future<bool?> _show(BuildContext context, SessionEditSheet sheet) {
-    final width = MediaQuery.sizeOf(context).width;
-    if (width >= kNarrowDialogBreakpoint) {
-      return showDialog<bool>(
+  static Future<bool?> _show(BuildContext context, SessionEditSheet sheet) =>
+      showAdaptiveBottomSheet<bool>(
         context: context,
-        builder: (context) => Dialog(
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 40,
-            vertical: 32,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: SingleChildScrollView(child: sheet),
-          ),
-        ),
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => SafeArea(top: false, child: sheet),
       );
-    }
-    return showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: sheet,
-      ),
-    );
-  }
 
   @override
   ConsumerState<SessionEditSheet> createState() => _SessionEditSheetState();

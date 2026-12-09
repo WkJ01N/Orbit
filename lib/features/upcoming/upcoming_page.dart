@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:orbit/core/formatters/date_time_formatters.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/features/reminder/strong_badge.dart';
 import 'package:orbit/providers/course_color_providers.dart';
-import 'dart:async';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/models/orbit_feature_text.dart';
 
@@ -14,7 +16,6 @@ import 'package:intl/intl.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/theme/app_theme.dart';
-import 'package:orbit/core/widgets/accent_card.dart';
 import 'package:orbit/core/widgets/empty_state.dart';
 import 'package:orbit/core/widgets/error_state.dart';
 import 'package:orbit/core/widgets/section_header.dart';
@@ -25,7 +26,6 @@ import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
 import 'package:orbit/features/session/session_action_menu.dart';
 import 'package:orbit/features/session/session_add_action.dart';
 import 'package:orbit/features/session/session_countdown.dart';
-import 'package:orbit/features/session/session_countdown_label.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/features/upcoming/upcoming_scroll_to_top.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -172,6 +172,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
       }),
     );
     final syncingMoodle = _syncingMoodle || moodleBusy == true;
+    const actionWidth = 48.0;
     if (ddlAsync.hasValue && !ddlAsync.hasError) {
       _lastDeadlines = ddlAsync.value!;
     }
@@ -206,23 +207,31 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     return Scaffold(
       appBar: BackgroundAppBar(
         child: AppBar(
-          leading: widget.showBackButton
-              ? const BackButton()
-              : upcomingAsync.hasValue
-              ? PageModule(
-                  child: IconButton(
-                    key: const Key('upcoming-add-session'),
-                    icon: const Icon(Icons.add, size: 21),
-                    tooltip: l10n.addSession,
-                    onPressed: () => showSessionAddAction(context),
-                  ),
-                )
-              : null,
+          centerTitle: true,
+          titleSpacing: 4,
+          leadingWidth: moodleBusy == null ? actionWidth : actionWidth * 2,
+          leading: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: SizedBox(
+              width: actionWidth,
+              child: widget.showBackButton
+                  ? const BackButton()
+                  : upcomingAsync.hasValue
+                  ? PageModule(
+                      child: IconButton(
+                        key: const Key('upcoming-add-session'),
+                        icon: const Icon(Icons.add, size: 21),
+                        tooltip: l10n.addSession,
+                        onPressed: () => showSessionAddAction(context),
+                      ),
+                    )
+                  : null,
+            ),
+          ),
           title: PageModule(
-            child: Text(
-              l10n.upcomingTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(l10n.upcomingTitle, maxLines: 1, softWrap: false),
             ),
           ),
           actions: [
@@ -251,13 +260,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
               ),
             PageModule(
               child: IconButton(
-                tooltip: OrbitFeatureText.of(context).refresh,
-                icon: const Icon(Icons.refresh),
-                onPressed: _refresh,
-              ),
-            ),
-            PageModule(
-              child: IconButton(
+                key: const Key('upcoming-search'),
                 icon: const Icon(Icons.search),
                 tooltip: l10n.searchSessions,
                 onPressed: () => SessionSearchPage.show(context),
@@ -363,7 +366,9 @@ class _SessionGroup {
 // Flat list items (header vs. session card)
 // ---------------------------------------------------------------------------
 
-sealed class _FlatItem {}
+sealed class _FlatItem {
+  Key? get key => null;
+}
 
 class _HeaderItem extends _FlatItem {
   _HeaderItem(this.label);
@@ -371,8 +376,11 @@ class _HeaderItem extends _FlatItem {
 }
 
 class _SessionItem extends _FlatItem {
-  _SessionItem(this.session);
+  _SessionItem(this.session) : key = ValueKey('upcoming-session-${session.id}');
   final CourseSession session;
+
+  @override
+  final Key key;
 }
 
 class _WeekHeaderItem extends _FlatItem {
@@ -381,18 +389,35 @@ class _WeekHeaderItem extends _FlatItem {
 }
 
 class _DeadlineItem extends _FlatItem {
-  _DeadlineItem(this.deadline);
+  _DeadlineItem(this.deadline)
+    : key = ValueKey('upcoming-deadline-${deadline.id}');
   final Deadline deadline;
+
+  @override
+  final Key key;
 }
 
 class _CompletedDeadlineGroup extends _FlatItem {
   _CompletedDeadlineGroup(this.deadlines);
   final List<Deadline> deadlines;
+
+  @override
+  Key get key => const ValueKey('upcoming-completed-deadlines-group');
 }
 
 // ---------------------------------------------------------------------------
 // Lazy agenda with a per-minute time refresh
 // ---------------------------------------------------------------------------
+
+const _deadlineCollapseDuration = Duration(milliseconds: 220);
+
+class _DeadlineCompletionMotion {
+  _DeadlineCompletionMotion(this.completed);
+
+  final bool completed;
+  Timer? timer;
+  bool collapsing = false;
+}
 
 class _UpcomingList extends StatefulWidget {
   const _UpcomingList({
@@ -424,9 +449,51 @@ class _UpcomingListState extends State<_UpcomingList>
   List<Deadline>? _flatDeadlines;
   String? _flatLocale;
   List<_FlatItem> _items = const [];
+  Map<Key, int> _itemIndexes = const {};
   List<_FlatItem> _courseItems = const [];
   List<_FlatItem> _deadlineItems = const [];
   bool _completedExpanded = false;
+  final _completionMotions = <String, _DeadlineCompletionMotion>{};
+
+  void _rememberDeadlineCompletion(String id, bool completed) {
+    _completionMotions[id] = _DeadlineCompletionMotion(completed);
+  }
+
+  void _finishDeadlineFeedback(String id) {
+    setState(() {
+      _completionMotions.remove(id);
+      _flatDeadlines = null;
+    });
+  }
+
+  void _holdDeadlineFeedback(String id, _DeadlineCompletionMotion motion) {
+    if (!motion.completed) {
+      motion.timer = Timer(
+        const Duration(milliseconds: 220),
+        () => _finishDeadlineFeedback(id),
+      );
+      return;
+    }
+    motion.timer = Timer(const Duration(milliseconds: 240), () {
+      setState(() => motion.collapsing = true);
+      // Start the second timer after AnimatedSize has received its new target.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _completionMotions[id] != motion) return;
+        motion.timer = Timer(
+          _deadlineCollapseDuration,
+          () => _finishDeadlineFeedback(id),
+        );
+      });
+    });
+  }
+
+  void _clearDeadlineCompletionMotions() {
+    for (final motion in _completionMotions.values) {
+      motion.timer?.cancel();
+    }
+    _completionMotions.clear();
+    _flatDeadlines = null;
+  }
 
   void _syncTimer() {
     _timer?.cancel();
@@ -470,6 +537,28 @@ class _UpcomingListState extends State<_UpcomingList>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.clock != widget.clock) _now = widget.clock();
     if (oldWidget.active != widget.active) _syncTimer();
+    if (_completionMotions.isNotEmpty &&
+        !identical(oldWidget.deadlines, widget.deadlines)) {
+      final deadlines = {for (final ddl in widget.deadlines) ddl.id: ddl};
+      _completionMotions.removeWhere((id, motion) {
+        final deadline = deadlines[id];
+        if (deadline?.completed == motion.completed) {
+          if (motion.timer == null) _holdDeadlineFeedback(id, motion);
+          return false;
+        }
+        if (deadline != null && motion.timer == null) return false;
+        motion.timer?.cancel();
+        return true;
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _clearDeadlineCompletionMotions();
+    }
   }
 
   @override
@@ -486,6 +575,7 @@ class _UpcomingListState extends State<_UpcomingList>
   @override
   void dispose() {
     _timer?.cancel();
+    _clearDeadlineCompletionMotions();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -543,10 +633,18 @@ class _UpcomingListState extends State<_UpcomingList>
       final items = <_FlatItem>[];
       if (widget.deadlines.isNotEmpty) {
         items.add(_HeaderItem(DeadlineText.of(context).ddl));
-        for (final deadline in widget.deadlines.where((d) => !d.completed)) {
-          items.add(_DeadlineItem(deadline));
+        final completed = <Deadline>[];
+        for (final deadline in widget.deadlines) {
+          final motion = _completionMotions[deadline.id];
+          final inCompletedGroup = motion == null
+              ? deadline.completed
+              : !motion.completed;
+          if (inCompletedGroup) {
+            completed.add(deadline);
+          } else {
+            items.add(_DeadlineItem(deadline));
+          }
         }
-        final completed = widget.deadlines.where((d) => d.completed).toList();
         if (completed.isNotEmpty) {
           items.add(_CompletedDeadlineGroup(completed));
         } else {
@@ -559,6 +657,9 @@ class _UpcomingListState extends State<_UpcomingList>
     }
     if (courseChanged || deadlineChanged) {
       _items = [..._deadlineItems, ..._courseItems];
+      _itemIndexes = {
+        for (final (index, item) in _items.indexed) ?item.key: index,
+      };
       _flatGroups = widget.groups;
       _flatDeadlines = widget.deadlines;
       _flatLocale = locale;
@@ -571,6 +672,7 @@ class _UpcomingListState extends State<_UpcomingList>
       onRefresh: widget.onRefresh,
       sliver: SliverList.builder(
         itemCount: items.length,
+        findChildIndexCallback: (key) => _itemIndexes[key],
         itemBuilder: (context, index) {
           final item = items[index];
           return switch (item) {
@@ -584,19 +686,25 @@ class _UpcomingListState extends State<_UpcomingList>
               ),
             ),
             _SessionItem(:final session) => _SessionCard(
-              key: ValueKey('upcoming-session-${session.id}'),
+              key: item.key,
               session: session,
               now: _now,
             ),
             _DeadlineItem(:final deadline) => _UpcomingDeadlineCard(
-              key: ValueKey('upcoming-deadline-${deadline.id}'),
+              key: item.key,
               deadline: deadline,
               now: _now,
+              onCompletionSaved: (completed) =>
+                  _rememberDeadlineCompletion(deadline.id, completed),
+              completionLocked: deadline.completed,
+              collapsing: _completionMotions[deadline.id]?.collapsing ?? false,
             ),
             _CompletedDeadlineGroup(:final deadlines) => _CompletedDeadlines(
+              key: item.key,
               deadlines: deadlines,
               now: _now,
               expanded: _completedExpanded,
+              onCompletionSaved: _rememberDeadlineCompletion,
               onToggle: () =>
                   setState(() => _completedExpanded = !_completedExpanded),
             ),
@@ -609,16 +717,19 @@ class _UpcomingListState extends State<_UpcomingList>
 
 class _CompletedDeadlines extends StatelessWidget {
   const _CompletedDeadlines({
+    super.key,
     required this.deadlines,
     required this.now,
     required this.expanded,
     required this.onToggle,
+    required this.onCompletionSaved,
   });
 
   final List<Deadline> deadlines;
   final DateTime now;
   final bool expanded;
   final VoidCallback onToggle;
+  final void Function(String id, bool completed) onCompletionSaved;
 
   @override
   Widget build(BuildContext context) {
@@ -627,15 +738,21 @@ class _CompletedDeadlines extends StatelessWidget {
         ? Duration.zero
         : const Duration(milliseconds: 200);
     final body = expanded
-        ? Column(
-            children: [
-              for (final deadline in deadlines)
-                _UpcomingDeadlineCard(
-                  key: ValueKey('upcoming-deadline-${deadline.id}'),
-                  deadline: deadline,
-                  now: now,
-                ),
-            ],
+        ? Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              children: [
+                for (final deadline in deadlines)
+                  _UpcomingDeadlineCard(
+                    key: ValueKey('upcoming-deadline-${deadline.id}'),
+                    deadline: deadline,
+                    now: now,
+                    completionLocked: !deadline.completed,
+                    onCompletionSaved: (completed) =>
+                        onCompletionSaved(deadline.id, completed),
+                  ),
+              ],
+            ),
           )
         : const SizedBox.shrink();
     return Column(
@@ -717,10 +834,16 @@ class _UpcomingDeadlineCard extends ConsumerWidget {
     super.key,
     required this.deadline,
     required this.now,
+    this.completionLocked = false,
+    this.collapsing,
+    this.onCompletionSaved,
   });
 
   final Deadline deadline;
   final DateTime now;
+  final bool completionLocked;
+  final bool? collapsing;
+  final ValueChanged<bool>? onCompletionSaved;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -728,10 +851,33 @@ class _UpcomingDeadlineCard extends ConsumerWidget {
     final course = key == null
         ? null
         : ref.watch(_deadlineCoursesProvider)[key];
-    return DeadlineCard(
+    final card = DeadlineCard(
       deadline: deadline,
       now: now,
       courseAccent: course == null ? null : _courseAccent(context, ref, course),
+      completionLocked: completionLocked,
+      onCompletionSaved: onCompletionSaved,
+    );
+    final collapsing = this.collapsing;
+    if (collapsing == null || MediaQuery.disableAnimationsOf(context)) {
+      return card;
+    }
+    return ClipRect(
+      child: AnimatedSize(
+        alignment: Alignment.topCenter,
+        duration: _deadlineCollapseDuration,
+        curve: Curves.easeOutCubic,
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: collapsing ? 0 : 1,
+          child: AnimatedOpacity(
+            opacity: collapsing ? 0 : 1,
+            duration: _deadlineCollapseDuration,
+            curve: Curves.easeOutCubic,
+            child: card,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -775,10 +921,6 @@ class _WeekMarker extends StatelessWidget {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Session card — no IntrinsicHeight; left colour bar has a fixed height
-// ---------------------------------------------------------------------------
-
 class _SessionCard extends ConsumerWidget {
   const _SessionCard({super.key, required this.session, required this.now});
 
@@ -789,6 +931,7 @@ class _SessionCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     final displaySettings = ref.watch(scheduleDisplaySettingsProvider);
     final accent = _courseAccent(context, ref, session);
     final iconId = ref.watch(
@@ -802,143 +945,187 @@ class _SessionCard extends ConsumerWidget {
         ? Icons.quiz_outlined
         : Icons.school_outlined;
     final isPast = isSessionPast(now, session.endAt);
-    final startLabel = session.startAt;
-    final endLabel = session.endAt;
-    final time =
-        '${startLabel.hour.toString().padLeft(2, '0')}:${startLabel.minute.toString().padLeft(2, '0')}'
-        ' – ${endLabel.hour.toString().padLeft(2, '0')}:${endLabel.minute.toString().padLeft(2, '0')}';
+    final isOngoing = isSessionOngoing(now, session.startAt, session.endAt);
+    final highlighted =
+        isOngoing || isSessionStartingSoon(now, session.startAt);
+    final String status;
+    if (isPast) {
+      status = l10n.upcomingSessionEnded;
+    } else if (isOngoing) {
+      status = l10n.inClass;
+    } else {
+      final parts = computeCountdownParts(now, session.startAt);
+      status = parts.days == 0 && parts.hours == 0
+          ? l10n.upcomingSessionStartsInMinutes(parts.minutes)
+          : l10n.countdownStartsIn(parts.days, parts.hours, parts.minutes);
+    }
+
     final secondary = theme.textTheme.bodySmall?.copyWith(
       color: colors.onSurfaceVariant,
     );
-    final dateLabel = displaySettings.showUpcomingCourseDate
-        ? Text(
-            _upcomingDateLabel(
-              context,
-              session,
-              displaySettings.upcomingDateDisplay,
-            ),
-            key: Key('upcoming-course-date-${session.id}'),
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: colors.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
-          )
-        : null;
-    final details = Column(
+    final accentSurface = Color.alphaBlend(
+      accent.withValues(alpha: .18),
+      colors.surfaceContainerHigh,
+    );
+    final details = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          session.displayName,
-          style: theme.textTheme.titleSmall?.copyWith(
-            color: isPast ? colors.onSurfaceVariant : null,
-            decoration: isPast ? TextDecoration.lineThrough : null,
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: accentSurface,
+            borderRadius: const BorderRadius.all(Radius.circular(10)),
           ),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          session.room.isEmpty ? time : '$time · ${session.room}',
-          style: secondary,
-        ),
-        StrongCourseBadge(session: session),
-        if (session.teachers.isNotEmpty)
-          Text(
-            session.teachers.join(
-              localeListSeparator(Localizations.localeOf(context)),
+          child: SizedBox.square(
+            dimension: 36,
+            child: Icon(
+              icon,
+              key: Key('upcoming-course-icon-${session.id}'),
+              color: Color.lerp(colors.onSurface, accent, .5),
+              size: 20,
             ),
-            style: secondary,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                session.displayName,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: isPast ? colors.onSurfaceVariant : null,
+                  decoration: isPast ? TextDecoration.lineThrough : null,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 4),
+              if (displaySettings.showUpcomingCourseDate)
+                Text(
+                  _upcomingDateLabel(
+                    context,
+                    session,
+                    displaySettings.upcomingDateDisplay,
+                  ),
+                  key: Key('upcoming-course-date-${session.id}'),
+                  style: secondary,
+                ),
+              if (session.room.isNotEmpty)
+                Text(
+                  session.room,
+                  style: secondary,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              if (session.teachers.isNotEmpty)
+                Text(
+                  session.teachers.join(
+                    localeListSeparator(Localizations.localeOf(context)),
+                  ),
+                  style: secondary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              StrongCourseBadge(session: session, compact: true),
+            ],
+          ),
+        ),
       ],
     );
-
-    return AccentCard(
-      accent: isPast ? colors.outlineVariant : accent,
-      surface: courseCardSurface(
-        accent: accent,
-        colorScheme: colors,
-        themeStyle: appThemeStyleOf(context),
-        highlighted: shouldHighlightUpcomingCard(now, session),
-        isPast: isPast,
-      ),
-      onLongPress: () =>
-          SessionActionMenu.show(context: context, ref: ref, session: session),
-      onSecondaryTapDown: (details) => SessionActionMenu.show(
-        context: context,
-        ref: ref,
-        session: session,
-        position: details.globalPosition,
-      ),
-      onTap: () => SessionDetailSheet.show(context, session),
-      child: Row(
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: Color.alphaBlend(
-                accent.withValues(alpha: .16),
-                colors.surfaceContainerHigh,
-              ),
-              borderRadius: const BorderRadius.all(Radius.circular(10)),
-            ),
-            child: SizedBox.square(
-              dimension: 34,
-              child: Icon(
-                icon,
-                key: Key('upcoming-course-icon-${session.id}'),
-                color: colors.onSurface,
-                size: 20,
+    final schedule = Column(
+      key: Key('upcoming-course-time-${session.id}'),
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Text(
+          formatTimeHm(session.startAt),
+          textAlign: TextAlign.end,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        Text(
+          formatTimeHm(session.endAt),
+          textAlign: TextAlign.end,
+          style: secondary?.copyWith(
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 6),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: highlighted ? accentSurface : colors.surfaceContainerHighest,
+            borderRadius: const BorderRadius.all(Radius.circular(12)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Text(
+              status,
+              textAlign: TextAlign.end,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: highlighted ? colors.onSurface : colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          const SizedBox(width: 10),
-          Expanded(
+        ),
+      ],
+    );
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final scheduleWidth = 108 * textScale;
+    return PageModule(
+      child: Card(
+        color: BackgroundPageScope.surface(
+          context,
+          courseCardSurface(
+            accent: accent,
+            colorScheme: colors,
+            themeStyle: appThemeStyleOf(context),
+            highlighted: highlighted,
+            isPast: isPast,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => SessionDetailSheet.show(context, session),
+          onLongPress: () => SessionActionMenu.show(
+            context: context,
+            ref: ref,
+            session: session,
+          ),
+          onSecondaryTapDown: (details) => SessionActionMenu.show(
+            context: context,
+            ref: ref,
+            session: session,
+            position: details.globalPosition,
+          ),
+          splashFactory: MediaQuery.disableAnimationsOf(context)
+              ? NoSplash.splashFactory
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final countdown = SessionCountdownLabel(
-                  session: session,
-                  now: now,
-                  centered: true,
-                );
-                if (constraints.maxWidth < 260) {
+                if (constraints.maxWidth <
+                    160 * textScale + 12 + scheduleWidth) {
                   return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      details,
-                      if (dateLabel != null || !isPast) ...[
-                        const SizedBox(height: 4),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [?dateLabel, if (!isPast) countdown],
-                        ),
-                      ],
-                    ],
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [details, const SizedBox(height: 8), schedule],
                   );
                 }
                 return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(child: details),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 112,
-                      child: Column(
-                        children: [
-                          ?dateLabel,
-                          if (dateLabel != null && !isPast)
-                            const SizedBox(height: 4),
-                          countdown,
-                        ],
-                      ),
-                    ),
+                    const SizedBox(width: 12),
+                    SizedBox(width: scheduleWidth, child: schedule),
                   ],
                 );
               },
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1025,7 +1212,7 @@ class _SkeletonSection extends StatelessWidget {
                 padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
-                    SkeletonBox(width: 4, height: 52, radius: 2),
+                    SkeletonBox(width: 36, height: 36, radius: 10),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(

@@ -862,6 +862,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get inClass => 'In class';
 
   @override
+  String get upcomingSessionEnded => 'Ended';
+
+  @override
+  String upcomingSessionStartsInMinutes(int minutes) {
+    return 'In $minutes min';
+  }
+
+  @override
   String get upcomingEmptyTitle => 'No upcoming classes';
 
   @override

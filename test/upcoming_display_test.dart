@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/widgets/accent_card.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
 import 'package:orbit/features/session/session_edit_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -31,6 +33,115 @@ CourseSession _session(DateTime date, String code) {
 }
 
 void main() {
+  for (final width in [320.0, 360.0, 1100.0]) {
+    testWidgets('course cards fit at ${width.toInt()}dp', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.binding.setSurfaceSize(Size(width, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final narrow = width == 320;
+      final today = DateUtils.dateOnly(DateTime.now());
+      final now = today.add(const Duration(hours: 9, minutes: 35));
+      final soon = _session(today, 'Upcoming Seminar');
+      final ongoing = _session(
+        today,
+        'Research Methods',
+      ).copyWith(startAt: today.add(const Duration(hours: 9)));
+      final ended = _session(today, 'Financial Mathematics').copyWith(
+        startAt: today.add(const Duration(hours: 8)),
+        endAt: today.add(const Duration(hours: 9)),
+      );
+      const locale = Locale('en');
+      final l10n = lookupAppLocalizations(locale);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentTimeClockProvider.overrideWithValue(() => now),
+            deadlinesProvider.overrideWith((_) async => []),
+            upcomingSessionsProvider.overrideWith(
+              (_) async => [ended, ongoing, soon],
+            ),
+          ],
+          child: MaterialApp(
+            locale: locale,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: narrow ? AppTheme.dark() : AppTheme.light(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(narrow ? 1.5 : 1),
+                disableAnimations: narrow,
+              ),
+              child: child!,
+            ),
+            home: const UpcomingPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final schedule = find.byKey(Key('upcoming-course-time-${soon.id}'));
+      final title = find.text(soon.displayName);
+      final card = find.ancestor(of: schedule, matching: find.byType(Card));
+      final startTime = find.descendant(
+        of: schedule,
+        matching: find.text('10:00'),
+      );
+      final endTime = find.descendant(
+        of: schedule,
+        matching: find.text('11:00'),
+      );
+      final status = find.descendant(
+        of: schedule,
+        matching: find.text(l10n.upcomingSessionStartsInMinutes(25)),
+      );
+
+      expect(card, findsOneWidget);
+      expect(
+        find.ancestor(of: card, matching: find.byType(AccentCard)),
+        findsNothing,
+      );
+      expect(
+        find.byKey(Key('upcoming-course-icon-${soon.id}')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.inClass), findsOneWidget);
+      expect(find.text(l10n.upcomingSessionEnded), findsOneWidget);
+      expect(tester.widget<Text>(startTime).style?.fontFeatures, [
+        const FontFeature.tabularFigures(),
+      ]);
+      expect(
+        tester.getRect(startTime).bottom,
+        lessThanOrEqualTo(tester.getRect(endTime).top),
+      );
+      expect(
+        tester.getRect(endTime).bottom,
+        lessThan(tester.getRect(status).top),
+      );
+      expect(
+        tester.getRect(status).right,
+        lessThan(tester.getRect(card).right),
+      );
+      if (narrow) {
+        expect(
+          tester.getRect(schedule).top,
+          greaterThan(tester.getRect(title).bottom),
+        );
+      } else {
+        expect(
+          tester.getRect(schedule).left,
+          greaterThan(tester.getRect(title).right),
+        );
+        expect(
+          tester.getRect(schedule).top,
+          closeTo(tester.getRect(title).top, 1),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('长课程列表到底后按钮位于最后课程下方，点击平滑回顶', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final sessions = List.generate(
