@@ -19,6 +19,7 @@ class BackgroundRegionRegistration {
     );
     RenderObject? parent = render.parent;
     while (parent != null) {
+      if (parent is RenderOffstage && parent.offstage) return null;
       if (parent is RenderBox &&
           parent.hasSize &&
           (parent is RenderAbstractViewport ||

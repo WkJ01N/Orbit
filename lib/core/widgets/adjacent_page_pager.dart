@@ -72,7 +72,7 @@ class AdjacentPagePagerState extends State<AdjacentPagePager>
   int _generation = 0;
   int _settleDirection = 0;
   bool _committingPageChange = false;
-  Future<void> _navigationQueue = Future<void>.value();
+  Future<void>? _pageChangeFrame;
   int _navigationEpoch = 0;
 
   bool get _canGoPrevious =>
@@ -119,7 +119,7 @@ class AdjacentPagePagerState extends State<AdjacentPagePager>
     // entering page and its neighbor keep their exact on-screen positions.
     if (_settling &&
         _settleDirection != 0 &&
-        _position.value.abs() >= _viewportWidth * .5) {
+        -_position.value * _settleDirection >= _viewportWidth * .5) {
       final direction = _settleDirection;
       _commit(direction);
       _position.value += direction * _viewportWidth;
@@ -160,37 +160,33 @@ class AdjacentPagePagerState extends State<AdjacentPagePager>
     }
   }
 
-  Future<void> _navigate(int direction) {
+  Future<void> _navigate(int direction) async {
     final epoch = _navigationEpoch;
-    final request = _navigationQueue.then((_) async {
-      if (!mounted || epoch != _navigationEpoch) return;
-      await _performNavigation(direction);
-    });
-    _navigationQueue = request;
-    return request;
-  }
-
-  Future<void> _performNavigation(int direction) async {
-    if (_viewportWidth <= 0) return;
-    if (direction < 0 && !_canGoPrevious || direction > 0 && !_canGoNext) {
+    while (mounted && epoch == _navigationEpoch && _viewportWidth > 0) {
+      if (_pageChangeFrame case final frame?) {
+        await frame;
+        continue;
+      }
+      if (_settling && _settleDirection != 0) {
+        // Rebase to the entering page without moving either visible page.
+        // Clamp bursts to the three pages available in the viewport.
+        final pendingDirection = _settleDirection;
+        _generation++;
+        _position.stop();
+        _commit(pendingDirection);
+        _settling = false;
+        _settleDirection = 0;
+        _position.value = (_position.value + pendingDirection * _viewportWidth)
+            .clamp(-_viewportWidth, _viewportWidth);
+        continue;
+      }
+      if (direction < 0 && !_canGoPrevious || direction > 0 && !_canGoNext) {
+        await _animate(0);
+        return;
+      }
+      widget.onInteractionStart?.call();
+      await _animate(direction);
       return;
-    }
-    // Rapid arrow presses complete the preceding navigation before starting
-    // another one. Rebuild first so callbacks refer to the new adjacent pages.
-    if (_settling && _settleDirection != 0) {
-      final previous = _settleDirection;
-      _generation++;
-      _position.stop();
-      _commit(previous);
-      _position.value = 0;
-      _settling = false;
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
-    }
-    widget.onInteractionStart?.call();
-    await _animate(direction);
-    if (mounted && _committingPageChange && !widget.reduceMotion) {
-      await WidgetsBinding.instance.endOfFrame;
     }
   }
 
@@ -219,13 +215,16 @@ class AdjacentPagePagerState extends State<AdjacentPagePager>
     }
     if (!mounted || generation != _generation) return;
     if (direction != 0) _commit(direction);
-    _position.value = 0;
-    _settling = false;
-    _settleDirection = 0;
+    _resetPosition();
   }
 
   void _commit(int direction) {
     _committingPageChange = true;
+    // Later requests must read the neighbors of the newly committed page.
+    _pageChangeFrame ??= WidgetsBinding.instance.endOfFrame.then((_) {
+      _pageChangeFrame = null;
+      _committingPageChange = false;
+    });
     if (direction < 0) {
       widget.onSwipeToPrevious?.call();
     } else {
@@ -237,14 +236,30 @@ class AdjacentPagePagerState extends State<AdjacentPagePager>
     _navigationEpoch++;
     _generation++;
     _position.stop();
-    _position.value = 0;
+    _committingPageChange = false;
+    _resetPosition();
+  }
+
+  void _resetPosition() {
     _settling = false;
     _settleDirection = 0;
+    _position.value = 0;
   }
 
   void _onDragCancel() {
     if (!_settling) _animate(0);
   }
+
+  Widget? _preview(Widget? child) => child == null
+      ? null
+      : TickerMode(
+          enabled: false,
+          child: IgnorePointer(
+            child: ExcludeFocus(
+              child: ExcludeSemantics(child: RepaintBoundary(child: child)),
+            ),
+          ),
+        );
 
   @override
   Widget build(BuildContext context) {
@@ -257,6 +272,9 @@ class AdjacentPagePagerState extends State<AdjacentPagePager>
           });
         }
         _viewportWidth = width;
+        final previous = _preview(widget.previousChild);
+        final current = RepaintBoundary(child: widget.child);
+        final next = _preview(widget.nextChild);
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
           onHorizontalDragStart: _onDragStart,
@@ -271,26 +289,22 @@ class AdjacentPagePagerState extends State<AdjacentPagePager>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (widget.previousChild case final previous?)
+                    if (previous != null)
                       Transform.translate(
                         key: const Key('adjacent-page-previous'),
                         offset: Offset(-width + _position.value, 0),
-                        child: IgnorePointer(
-                          child: ExcludeSemantics(child: previous),
-                        ),
+                        child: previous,
                       ),
                     Transform.translate(
                       key: const Key('adjacent-page-current'),
                       offset: Offset(_position.value, 0),
-                      child: widget.child,
+                      child: current,
                     ),
-                    if (widget.nextChild case final next?)
+                    if (next != null)
                       Transform.translate(
                         key: const Key('adjacent-page-next'),
                         offset: Offset(width + _position.value, 0),
-                        child: IgnorePointer(
-                          child: ExcludeSemantics(child: next),
-                        ),
+                        child: next,
                       ),
                   ],
                 ),

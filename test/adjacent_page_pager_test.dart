@@ -98,11 +98,37 @@ void main() {
     harness.controller.animateToNext();
     harness.controller.animateToNext();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(translationX(tester, 'adjacent-page-current'), lessThan(0));
+    expect(harness.page(), 1);
     await tester.pumpAndSettle();
 
     expect(harness.page(), 2);
+  });
+
+  testWidgets('in-flight reversal rebases while keeping both pages in place', (
+    tester,
+  ) async {
+    final harness = await pumpPager(tester);
+    harness.controller.animateToNext();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 64));
+    final pageZero = translationX(tester, 'adjacent-page-current');
+    final pageOne = translationX(tester, 'adjacent-page-next');
+    expect(pageZero, inExclusiveRange(-300, 0));
+
+    harness.controller.animateToPrevious();
+    expect(harness.page(), 1);
+    await tester.pump();
+    expect(
+      translationX(tester, 'adjacent-page-previous'),
+      closeTo(pageZero, .01),
+    );
+    expect(
+      translationX(tester, 'adjacent-page-current'),
+      closeTo(pageOne, .01),
+    );
+    await tester.pumpAndSettle();
+    expect(harness.page(), 0);
+    expect(translationX(tester, 'adjacent-page-current'), 0);
   });
 
   testWidgets('reduced motion commits controller navigation immediately', (

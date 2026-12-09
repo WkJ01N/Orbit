@@ -70,11 +70,12 @@ void _expectAppBarControlsDoNotOverlap(WidgetTester tester) {
   final add = find.byKey(const Key('grid-add-session'));
   expect(add, findsOneWidget);
   expect(find.byIcon(Icons.search), findsOneWidget);
-  expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+  final nextWeek = find.byKey(const Key('grid-next-period'));
+  expect(nextWeek, findsOneWidget);
   expect(find.byType(FloatingActionButton), findsNothing);
 
   final addRect = tester.getRect(add);
-  final nextWeekRect = tester.getRect(find.byIcon(Icons.chevron_right));
+  final nextWeekRect = tester.getRect(nextWeek);
   final searchRect = tester.getRect(find.byIcon(Icons.search));
 
   expect(addRect.width, greaterThanOrEqualTo(48));

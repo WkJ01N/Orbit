@@ -550,17 +550,10 @@ void main() {
           // The indicator and background resolve the same automatic palette as
           // the course's own colored strip, rather than introducing a new color.
           final chip = find.byType(GridSessionChip).first;
-          final strip = tester.widget<Container>(
-            find
-                .descendant(
-                  of: chip,
-                  matching: find.byWidgetPredicate(
-                    (w) => w is Container && w.color != null,
-                  ),
-                )
-                .first,
+          final strip = tester.widget<ColoredBox>(
+            find.descendant(of: chip, matching: find.byType(ColoredBox)).first,
           );
-          final accent = strip.color!.withAlpha(255);
+          final accent = strip.color.withAlpha(255);
           final ink = tester.widget<Ink>(
             find.descendant(of: chip, matching: find.byType(Ink)).first,
           );
@@ -582,15 +575,7 @@ void main() {
             find.descendant(of: bell, matching: find.byType(Icon)),
           );
           expect(icon.color, strongGridHighlight(accent));
-          expect(
-            find.descendant(
-              of: chip,
-              matching: find.byWidgetPredicate(
-                (w) => w is Container && w.color == accent.withAlpha(100),
-              ),
-            ),
-            findsOneWidget,
-          );
+          expect(strip.color, accent.withAlpha(100));
           expect(tester.takeException(), isNull);
         },
         skip: !visualBaselinesAvailable,

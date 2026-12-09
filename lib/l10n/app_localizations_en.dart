@@ -466,6 +466,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gridThisWeek => 'This week';
 
   @override
+  String get gridBackToThisWeek => 'Back to this week';
+
+  @override
   String gridLoadFailed(String error) {
     return 'Failed to load: $error';
   }
@@ -523,6 +526,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get gridWeekPickerMonth => 'Change month';
+
+  @override
+  String get gridWeekPickerPreviousYear => 'Previous year';
+
+  @override
+  String get gridWeekPickerNextYear => 'Next year';
 
   @override
   String get gridNoSessionsThisWeek => 'No classes this week';

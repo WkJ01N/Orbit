@@ -143,6 +143,7 @@
   "gridPrevWeek": "Previous week",
   "gridNextWeek": "Next week",
   "gridThisWeek": "This week",
+  "gridBackToThisWeek": "Back to this week",
   "gridLoadFailed": "Failed to load: {error}",
   "@gridLoadFailed": {
     "placeholders": {
@@ -187,6 +188,8 @@
   "gridBatchDeleteInvalidRange": "End time must be after start time",
   "gridWeekPickerYear": "Change year",
   "gridWeekPickerMonth": "Change month",
+  "gridWeekPickerPreviousYear": "Previous year",
+  "gridWeekPickerNextYear": "Next year",
   "gridNoSessionsThisWeek": "No classes this week",
   "gridTimeColumn": "Time",
   "weekdayMon": "Mon",

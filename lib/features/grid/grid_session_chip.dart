@@ -1,5 +1,9 @@
 part of 'grid_week_view.dart';
 
+const _sessionChipRadius = BorderRadius.all(Radius.circular(10));
+const _sessionChipPadding = EdgeInsets.symmetric(horizontal: 5, vertical: 4);
+const _compactSessionChipPadding = EdgeInsets.all(2);
+
 class GridSessionChip extends ConsumerWidget {
   const GridSessionChip({
     super.key,
@@ -21,36 +25,40 @@ class GridSessionChip extends ConsumerWidget {
   final VoidCallback onTap;
   final void Function(Offset? position) onMenu;
 
-  Widget _quickActionWrapper(
-    CourseSession session,
-    bool enabled,
-    Widget child,
-  ) => previewOnly
-      ? child
-      : CourseQuickActionGesture(
-          session: session,
-          enabled: enabled,
-          onFallback: () => onMenu(null),
-          child: child,
-        );
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final now = ref.watch(currentTimeProvider);
+    final (:isPast, :isOngoing, :isSoon) = ref.watch(
+      currentTimeProvider.select((now) {
+        final isPast = isSessionPast(now, session.endAt);
+        return (
+          isPast: isPast,
+          isOngoing: isSessionOngoing(now, session.startAt, session.endAt),
+          isSoon: !isPast && isSessionStartingSoon(now, session.startAt),
+        );
+      }),
+    );
     final themeStyle = appThemeStyleOf(context);
     final accent = _gridCourseAccent(context, ref, session);
-    final isPast = isSessionPast(now, session.endAt);
-    final isOngoing = isSessionOngoing(now, session.startAt, session.endAt);
-    final isSoon = isSessionStartingSoon(now, session.startAt) && !isPast;
     final time = '${_time(session.startAt)} - ${_time(session.endAt)}';
-    final strong =
-        ref.watch(strongCourseIdsProvider).valueOrNull?.contains(session.id) ??
-        false;
-    final selection = ref.watch(gridSelectionProvider);
-    final selected = selection.active
-        ? selection.ids.contains(session.id)
-        : isSelected;
-    final framed = selected || (isOngoing && !selection.active);
+    final teachers = session.teachers.join(
+      localeListSeparator(Localizations.localeOf(context)),
+    );
+    final strong = ref.watch(
+      strongCourseIdsProvider.select(
+        (ids) => ids.valueOrNull?.contains(session.id) ?? false,
+      ),
+    );
+    final (:selectionActive, :selected) = ref.watch(
+      gridSelectionProvider.select(
+        (selection) => (
+          selectionActive: selection.active,
+          selected: selection.active
+              ? selection.ids.contains(session.id)
+              : isSelected,
+        ),
+      ),
+    );
+    final framed = selected || (isOngoing && !selectionActive);
     final surface = courseCardSurface(
       accent: accent,
       colorScheme: colorScheme,
@@ -58,83 +66,94 @@ class GridSessionChip extends ConsumerWidget {
       highlighted: isOngoing || isSoon,
       isPast: isPast,
     );
-    final gradient = ref
-        .watch(scheduleDisplaySettingsProvider)
-        .strongCardGradient;
     final foreground = isPast
         ? colorScheme.onSurfaceVariant
         : colorScheme.onSurface;
-    return Semantics(
-      button: true,
-      selected: selection.active ? selected : null,
-      label:
-          '${session.displayName}, $time, ${session.room}, ${session.teachers.join(localeListSeparator(Localizations.localeOf(context)))}'
-          '${strong ? ', ${WakeText.of(context).strong}' : ''}'
-          '${selection.active && selected ? ', ${GridActionText.of(context).selectedHint}' : ''}',
-      child: _quickActionWrapper(
-        session,
-        !selection.active,
-        GestureDetector(
-          onSecondaryTapDown: selection.active
-              ? null
-              : (details) => onMenu(details.globalPosition),
-          child: Material(
-            color: BackgroundPageScope.surface(context, surface),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-              side: BorderSide(
-                color: framed
-                    ? colorScheme.primary
-                    : colorScheme.outlineVariant,
-                width: framed ? 2 : 1,
-              ),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Ink(
-              decoration: strong
-                  ? BoxDecoration(
-                      gradient: strongGridBackground(
-                        accent: accent,
-                        surface: surface,
-                        extent: gradient,
-                      ),
+    final content = InkWell(
+      onTap: onTap,
+      borderRadius: _sessionChipRadius,
+      highlightColor: foreground.withValues(alpha: .10),
+      splashFactory: MediaQuery.disableAnimationsOf(context)
+          ? NoSplash.splashFactory
+          : null,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: compact ? 2 : 4,
+            child: ColoredBox(color: isPast ? accent.withAlpha(100) : accent),
+          ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) => compact
+                  ? _CompactSessionChipContent(
+                      session: session,
+                      time: time,
+                      teachers: teachers,
+                      foreground: foreground,
+                      availableHeight: constraints.maxHeight,
+                      availableWidth: constraints.maxWidth,
                     )
-                  : null,
-              child: InkWell(
-                onTap: onTap,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      width: compact ? 2 : 4,
-                      color: isPast ? accent.withAlpha(100) : accent,
+                  : _SessionChipContent(
+                      session: session,
+                      time: time,
+                      teachers: teachers,
+                      foreground: foreground,
+                      availableHeight: constraints.maxHeight,
+                      availableWidth: constraints.maxWidth,
                     ),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, constraints) => compact
-                            ? _CompactSessionChipContent(
-                                session: session,
-                                time: time,
-                                foreground: foreground,
-                                availableHeight: constraints.maxHeight,
-                                availableWidth: constraints.maxWidth,
-                              )
-                            : _SessionChipContent(
-                                session: session,
-                                time: time,
-                                foreground: foreground,
-                                availableHeight: constraints.maxHeight,
-                                availableWidth: constraints.maxWidth - 11,
-                              ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ),
           ),
-        ),
+        ],
       ),
+    );
+    final card = GestureDetector(
+      onSecondaryTapDown: selectionActive
+          ? null
+          : (details) => onMenu(details.globalPosition),
+      child: Material(
+        color: BackgroundPageScope.surface(context, surface),
+        shape: RoundedRectangleBorder(
+          borderRadius: _sessionChipRadius,
+          side: BorderSide(
+            color: framed ? colorScheme.primary : colorScheme.outlineVariant,
+            width: framed ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: strong
+            ? Ink(
+                decoration: BoxDecoration(
+                  gradient: strongGridBackground(
+                    accent: accent,
+                    surface: surface,
+                    extent: ref.watch(
+                      scheduleDisplaySettingsProvider.select(
+                        (settings) => settings.strongCardGradient,
+                      ),
+                    ),
+                  ),
+                ),
+                child: content,
+              )
+            : content,
+      ),
+    );
+    return Semantics(
+      button: true,
+      selected: selectionActive ? selected : null,
+      label:
+          '${session.displayName}, $time, ${session.room}, $teachers'
+          '${strong ? ', ${WakeText.of(context).strong}' : ''}'
+          '${selectionActive && selected ? ', ${GridActionText.of(context).selectedHint}' : ''}',
+      child: previewOnly
+          ? card
+          : CourseQuickActionGesture(
+              session: session,
+              enabled: !selectionActive,
+              onFallback: () => onMenu(null),
+              child: card,
+            ),
     );
   }
 }
@@ -150,6 +169,7 @@ class _CompactSessionChipContent extends StatelessWidget {
   const _CompactSessionChipContent({
     required this.session,
     required this.time,
+    required this.teachers,
     required this.foreground,
     required this.availableHeight,
     required this.availableWidth,
@@ -157,6 +177,7 @@ class _CompactSessionChipContent extends StatelessWidget {
 
   final CourseSession session;
   final String time;
+  final String teachers;
   final Color foreground;
   final double availableHeight;
   final double availableWidth;
@@ -166,47 +187,38 @@ class _CompactSessionChipContent extends StatelessWidget {
     final narrow = availableWidth < 32;
     final nameStyle = _compactCourseNameStyle(foreground, narrow);
     final detailStyle = TextStyle(
-      color: foreground.withAlpha(210),
+      color: foreground,
       fontSize: narrow ? 7.5 : 8,
       height: 1.08,
     );
-    final width = math.max(1.0, availableWidth - 4);
+    const padding = _compactSessionChipPadding;
+    final width = math.max(1.0, availableWidth - padding.horizontal);
     final scaler = MediaQuery.textScalerOf(context);
-    double measure(String text, TextStyle style, int lines) => _textHeight(
-      text,
-      style,
-      width,
-      scaler,
-      Directionality.of(context),
-      maxLines: lines,
-    );
+    final direction = Directionality.of(context);
+    double measure(String text, TextStyle style, int lines) =>
+        _textHeight(text, style, width, scaler, direction, maxLines: lines);
 
-    if (availableHeight < measure(session.displayName, nameStyle, 1) + 6) {
+    final nameHeight = measure(session.displayName, nameStyle, 1);
+    final textHeight = availableHeight - padding.vertical;
+    if (textHeight < nameHeight) {
       return const SizedBox.shrink();
     }
     final roomStyle = detailStyle.copyWith(fontWeight: FontWeight.w600);
-    final roomHeight = measure(session.room, roomStyle, 2);
-    final nameHeight = measure(session.displayName, nameStyle, 1);
-    var remaining = math.max(0.0, availableHeight - 6) - nameHeight;
-    final showRoom = session.room.trim().isNotEmpty && remaining >= roomHeight;
+    final hasRoom = session.room.trim().isNotEmpty;
+    final roomHeight = hasRoom ? measure(session.room, roomStyle, 2) : 0.0;
+    var remaining = textHeight - nameHeight;
+    final showRoom = hasRoom && remaining >= roomHeight;
     if (showRoom) remaining -= roomHeight;
-    final timeHeight = measure(time, detailStyle, 2);
+    final timeHeight = narrow ? 0.0 : measure(time, detailStyle, 2);
     final showTime = !narrow && remaining >= timeHeight;
     if (showTime) remaining -= timeHeight;
     final showTeacher =
         !narrow &&
-        session.teachers.isNotEmpty &&
-        remaining >=
-            measure(
-              session.teachers.join(
-                localeListSeparator(Localizations.localeOf(context)),
-              ),
-              detailStyle,
-              1,
-            );
+        teachers.isNotEmpty &&
+        remaining >= measure(teachers, detailStyle, 1);
     return ClipRect(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+        padding: padding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -231,9 +243,7 @@ class _CompactSessionChipContent extends StatelessWidget {
               ),
             if (showTeacher)
               Text(
-                session.teachers.join(
-                  localeListSeparator(Localizations.localeOf(context)),
-                ),
+                teachers,
                 maxLines: 1,
                 overflow: TextOverflow.fade,
                 style: detailStyle,
@@ -257,6 +267,7 @@ class _SessionChipContent extends StatelessWidget {
   const _SessionChipContent({
     required this.session,
     required this.time,
+    required this.teachers,
     required this.foreground,
     required this.availableHeight,
     required this.availableWidth,
@@ -264,6 +275,7 @@ class _SessionChipContent extends StatelessWidget {
 
   final CourseSession session;
   final String time;
+  final String teachers;
   final Color foreground;
   final double availableHeight;
   final double availableWidth;
@@ -280,60 +292,37 @@ class _SessionChipContent extends StatelessWidget {
       color: foreground,
       height: 1.1,
     );
-    final width = math.max(1.0, availableWidth);
-    final nameHeight = _textHeight(
-      session.displayName,
-      nameStyle,
-      width,
-      MediaQuery.textScalerOf(context),
-      Directionality.of(context),
-    );
+    const padding = _sessionChipPadding;
+    final width = math.max(1.0, availableWidth - padding.horizontal);
+    final textHeight = availableHeight - padding.vertical;
     final scaler = MediaQuery.textScalerOf(context);
     final direction = Directionality.of(context);
-    final oneLineHeight = _textHeight(
-      session.displayName,
-      nameStyle,
-      width,
-      scaler,
-      direction,
-      maxLines: 1,
-    );
-    if (availableHeight < oneLineHeight + 10) return const SizedBox.shrink();
-    final timeHeight = _textHeight(time, detailStyle, width, scaler, direction);
-    final roomHeight = _textHeight(
-      session.room,
-      detailStyle,
-      width,
-      scaler,
-      direction,
-    );
-    final teacherHeight = _textHeight(
-      session.teachers.join(
-        localeListSeparator(Localizations.localeOf(context)),
-      ),
-      detailStyle,
-      width,
-      scaler,
-      direction,
-    );
-    var showTeacher = session.teachers.isNotEmpty;
+    double measure(String text, TextStyle? style, {int? maxLines}) =>
+        _textHeight(text, style, width, scaler, direction, maxLines: maxLines);
+    final oneLineHeight = measure(session.displayName, nameStyle, maxLines: 1);
+    if (textHeight < oneLineHeight) return const SizedBox.shrink();
+    final nameHeight = measure(session.displayName, nameStyle);
+    final timeHeight = measure(time, detailStyle);
+    var showTeacher = teachers.isNotEmpty;
     var showTime = true;
     var showRoom = session.room.trim().isNotEmpty;
+    final roomHeight = showRoom ? measure(session.room, detailStyle) : 0.0;
+    final teacherHeight = showTeacher ? measure(teachers, detailStyle) : 0.0;
 
     double requiredHeight() {
-      var height = 10 + nameHeight;
+      var height = nameHeight;
       if (showTime) height += 3 + timeHeight;
       if (showRoom) height += 2 + roomHeight;
       if (showTeacher) height += 2 + teacherHeight;
       return height;
     }
 
-    if (requiredHeight() > availableHeight) showTeacher = false;
-    if (requiredHeight() > availableHeight) showTime = false;
-    if (requiredHeight() > availableHeight) showRoom = false;
+    if (requiredHeight() > textHeight) showTeacher = false;
+    if (requiredHeight() > textHeight) showTime = false;
+    if (requiredHeight() > textHeight) showRoom = false;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 5, 5, 5),
+      padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -341,10 +330,10 @@ class _SessionChipContent extends StatelessWidget {
           Text(
             session.displayName,
             style: nameStyle,
-            maxLines: nameHeight + 10 <= availableHeight
+            maxLines: nameHeight <= textHeight
                 ? null
-                : math.max(1, ((availableHeight - 10) / oneLineHeight).floor()),
-            overflow: nameHeight + 10 <= availableHeight
+                : math.max(1, (textHeight / oneLineHeight).floor()),
+            overflow: nameHeight <= textHeight
                 ? TextOverflow.clip
                 : TextOverflow.ellipsis,
           ),
@@ -358,12 +347,7 @@ class _SessionChipContent extends StatelessWidget {
           ],
           if (showTeacher) ...[
             const SizedBox(height: 2),
-            Text(
-              session.teachers.join(
-                localeListSeparator(Localizations.localeOf(context)),
-              ),
-              style: detailStyle,
-            ),
+            Text(teachers, style: detailStyle),
           ],
         ],
       ),

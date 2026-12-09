@@ -232,7 +232,7 @@ Future<void> _pumpSchedule(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
-  testWidgets('课程卡片使用统一的 8px 圆角', (tester) async {
+  testWidgets('课程卡片使用统一的 10dp 圆角和按压底色', (tester) async {
     await _pumpSchedule(tester, width: 400, golden: 'goldens/schedule_400.png');
 
     final material = tester.widget<Material>(
@@ -245,7 +245,15 @@ void main() {
     );
     final shape = material.shape! as RoundedRectangleBorder;
     final radius = shape.borderRadius.resolve(TextDirection.ltr).topLeft.x;
-    expect(radius, 8);
+    expect(radius, 10);
+    final ink = tester.widget<InkWell>(
+      find.descendant(
+        of: find.byType(GridSessionChip).first,
+        matching: find.byType(InkWell),
+      ),
+    );
+    expect(ink.borderRadius, shape.borderRadius);
+    expect(ink.highlightColor?.a, closeTo(.10, .001));
     final shortestCard = find.byWidgetPredicate(
       (widget) =>
           widget is GridSessionChip && widget.session.courseCode == 'APP201',
@@ -275,6 +283,47 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'compact course text stays legible in ${brightness.name} mode',
+      (tester) async {
+        await _pumpSchedule(
+          tester,
+          width: 320,
+          strong: true,
+          variedColors: true,
+          brightness: brightness,
+        );
+
+        final chip = find.byType(GridSessionChip).first;
+        final ink = tester.widget<Ink>(
+          find.descendant(of: chip, matching: find.byType(Ink)).first,
+        );
+        final gradient = (ink.decoration as BoxDecoration).gradient!;
+        final material = tester.widget<Material>(
+          find.descendant(of: chip, matching: find.byType(Material)).first,
+        );
+        final canvas = Theme.of(tester.element(chip)).scaffoldBackgroundColor;
+        final base = Color.alphaBlend(material.color!, canvas);
+        final labels = tester.widgetList<Text>(
+          find.descendant(of: chip, matching: find.byType(Text)),
+        );
+        expect(labels.length, greaterThan(1));
+        for (final label in labels) {
+          final foreground = label.style!.color!;
+          expect(foreground.a, 1);
+          for (final color in gradient.colors) {
+            final background = Color.alphaBlend(color, base);
+            final a = foreground.computeLuminance() + .05;
+            final b = background.computeLuminance() + .05;
+            expect(a > b ? a / b : b / a, greaterThanOrEqualTo(4.5));
+          }
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('320dp 紧凑整周课表视觉基线', (tester) async {
     await _pumpSchedule(tester, width: 320, golden: 'goldens/schedule_320.png');

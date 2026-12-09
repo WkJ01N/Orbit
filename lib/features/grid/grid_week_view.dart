@@ -76,7 +76,6 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
   String? _lastAutoScrollKey;
   String? _selectedSessionId;
   DateTime? _defaultAnchor;
-  int _rangeTransitionDirection = 1;
   Object? _sessionSource;
   Object? _lastViewportIdentity;
   List<CourseSession> _visibleSessions = const [];
@@ -209,8 +208,9 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
     ScheduleTimelineLayout? previous,
     ScheduleTimelineLayout? next,
   ) {
-    if (!_scrollController.hasClients) return;
-    final offset = _scrollController.offset;
+    final offset = _scrollController.hasClients
+        ? _scrollController.offset
+        : 0.0;
     final fit = ref.read(scheduleDisplaySettingsProvider).fitToPage;
     for (final pair in [
       (_previousScrollController, previous),
@@ -267,7 +267,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
     );
     final deadlineDates = dateSet.values;
     final settings = ref.watch(scheduleDisplaySettingsProvider);
-    final now = ref.watch(currentTimeProvider);
+    final today = ref.watch(currentTimeProvider.select(dateOnly));
     final density = ref.watch(gridDensityProvider);
     final weekStartDay = ref.watch(weekStartDayProvider);
     ref.watch(selectedScheduleDateProvider);
@@ -329,12 +329,10 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
 
         final current = pageData(anchor);
         final visibleDates = current.visibleDates;
-        final viewportIdentity = Object.hashAll(visibleDates);
+        final viewportIdentity = (anchor, _DeadlineDates(visibleDates));
         final animateAddition =
             sourceChanged && _lastViewportIdentity == viewportIdentity;
         _lastViewportIdentity = viewportIdentity;
-        final layout = current.layout;
-
         final visibleDayCount = math.max(1, visibleDates.length);
         final previousAnchor = navigateScheduleAnchor(
           anchor: anchor,
@@ -367,7 +365,6 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
           final target = direction < 0 ? previousAnchor : nextAnchor;
           if (isSameScheduleDate(target, anchor)) return;
           _cancelGridEntrance();
-          setState(() => _rangeTransitionDirection = direction);
           _setAnchor(target, weekStartDay);
         }
 
@@ -375,13 +372,6 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
           _cancelGridEntrance();
           _pagerController.cancelInteraction();
           final normalized = dateOnly(target);
-          if (!isSameScheduleDate(normalized, anchor)) {
-            setState(
-              () => _rangeTransitionDirection = normalized.isAfter(anchor)
-                  ? 1
-                  : -1,
-            );
-          }
           _setAnchor(normalized, weekStartDay);
           if (animateCards &&
               !listEquals(visibleDates, pageData(normalized).visibleDates) &&
@@ -402,22 +392,17 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
           }
         }
 
-        final currentPage = _SchedulePageData(
-          anchor: anchor,
-          visibleDates: visibleDates,
-          layout: layout,
-        );
         final reduceMotion = MediaQuery.disableAnimationsOf(context);
         final currentSchedulePage = _SchedulePage(
           animateEntrance: true,
           animateAddition: animateAddition,
-          data: currentPage,
+          data: current,
           density: density,
           scrollController: _scrollController,
           shouldAutoScroll:
               visibleDates.isNotEmpty &&
               _lastAutoScrollKey == null &&
-              visibleDates.any((date) => isSameScheduleDate(date, now)),
+              visibleDates.contains(today),
           onAutoScrolled: visibleDates.isEmpty
               ? null
               : () => _lastAutoScrollKey = '${mode.name}|${visibleDates.first}',
@@ -455,11 +440,12 @@ class WeekGridViewState extends ConsumerState<WeekGridView>
             _ScheduleToolbar(
               anchor: anchor,
               visibleDates: visibleDates,
-              transitionDirection: _rangeTransitionDirection,
+              mode: mode,
               reduceMotion: reduceMotion,
               onPrevious: _pagerController.animateToPrevious,
               onNext: _pagerController.animateToNext,
-              onToday: () => selectAnchor(DateTime.now()),
+              onToday: () =>
+                  selectAnchor(dateOnly(ref.read(currentTimeProvider))),
               onSelectWeek: (date) => selectAnchor(date),
             ),
             Expanded(
@@ -585,7 +571,7 @@ class _SchedulePageData {
   final ScheduleTimelineLayout layout;
 }
 
-class _SchedulePage extends ConsumerWidget {
+class _SchedulePage extends ConsumerStatefulWidget {
   const _SchedulePage({
     required this.data,
     required this.density,
@@ -612,58 +598,128 @@ class _SchedulePage extends ConsumerWidget {
   final void Function(CourseSession, Offset?)? onMenu;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => LaunchEntranceRegion(
-    enabled: animateEntrance,
-    child: _buildContent(context, ref),
-  );
+  ConsumerState<_SchedulePage> createState() => _SchedulePageState();
+}
 
-  Widget _buildContent(BuildContext context, WidgetRef ref) {
+class _SchedulePageState extends ConsumerState<_SchedulePage>
+    with SingleTickerProviderStateMixin {
+  late final _emptyFade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 160),
+  );
+  DateTime? _viewport;
+  bool? _wasEmpty;
+  ScheduleTimelineLayout? _retainedLayout;
+
+  @override
+  void dispose() {
+    _emptyFade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = widget.data;
     final hasDeadlines =
         (ref.watch(schedulePresentationProvider)?.deadlines ?? []).any(
           (d) =>
               (!d.completed || d.archived) &&
               data.visibleDates.contains(dateOnly(d.dueAt)),
         );
-    if (data.visibleDates.isEmpty ||
-        data.layout.days.every((day) => day.events.isEmpty) && !hasDeadlines) {
-      if (animateEntrance) {
-        final motion = LaunchMotionScope.maybeOf(context);
+    final empty =
+        data.visibleDates.isEmpty ||
+        (data.layout.days.every((day) => day.events.isEmpty) && !hasDeadlines);
+    final changedPage = _viewport != data.anchor;
+    final animate =
+        widget.animateEntrance && !MediaQuery.disableAnimationsOf(context);
+    final targetOpacity = empty ? 1.0 : 0.0;
+    if (changedPage || !animate) {
+      // Adjacent pages already contain the correct empty state while sliding.
+      if (_emptyFade.value != targetOpacity || _emptyFade.isAnimating) {
+        _emptyFade.value = targetOpacity;
+      }
+    } else if (_wasEmpty != empty) {
+      _emptyFade.animateTo(targetOpacity, curve: Curves.easeOutCubic);
+    }
+    _viewport = data.anchor;
+    _wasEmpty = empty;
+
+    if (empty) {
+      final motion = LaunchMotionScope.maybeOf(context);
+      if (widget.animateEntrance && motion?.canClaimGrid == true) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (context.mounted) motion?.skipGridEntrance();
+          if (mounted && _wasEmpty == true) motion?.skipGridEntrance();
         });
       }
-      return AnimatedSwitcher(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 220),
-        child: BackgroundRegion(
-          region: BackgroundRegionId.content,
-          child: ColoredBox(
-            color: BackgroundPageScope.color(
-              context,
-              BackgroundRegionId.content,
-              Theme.of(context).colorScheme.surface,
-            ),
-            child: _NoVisibleCourses(onJump: onJump ?? () {}),
-          ),
-        ),
-      );
+    } else {
+      _retainedLayout = data.layout;
     }
-    return AnimatedSwitcher(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      child: _ScheduleTimeline(
-        animateEntrance: animateEntrance,
-        animateAddition: animateAddition,
-        layout: data.layout,
-        density: density,
-        scrollController: scrollController,
-        shouldAutoScroll: shouldAutoScroll,
-        onAutoScrolled: onAutoScrolled ?? () {},
-        selectedSessionId: selectedSessionId,
-        onSelectSession: onSelectSession ?? (_) {},
-        onMenu: onMenu ?? (_, _) {},
+    final layout = _retainedLayout;
+    final overlay = BackgroundRegion(
+      region: BackgroundRegionId.content,
+      child: ColoredBox(
+        color: BackgroundPageScope.color(
+          context,
+          BackgroundRegionId.content,
+          Theme.of(context).colorScheme.surface,
+        ),
+        child: _NoVisibleCourses(onJump: widget.onJump ?? () {}),
+      ),
+    );
+    return LaunchEntranceRegion(
+      enabled: widget.animateEntrance,
+      child: AnimatedBuilder(
+        animation: _emptyFade,
+        child: layout == null
+            ? null
+            : _ScheduleTimeline(
+                animateEntrance: !empty && widget.animateEntrance,
+                animateAddition: !empty && widget.animateAddition,
+                layout: layout,
+                density: widget.density,
+                scrollController: widget.scrollController,
+                shouldAutoScroll: !empty && widget.shouldAutoScroll,
+                onAutoScrolled: widget.onAutoScrolled ?? () {},
+                selectedSessionId: widget.selectedSessionId,
+                onSelectSession: widget.onSelectSession ?? (_) {},
+                onMenu: widget.onMenu ?? (_, _) {},
+              ),
+        builder: (context, timeline) {
+          final opacity = _emptyFade.value;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (timeline != null)
+                Offstage(
+                  offstage: opacity == 1,
+                  child: TickerMode(
+                    enabled: !empty,
+                    child: IgnorePointer(
+                      ignoring: empty,
+                      child: ExcludeFocus(
+                        excluding: empty,
+                        child: ExcludeSemantics(
+                          excluding: empty,
+                          child: Opacity(opacity: 1 - opacity, child: timeline),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (opacity > 0 || empty)
+                IgnorePointer(
+                  ignoring: !empty,
+                  child: ExcludeFocus(
+                    excluding: !empty,
+                    child: ExcludeSemantics(
+                      excluding: !empty,
+                      child: Opacity(opacity: opacity, child: overlay),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1265,7 +1321,11 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
     _initialScrollQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initialScrollQueued = false;
-      if (!mounted || !scrollController.hasClients) return;
+      if (!mounted ||
+          !scrollController.hasClients ||
+          !widget.shouldAutoScroll) {
+        return;
+      }
       if (_initialScrollDone) return;
       _initialScrollDone = true;
       var targetMinute = layout.startMinute;

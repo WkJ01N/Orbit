@@ -354,7 +354,7 @@ void main() {
           .onChanged(monday.add(const Duration(days: 7)));
       await tester.pump();
       expect(pageMotion(), same(finished));
-      await tester.tap(find.byIcon(Icons.chevron_right).hitTestable().last);
+      await tester.tap(find.byKey(const Key('grid-next-period')));
       await tester.pumpAndSettle();
       expect(pageMotion().finished, isTrue);
       expect(

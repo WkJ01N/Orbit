@@ -958,6 +958,12 @@ abstract class AppLocalizations {
   /// **'This week'**
   String get gridThisWeek;
 
+  /// No description provided for @gridBackToThisWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to this week'**
+  String get gridBackToThisWeek;
+
   /// No description provided for @gridLoadFailed.
   ///
   /// In en, this message translates to:
@@ -1053,6 +1059,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Change month'**
   String get gridWeekPickerMonth;
+
+  /// No description provided for @gridWeekPickerPreviousYear.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous year'**
+  String get gridWeekPickerPreviousYear;
+
+  /// No description provided for @gridWeekPickerNextYear.
+  ///
+  /// In en, this message translates to:
+  /// **'Next year'**
+  String get gridWeekPickerNextYear;
 
   /// No description provided for @gridNoSessionsThisWeek.
   ///

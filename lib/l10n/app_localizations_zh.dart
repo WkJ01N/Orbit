@@ -439,6 +439,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get gridThisWeek => '本週';
 
   @override
+  String get gridBackToThisWeek => '回到本週';
+
+  @override
   String gridLoadFailed(String error) {
     return '載入失敗：$error';
   }
@@ -493,6 +496,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get gridWeekPickerMonth => '切換月份';
+
+  @override
+  String get gridWeekPickerPreviousYear => '上一年';
+
+  @override
+  String get gridWeekPickerNextYear => '下一年';
 
   @override
   String get gridNoSessionsThisWeek => '本週無課程';
@@ -2926,6 +2935,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get gridThisWeek => '本周';
 
   @override
+  String get gridBackToThisWeek => '回到本周';
+
+  @override
   String gridLoadFailed(String error) {
     return '加载失败：$error';
   }
@@ -2980,6 +2992,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get gridWeekPickerMonth => '切换月份';
+
+  @override
+  String get gridWeekPickerPreviousYear => '上一年';
+
+  @override
+  String get gridWeekPickerNextYear => '下一年';
 
   @override
   String get gridNoSessionsThisWeek => '本周无课程';
@@ -5413,6 +5431,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get gridThisWeek => '本週';
 
   @override
+  String get gridBackToThisWeek => '回到本週';
+
+  @override
   String gridLoadFailed(String error) {
     return '載入失敗：$error';
   }
@@ -5467,6 +5488,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get gridWeekPickerMonth => '切換月份';
+
+  @override
+  String get gridWeekPickerPreviousYear => '上一年';
+
+  @override
+  String get gridWeekPickerNextYear => '下一年';
 
   @override
   String get gridNoSessionsThisWeek => '本週無課程';

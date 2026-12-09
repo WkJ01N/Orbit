@@ -763,11 +763,13 @@ void main() {
         );
         await tester.pumpAndSettle();
         Finder accent(Color c) => find.byWidgetPredicate(
-          (w) =>
-              w is Container &&
-              (w.color == c ||
-                  w.decoration is BoxDecoration &&
-                      (w.decoration as BoxDecoration).color == c),
+          (w) => switch (w) {
+            ColoredBox(:final color) => color == c,
+            Container(:final color, :final decoration) =>
+              color == c ||
+                  (decoration is BoxDecoration && decoration.color == c),
+            _ => false,
+          },
         );
         expect(accent(automaticColorForId(0, Brightness.light)), findsWidgets);
         expect(accent(automaticColorForId(1, Brightness.light)), findsWidgets);

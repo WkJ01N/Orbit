@@ -402,7 +402,7 @@ void main() {
         closeTo(840 * 0.75 - 4, 0.001),
       );
     }
-    await tester.tap(find.byIcon(Icons.chevron_right));
+    await tester.tap(find.byKey(const Key('grid-next-period')));
     await tester.pumpAndSettle();
     expect(container.read(selectedScheduleDateProvider), DateTime(2026, 8, 31));
     expect(

@@ -233,7 +233,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<GridSessionChip>(_chip('a')).isSelected, isFalse);
       expect(_borderWidth(tester, 'a'), 1);
-      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.tap(find.byKey(const Key('grid-next-period')));
       for (var frame = 0; frame < 30; frame++) {
         await tester.pump(const Duration(milliseconds: 16));
         for (final element in find.byType(GridSessionChip).evaluate()) {
@@ -270,12 +270,12 @@ void main() {
       expect(find.byType(SessionDetailSheet), findsNothing);
       expect(container.read(gridSelectionProvider).ids, {'a'});
       expect(_borderWidth(tester, 'a'), 2);
-      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.tap(find.byKey(const Key('grid-next-period')));
       await tester.pumpAndSettle();
       await _tapChip(tester, 'next');
       await tester.pumpAndSettle();
       expect(container.read(gridSelectionProvider).ids, {'a', 'next'});
-      await tester.tap(find.byIcon(Icons.chevron_left));
+      await tester.tap(find.byKey(const Key('grid-previous-period')));
       await tester.pumpAndSettle();
       expect(_borderWidth(tester, 'a'), 2);
       final pager = find.byType(AdjacentPagePager);
