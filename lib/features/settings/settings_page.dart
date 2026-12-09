@@ -245,6 +245,7 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                             expanded: showUpcomingDate,
                             child: const _UpcomingDateDisplayTile(),
                           ),
+                          const _UpcomingPullRefreshTile(),
                           const _BackToTopPositionTile(),
                         ],
                       ),
@@ -590,11 +591,13 @@ class _SettingsDropdown<T> extends StatelessWidget {
     required this.value,
     required this.onChanged,
     required this.items,
+    this.hint,
   });
 
-  final T value;
+  final T? value;
   final ValueChanged<T?>? onChanged;
   final List<DropdownMenuItem<T>> items;
+  final Widget? hint;
 
   @override
   Widget build(BuildContext context) {
@@ -603,6 +606,7 @@ class _SettingsDropdown<T> extends StatelessWidget {
       width: width,
       child: DropdownButton<T>(
         value: value,
+        hint: hint,
         isExpanded: true,
         underline: const SizedBox.shrink(),
         onChanged: onChanged,
@@ -1552,6 +1556,58 @@ class _PageVisibilityTile extends ConsumerWidget {
               ScaffoldMessenger.of(
                 context,
               ).showAppSnackBar(SnackBar(content: Text(t.failed)));
+            }
+          }
+        },
+      ),
+    );
+  }
+}
+
+class _UpcomingPullRefreshTile extends ConsumerWidget {
+  const _UpcomingPullRefreshTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final action = ref.watch(
+      scheduleDisplaySettingsProvider.select(
+        (settings) => settings.upcomingPullRefreshAction,
+      ),
+    );
+    Widget optionLabel(String label) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: Text(label, maxLines: 1),
+    );
+    return SettingsChoiceTile(
+      key: const Key('upcoming-pull-refresh-setting'),
+      title: Text(l10n.upcomingPullRefreshSetting),
+      trailing: _SettingsDropdown<UpcomingPullRefreshAction>(
+        value: action == UpcomingPullRefreshAction.ask ? null : action,
+        hint: optionLabel(l10n.upcomingPullRefreshAsk),
+        items: [
+          DropdownMenuItem(
+            value: UpcomingPullRefreshAction.refreshOnly,
+            child: optionLabel(l10n.upcomingPullRefreshOnly),
+          ),
+          DropdownMenuItem(
+            value: UpcomingPullRefreshAction.refreshAndSync,
+            child: optionLabel(l10n.upcomingPullRefreshAndSync),
+          ),
+        ],
+        onChanged: (value) async {
+          if (value == null) return;
+          try {
+            await ref
+                .read(scheduleDisplaySettingsProvider.notifier)
+                .setUpcomingPullRefreshAction(value);
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showAppSnackBar(
+                SnackBar(content: Text(l10n.upcomingPullRefreshSaveFailed)),
+                isError: true,
+              );
             }
           }
         },

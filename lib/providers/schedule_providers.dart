@@ -165,6 +165,9 @@ class ScheduleDisplaySettingsNotifier
     await _save(next);
   }
 
+  Future<void> setUpcomingPullRefreshAction(UpcomingPullRefreshAction value) =>
+      _save(state.copyWith(upcomingPullRefreshAction: value));
+
   Future<void> setStrongCardGradient(StrongCardGradient value) =>
       _save(state.copyWith(strongCardGradient: value));
 

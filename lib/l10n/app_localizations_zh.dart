@@ -2678,6 +2678,37 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get widgetPreviewDeadlineName => '實驗報告';
+
+  @override
+  String get deadlineMidnightHint =>
+      '00:00 的截止事項會顯示在課表的所選日期。要前移 1 分鐘至前一天 23:59 嗎？';
+
+  @override
+  String get deadlineShiftMidnight => '前移至前一天 23:59';
+
+  @override
+  String get wemustMoodleShiftMidnight => '將 00:00 的 Moodle DDL 前移至前一天 23:59';
+
+  @override
+  String get upcomingPullRefreshTitle => '下拉重新整理方式';
+
+  @override
+  String get upcomingPullRefreshSetting => '即將開始頁下拉重新整理';
+
+  @override
+  String get upcomingPullRefreshAsk => '首次重新整理時詢問';
+
+  @override
+  String get upcomingPullRefreshOnly => '僅重新整理頁面';
+
+  @override
+  String get upcomingPullRefreshAndSync => '重新整理頁面並同步';
+
+  @override
+  String get upcomingPullRefreshSaved => '日後可隨時在設定中變更。';
+
+  @override
+  String get upcomingPullRefreshSaveFailed => '無法儲存下拉重新整理偏好。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -5353,6 +5384,37 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get widgetPreviewDeadlineName => '实验报告';
+
+  @override
+  String get deadlineMidnightHint =>
+      '00:00 的截止事项会显示在课表中所选的当天。是否前移 1 分钟至前一天 23:59？';
+
+  @override
+  String get deadlineShiftMidnight => '前移至前一天 23:59';
+
+  @override
+  String get wemustMoodleShiftMidnight => '将 00:00 的 Moodle DDL 前移至前一天 23:59';
+
+  @override
+  String get upcomingPullRefreshTitle => '下拉刷新方式';
+
+  @override
+  String get upcomingPullRefreshSetting => '即将开始页下拉刷新';
+
+  @override
+  String get upcomingPullRefreshAsk => '首次刷新时询问';
+
+  @override
+  String get upcomingPullRefreshOnly => '仅刷新页面';
+
+  @override
+  String get upcomingPullRefreshAndSync => '刷新页面并同步';
+
+  @override
+  String get upcomingPullRefreshSaved => '后续可在设置中随时更改。';
+
+  @override
+  String get upcomingPullRefreshSaveFailed => '无法保存下拉刷新偏好。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -8029,4 +8091,35 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get widgetPreviewDeadlineName => '實驗報告';
+
+  @override
+  String get deadlineMidnightHint =>
+      '00:00 的截止事項會顯示在課表的所選日期。要前移 1 分鐘至前一天 23:59 嗎？';
+
+  @override
+  String get deadlineShiftMidnight => '前移至前一天 23:59';
+
+  @override
+  String get wemustMoodleShiftMidnight => '將 00:00 的 Moodle DDL 前移至前一天 23:59';
+
+  @override
+  String get upcomingPullRefreshTitle => '下拉重新整理方式';
+
+  @override
+  String get upcomingPullRefreshSetting => '即將開始頁下拉重新整理';
+
+  @override
+  String get upcomingPullRefreshAsk => '首次重新整理時詢問';
+
+  @override
+  String get upcomingPullRefreshOnly => '僅重新整理頁面';
+
+  @override
+  String get upcomingPullRefreshAndSync => '重新整理頁面並同步';
+
+  @override
+  String get upcomingPullRefreshSaved => '日後可隨時在設定中變更。';
+
+  @override
+  String get upcomingPullRefreshSaveFailed => '無法儲存下拉重新整理偏好。';
 }

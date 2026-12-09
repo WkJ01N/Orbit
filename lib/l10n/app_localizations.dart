@@ -5035,6 +5035,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Lab 4 report'**
   String get widgetPreviewDeadlineName;
+
+  /// No description provided for @deadlineMidnightHint.
+  ///
+  /// In en, this message translates to:
+  /// **'A deadline at 00:00 appears on the selected date in your schedule. Move it one minute earlier to 23:59 on the previous day?'**
+  String get deadlineMidnightHint;
+
+  /// No description provided for @deadlineShiftMidnight.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to 23:59 on the previous day'**
+  String get deadlineShiftMidnight;
+
+  /// No description provided for @wemustMoodleShiftMidnight.
+  ///
+  /// In en, this message translates to:
+  /// **'Move 00:00 Moodle deadlines to 23:59 on the previous day'**
+  String get wemustMoodleShiftMidnight;
+
+  /// No description provided for @upcomingPullRefreshTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pull-to-refresh'**
+  String get upcomingPullRefreshTitle;
+
+  /// No description provided for @upcomingPullRefreshSetting.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming pull-to-refresh'**
+  String get upcomingPullRefreshSetting;
+
+  /// No description provided for @upcomingPullRefreshAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask on first refresh'**
+  String get upcomingPullRefreshAsk;
+
+  /// No description provided for @upcomingPullRefreshOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh page only'**
+  String get upcomingPullRefreshOnly;
+
+  /// No description provided for @upcomingPullRefreshAndSync.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh and sync'**
+  String get upcomingPullRefreshAndSync;
+
+  /// No description provided for @upcomingPullRefreshSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'You can change this anytime in Settings.'**
+  String get upcomingPullRefreshSaved;
+
+  /// No description provided for @upcomingPullRefreshSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t save the pull-to-refresh preference.'**
+  String get upcomingPullRefreshSaveFailed;
 }
 
 class _AppLocalizationsDelegate

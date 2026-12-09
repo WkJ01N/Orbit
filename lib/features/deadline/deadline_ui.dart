@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/deadline_text.dart';
@@ -23,6 +24,7 @@ import 'package:orbit/features/archive/archive_actions.dart';
 import 'package:orbit/models/orbit_feature_text.dart';
 
 const deadlineLeadPresets = [10080, 4320, 1440, 180, 60, 30, 5];
+const deadlineCompletionFeedbackDuration = Duration(milliseconds: 240);
 
 Future<void> showDeadlineEditor(BuildContext context, {Deadline? deadline}) =>
     showAdaptiveBottomSheet<void>(
@@ -113,14 +115,16 @@ class DeadlineCard extends ConsumerStatefulWidget {
     required this.deadline,
     required this.now,
     this.courseAccent,
-    this.onCompletionSaved,
+    this.onCompletionStarted,
+    this.completionPreview,
     this.completionLocked = false,
   });
 
   final Deadline deadline;
   final DateTime now;
   final Color? courseAccent;
-  final ValueChanged<bool>? onCompletionSaved;
+  final ValueChanged<Future<Deadline?>>? onCompletionStarted;
+  final bool? completionPreview;
   final bool completionLocked;
 
   @override
@@ -129,22 +133,10 @@ class DeadlineCard extends ConsumerStatefulWidget {
 
 class _DeadlineCardState extends ConsumerState<DeadlineCard>
     with SingleTickerProviderStateMixin {
-  static final _checkScale = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween(
-        begin: .84,
-        end: 1.2,
-      ).chain(CurveTween(curve: Curves.easeOutCubic)),
-      weight: 55,
-    ),
-    TweenSequenceItem(
-      tween: Tween(
-        begin: 1.2,
-        end: 1.0,
-      ).chain(CurveTween(curve: Curves.easeOutCubic)),
-      weight: 45,
-    ),
-  ]);
+  static final _checkScale = Tween(
+    begin: .84,
+    end: 1.0,
+  ).chain(CurveTween(curve: Curves.easeOutBack));
   static final _checkFill = TweenSequence<double>([
     TweenSequenceItem(tween: Tween(begin: 0.0, end: .65), weight: 45),
     TweenSequenceItem(tween: Tween(begin: .65, end: 0.0), weight: 55),
@@ -160,7 +152,7 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
     super.initState();
     _completionFeedback = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
+      duration: deadlineCompletionFeedbackDuration,
       value: 1,
     );
   }
@@ -174,26 +166,37 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
   Future<void> _toggleCompletion() async {
     if (_completionLocked) return;
     final deadline = widget.deadline;
-    final database = ref.read(appDatabaseProvider);
-    final refresh = ref.read(deadlinesRefreshProvider.notifier);
-    final reminders = ref.read(reminderSettingsProvider.notifier);
-    final now = ref.read(currentTimeClockProvider)();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     setState(() => _pendingCompleted = !deadline.completed);
     unawaited(HapticFeedback.lightImpact());
-    if (!MediaQuery.disableAnimationsOf(context)) {
+    final save = _saveCompletion(deadline);
+    if (!reduceMotion) {
       _completionFeedback.forward(from: 0);
+      widget.onCompletionStarted?.call(save);
     }
+    await save;
+    if (mounted) setState(() => _pendingCompleted = null);
+  }
+
+  Future<Deadline?> _saveCompletion(Deadline deadline) async {
     try {
+      final database = ref.read(appDatabaseProvider);
+      final refresh = ref.read(deadlinesRefreshProvider.notifier);
+      final reminders = ref.read(reminderSettingsProvider.notifier);
+      final now = ref.read(currentTimeClockProvider)();
+      final container = ProviderScope.containerOf(context, listen: false);
       final latest = await database.getDeadlineById(deadline.id);
+      var saved = latest;
       if (latest != null && latest.completed == deadline.completed) {
-        await database.saveDeadline(_toggleDeadlineCompletion(latest, now));
-        if (mounted && !MediaQuery.disableAnimationsOf(context)) {
-          widget.onCompletionSaved?.call(!deadline.completed);
-        }
+        saved = _toggleDeadlineCompletion(latest, now);
+        await database.saveDeadline(saved);
         if (refresh.mounted) reminders.scheduleResync();
       }
-      if (refresh.mounted) refresh.state++;
-      if (mounted) await ref.read(deadlinesProvider.future);
+      if (refresh.mounted) {
+        refresh.state++;
+        await container.read(deadlinesProvider.future);
+      }
+      return saved;
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showAppSnackBar(
@@ -201,23 +204,24 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
           isError: true,
         );
       }
-    } finally {
-      if (mounted) setState(() => _pendingCompleted = null);
+      return null;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final deadline = widget.deadline;
-    final completed = _pendingCompleted ?? deadline.completed;
+    final completed =
+        widget.completionPreview ?? _pendingCompleted ?? deadline.completed;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final text = DeadlineText.of(context);
     final remaining = deadline.dueAt.difference(widget.now);
-    final overdue = !completed && remaining <= Duration.zero;
+    final overdue = !deadline.completed && remaining <= Duration.zero;
     final dueSoon =
-        !completed && !overdue && remaining <= const Duration(days: 1);
-    final (label, background, foreground) = completed
+        !deadline.completed && !overdue && remaining <= const Duration(days: 1);
+    // Keep the status capsule's geometry stable until the item changes groups.
+    final (label, background, foreground) = deadline.completed
         ? (
             text.completed,
             colors.secondaryContainer,
@@ -238,7 +242,7 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
           );
     final accent =
         widget.courseAccent ??
-        (completed
+        (deadline.completed
             ? colors.outline
             : overdue
             ? colors.error
@@ -252,12 +256,35 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
       key: ValueKey(completed),
       color: completed ? colors.primary : colors.onSurfaceVariant,
     );
-    return AccentCard(
-      key: Key('deadline-${deadline.id}'),
-      accent: accent,
-      onTap: !_completionLocked
-          ? () => showDeadlineDetails(context, deadline)
-          : null,
+    final titleStyle = theme.textTheme.titleSmall?.copyWith(
+      color: completed ? colors.onSurfaceVariant : null,
+      decoration: completed ? TextDecoration.lineThrough : null,
+    );
+    final title = Text(
+      deadline.title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: titleStyle,
+    );
+    return AnimatedBuilder(
+      animation: _completionFeedback,
+      builder: (context, child) {
+        final feedback = _checkFill.evaluate(_completionFeedback);
+        return AccentCard(
+          key: Key('deadline-${deadline.id}'),
+          accent: accent,
+          surface: reduceMotion || feedback == 0
+              ? null
+              : Color.alphaBlend(
+                  colors.primaryContainer.withValues(alpha: feedback * .42),
+                  theme.cardTheme.color ?? colors.surfaceContainerLow,
+                ),
+          onTap: !_completionLocked
+              ? () => showDeadlineDetails(context, deadline)
+              : null,
+          child: child!,
+        );
+      },
       child: Row(
         children: [
           IconButton(
@@ -294,15 +321,15 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  deadline.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: completed ? colors.onSurfaceVariant : null,
-                    decoration: completed ? TextDecoration.lineThrough : null,
+                if (reduceMotion)
+                  title
+                else
+                  AnimatedOpacity(
+                    duration: deadlineCompletionFeedbackDuration,
+                    curve: Curves.easeOutCubic,
+                    opacity: completed && !deadline.completed ? .78 : 1,
+                    child: title,
                   ),
-                ),
                 const SizedBox(height: 4),
                 Text(
                   '${deadline.subject} · ${_dateTime(context, deadline.dueAt)}',
@@ -402,7 +429,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
     _subject = TextEditingController(text: value?.subject ?? '');
     _title = TextEditingController(text: value?.title ?? '');
     _dueAt =
-        value?.dueAt ??
+        value?.dueAt.toLocal() ??
         DateTime.now()
             .add(const Duration(days: 1))
             .copyWith(hour: 23, minute: 59);
@@ -825,6 +852,40 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
     final selected = courses.containsKey(_courseKey) ? _courseKey : '';
     final theme = Theme.of(context);
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final l10n = AppLocalizations.of(context)!;
+    final midnightHint = _dueAt.hour == 0 && _dueAt.minute == 0
+        ? Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.secondaryContainer.withValues(
+                alpha: .55,
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.deadlineMidnightHint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                TextButton(
+                  onPressed: _saving
+                      ? null
+                      : () => setState(
+                          () => _dueAt = _dueAt.subtract(
+                            const Duration(minutes: 1),
+                          ),
+                        ),
+                  child: Text(l10n.deadlineShiftMidnight),
+                ),
+              ],
+            ),
+          )
+        : const SizedBox.shrink();
     final strongReminders = _strongEnabled
         ? Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -1026,6 +1087,15 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                 subtitle: Text(_dateTime(context, _dueAt)),
                 onTap: _saving ? null : _pickDueAt,
               ),
+              if (reducedMotion)
+                midnightHint
+              else
+                AnimatedSize(
+                  alignment: Alignment.topCenter,
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  child: midnightHint,
+                ),
               if (_batch) _recurrenceFields(),
               const SizedBox(height: 8),
               Text(

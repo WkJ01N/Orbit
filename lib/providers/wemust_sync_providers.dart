@@ -522,6 +522,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         autoUpdateInterval: current.settings.autoUpdateInterval,
         wifiOnly: current.settings.wifiOnly,
         moodleSyncEnabled: current.settings.moodleSyncEnabled,
+        shiftMidnightDeadlines: current.settings.shiftMidnightDeadlines,
       );
       if (!_disposed) state = AsyncData(WemustSyncState(settings: next));
       await settingsService.saveWemustSyncSettings(next);

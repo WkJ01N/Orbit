@@ -1,5 +1,7 @@
 enum UpcomingDateDisplay { dateAndWeekday, dateOnly, weekdayOnly }
 
+enum UpcomingPullRefreshAction { ask, refreshOnly, refreshAndSync }
+
 enum BackToTopPosition { left, center, right, smart }
 
 enum StrongCardGradient { upperHalf, fullCard, topQuarter }
@@ -17,6 +19,7 @@ class ScheduleDisplaySettings {
     this.showEmptyDays = true,
     this.showUpcomingCourseDate = true,
     this.upcomingDateDisplay = UpcomingDateDisplay.dateAndWeekday,
+    this.upcomingPullRefreshAction = UpcomingPullRefreshAction.ask,
     this.backToTopPosition = BackToTopPosition.smart,
     this.verticalScalePercent = 100,
     this.fitToPage = false,
@@ -30,6 +33,7 @@ class ScheduleDisplaySettings {
   final bool showEmptyDays;
   final bool showUpcomingCourseDate;
   final UpcomingDateDisplay upcomingDateDisplay;
+  final UpcomingPullRefreshAction upcomingPullRefreshAction;
   final BackToTopPosition backToTopPosition;
   final int verticalScalePercent;
   final bool fitToPage;
@@ -52,6 +56,7 @@ class ScheduleDisplaySettings {
     bool? showEmptyDays,
     bool? showUpcomingCourseDate,
     UpcomingDateDisplay? upcomingDateDisplay,
+    UpcomingPullRefreshAction? upcomingPullRefreshAction,
     BackToTopPosition? backToTopPosition,
     int? verticalScalePercent,
     bool? fitToPage,
@@ -71,6 +76,8 @@ class ScheduleDisplaySettings {
       showUpcomingCourseDate:
           showUpcomingCourseDate ?? this.showUpcomingCourseDate,
       upcomingDateDisplay: upcomingDateDisplay ?? this.upcomingDateDisplay,
+      upcomingPullRefreshAction:
+          upcomingPullRefreshAction ?? this.upcomingPullRefreshAction,
       backToTopPosition: backToTopPosition ?? this.backToTopPosition,
       verticalScalePercent: normalizeVerticalScalePercent(
         verticalScalePercent ?? this.verticalScalePercent,

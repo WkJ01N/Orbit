@@ -379,9 +379,11 @@ void main() {
     test('keeps old settings compatible and round-trips Moodle metadata', () {
       final original = WemustSyncSettings.fromJson({'selectedTerm': _term});
       expect(original.moodleSyncEnabled, isTrue);
+      expect(original.shiftMidnightDeadlines, isFalse);
       expect(original.moodleKnownActionableIds, isEmpty);
       final updated = original.copyWith(
         moodleSyncEnabled: false,
+        shiftMidnightDeadlines: true,
         moodleLastCheckedAt: _now,
         moodleLastUpdatedAt: _now,
         moodleLastSummary: MoodleSyncSummary(
@@ -397,6 +399,7 @@ void main() {
         jsonDecode(jsonEncode(updated.toJson())) as Map<String, dynamic>,
       );
       expect(decoded.toJson(), updated.toJson());
+      expect(decoded.shiftMidnightDeadlines, isTrue);
       expect(decoded.moodleLastSummary?.hasChanges, isTrue);
       expect(
         decoded.copyWith(moodleLastSummary: null).moodleLastSummary,
@@ -569,6 +572,68 @@ void main() {
         expect(database.deadlines.values, [removed, manual]);
       },
     );
+
+    test('shifts local midnight on import and incremental updates', () async {
+      final midnight = DateTime(2026, 9, 10);
+      final shifted = midnight.subtract(const Duration(minutes: 1));
+      final afterMidnight = midnight.add(const Duration(minutes: 1));
+      final old = _deadline('moodle:existing', dueAt: midnight).copyWith(
+        completedAt: _now,
+        strongReminderEnabled: true,
+        strongLeadMinutes: const [90],
+        disabledReminderLeadMinutes: const [90],
+        countsTowardStatistics: false,
+      );
+      final database = _Database(deadlines: [old]);
+      final client = _MoodleClient(
+        _fetchResult(events: [_event('existing', dueAt: midnight.toUtc())]),
+      );
+      final harness = _Harness(client: client, database: database);
+      final notifier = await harness.start();
+      await harness.store.saveMoodleToken(_cachedMoodleToken);
+
+      await notifier.syncMoodleOnly();
+      expect(database.saves, isEmpty);
+      expect(database.deadlines[old.id]?.dueAt, midnight);
+
+      client.result = _fetchResult(
+        events: [
+          _event('existing', dueAt: midnight.toUtc()),
+          _event('new', dueAt: midnight.toUtc()),
+          _event('non-midnight', dueAt: afterMidnight),
+        ],
+      );
+      await notifier.updateSettings(
+        (settings) => settings.copyWith(shiftMidnightDeadlines: true),
+      );
+      await notifier.syncMoodleOnly();
+      expect(harness.state.settings.moodleLastSummary?.added, 2);
+      expect(harness.state.settings.moodleLastSummary?.updated, 1);
+      expect(harness.state.settings.moodleLastSummary?.completed, 0);
+      expect(database.deadlines[old.id]?.toMap(), {
+        ...old.toMap(),
+        'due_at': shifted.toUtc().toIso8601String(),
+      });
+      expect(database.deadlines['moodle:new']?.dueAt, shifted);
+      expect(database.deadlines['moodle:non-midnight']?.dueAt, afterMidnight);
+      expect(harness.container.read(deadlinesRefreshProvider), 1);
+      expect(harness.reminders.refreshes, 1);
+
+      await notifier.syncMoodleOnly();
+      expect(database.saves, hasLength(1));
+      expect(harness.state.settings.moodleLastSummary?.hasChanges, isFalse);
+
+      await notifier.updateSettings(
+        (settings) => settings.copyWith(shiftMidnightDeadlines: false),
+      );
+      await notifier.syncMoodleOnly();
+      expect(harness.state.settings.moodleLastSummary?.updated, 2);
+      expect(database.deadlines[old.id]?.toMap(), old.toMap());
+      expect(
+        database.deadlines['moodle:new']?.dueAt.isAtSameMomentAs(midnight),
+        isTrue,
+      );
+    });
 
     test(
       'marks submitted work once and preserves a subsequent manual undo',
@@ -880,11 +945,15 @@ void main() {
           expect(cloud, isNot(contains(secret)));
         }
 
+        await notifier.updateSettings(
+          (settings) => settings.copyWith(shiftMidnightDeadlines: true),
+        );
         await notifier.signOut();
 
         expect(harness.state.isSignedIn, isFalse);
         expect(harness.state.settings.moodleKnownActionableIds, isEmpty);
         expect(harness.state.settings.moodleLastSummary, isNull);
+        expect(harness.state.settings.shiftMidnightDeadlines, isTrue);
         expect(await harness.store.readCachedMoodleToken(), isNull);
         expect(harness.secure.values, isEmpty);
       },

@@ -2810,4 +2810,38 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get widgetPreviewDeadlineName => 'Lab 4 report';
+
+  @override
+  String get deadlineMidnightHint =>
+      'A deadline at 00:00 appears on the selected date in your schedule. Move it one minute earlier to 23:59 on the previous day?';
+
+  @override
+  String get deadlineShiftMidnight => 'Move to 23:59 on the previous day';
+
+  @override
+  String get wemustMoodleShiftMidnight =>
+      'Move 00:00 Moodle deadlines to 23:59 on the previous day';
+
+  @override
+  String get upcomingPullRefreshTitle => 'Pull-to-refresh';
+
+  @override
+  String get upcomingPullRefreshSetting => 'Upcoming pull-to-refresh';
+
+  @override
+  String get upcomingPullRefreshAsk => 'Ask on first refresh';
+
+  @override
+  String get upcomingPullRefreshOnly => 'Refresh page only';
+
+  @override
+  String get upcomingPullRefreshAndSync => 'Refresh and sync';
+
+  @override
+  String get upcomingPullRefreshSaved =>
+      'You can change this anytime in Settings.';
+
+  @override
+  String get upcomingPullRefreshSaveFailed =>
+      'Couldn’t save the pull-to-refresh preference.';
 }

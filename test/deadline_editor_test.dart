@@ -5,11 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
+import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/deadline.dart';
 
-class _ReuseDatabase implements AppDatabase {
+class _EditorDatabase implements AppDatabase {
+  final saved = <Deadline>[];
+
   @override
   Future<List<Deadline>> getDeadlines({bool includeDeleted = false}) async => [
     Deadline(
@@ -23,18 +26,155 @@ class _ReuseDatabase implements AppDatabase {
       countsTowardStatistics: false,
     ),
   ];
+
+  @override
+  Future<void> saveDeadlines(List<Deadline> deadlines) async =>
+      saved.addAll(deadlines);
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _Reminders extends ReminderSettingsNotifier {
+  @override
+  Future<ReminderSettings> build() async => const ReminderSettings();
+
+  @override
+  void scheduleResync() {}
+}
+
+Future<AppLocalizations> _openEditor(
+  WidgetTester tester,
+  _EditorDatabase database, {
+  Deadline? deadline,
+}) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(database),
+        reminderSettingsProvider.overrideWith(_Reminders.new),
+        sessionsProvider.overrideWith((_) async => []),
+      ],
+      child: MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+          child: child!,
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showDeadlineEditor(context, deadline: deadline),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('Open'));
+  await tester.pumpAndSettle();
+  return AppLocalizations.of(tester.element(find.byType(Dialog)))!;
+}
+
 void main() {
+  testWidgets(
+    'choosing midnight offers a shift and preserves an unshifted save',
+    (tester) async {
+      final database = _EditorDatabase();
+      final strings = await _openEditor(tester, database);
+      final deadlineTile = find.widgetWithText(ListTile, 'Deadline');
+      expect(find.text(strings.deadlineMidnightHint), findsNothing);
+      await tester.enterText(find.byType(TextField).at(0), 'Math');
+      await tester.enterText(find.byType(TextField).at(1), 'Exercise');
+      await tester.ensureVisible(deadlineTile);
+      await tester.tap(deadlineTile);
+      await tester.pumpAndSettle();
+      final date = tester
+          .widget<DatePickerDialog>(find.byType(DatePickerDialog))
+          .initialDate!;
+      await tester.tap(find.widgetWithText(TextButton, 'OK').last);
+      await tester.pumpAndSettle();
+
+      final timePicker = find.byType(TimePickerDialog);
+      await tester.tap(
+        find.descendant(
+          of: timePicker,
+          matching: find.byIcon(Icons.keyboard_outlined),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final timeFields = find.descendant(
+        of: timePicker,
+        matching: find.byType(TextFormField),
+      );
+      expect(timeFields, findsNWidgets(2));
+      await tester.enterText(timeFields.at(0), '00');
+      await tester.enterText(timeFields.at(1), '00');
+      await tester.tap(find.widgetWithText(TextButton, 'OK').last);
+      await tester.pumpAndSettle();
+      expect(find.text(strings.deadlineMidnightHint), findsOneWidget);
+      expect(
+        find.widgetWithText(TextButton, strings.deadlineShiftMidnight),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(
+        database.saved.single.dueAt,
+        DateTime(date.year, date.month, date.day),
+      );
+    },
+  );
+
+  testWidgets('editing a midnight DDL can move it to 23:59 of the prior day', (
+    tester,
+  ) async {
+    final database = _EditorDatabase();
+    final midnight = DateTime(DateTime.now().year + 1);
+    final strings = await _openEditor(
+      tester,
+      database,
+      deadline: Deadline(
+        id: 'midnight',
+        subject: 'Math',
+        title: 'Exercise',
+        dueAt: midnight,
+        leadMinutes: const [60],
+      ),
+    );
+    expect(find.text(strings.deadlineMidnightHint), findsOneWidget);
+    final shift = find.widgetWithText(
+      TextButton,
+      strings.deadlineShiftMidnight,
+    );
+    await tester.ensureVisible(shift);
+    await tester.tap(shift);
+    await tester.pumpAndSettle();
+    expect(shift, findsNothing);
+    expect(find.text(strings.deadlineMidnightHint), findsNothing);
+    final due = tester.widget<ListTile>(
+      find.widgetWithText(ListTile, 'Deadline'),
+    );
+    expect((due.subtitle as Text).data, endsWith('23:59'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(database.saved.single.id, 'midnight');
+    expect(
+      database.saved.single.dueAt,
+      midnight.subtract(const Duration(minutes: 1)),
+    );
+  });
+
   testWidgets(
     'reuse resets statistics opt-out to checked and keeps the choice in batch mode',
     (tester) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            appDatabaseProvider.overrideWithValue(_ReuseDatabase()),
+            appDatabaseProvider.overrideWithValue(_EditorDatabase()),
             sessionsProvider.overrideWith((_) async => []),
           ],
           child: MaterialApp(

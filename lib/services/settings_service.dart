@@ -52,6 +52,7 @@ class SettingsService {
   static const _scheduleShowEmptyDaysKey = 'schedule_show_empty_days';
   static const _upcomingShowCourseDateKey = 'upcoming_show_course_date';
   static const _upcomingDateDisplayKey = 'upcoming_date_display';
+  static const _upcomingPullRefreshKey = 'upcoming_pull_refresh_action';
   static const _batchFirstWeekMondayKey = 'batch_first_week_monday';
   static const _batchTotalWeeksKey = 'batch_total_weeks';
   static const _autoSyncSettingsKey = 'auto_sync_settings_v1';
@@ -583,6 +584,10 @@ class SettingsService {
         (display) => display.name == prefs.getString(_upcomingDateDisplayKey),
         orElse: () => UpcomingDateDisplay.dateAndWeekday,
       ),
+      upcomingPullRefreshAction: UpcomingPullRefreshAction.values.firstWhere(
+        (action) => action.name == prefs.getString(_upcomingPullRefreshKey),
+        orElse: () => UpcomingPullRefreshAction.ask,
+      ),
     );
   }
 
@@ -649,6 +654,12 @@ class SettingsService {
       settings.upcomingDateDisplay.name,
     )) {
       throw StateError("Could not save settings");
+    }
+    if (!await prefs.setString(
+      _upcomingPullRefreshKey,
+      settings.upcomingPullRefreshAction.name,
+    )) {
+      throw StateError('Could not save pull-to-refresh preference');
     }
   }
 

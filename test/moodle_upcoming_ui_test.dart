@@ -8,17 +8,20 @@ import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/data/database/app_database.dart';
+import 'package:orbit/features/settings/settings_page.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/deadline.dart';
+import 'package:orbit/models/reminder_settings.dart';
+import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _syncKey = Key('upcoming-moodle-sync');
 const _searchKey = Key('upcoming-search');
 const _locale = Locale('en');
 final _l10n = lookupAppLocalizations(_locale);
@@ -185,25 +188,45 @@ Finder _snackText(String message) => find.descendant(
   matching: find.text(message),
 );
 
+Future<void> _pull(WidgetTester tester) async {
+  await tester.drag(find.byType(RefreshIndicator), const Offset(0, 400));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 200));
+  await tester.pump(const Duration(milliseconds: 250));
+}
+
+Future<void> _saveAction(UpcomingPullRefreshAction action) =>
+    SettingsService().saveScheduleDisplaySettings(
+      ScheduleDisplaySettings(upcomingPullRefreshAction: action),
+    );
+
+Future<UpcomingPullRefreshAction> _savedAction() async =>
+    (await SettingsService().loadScheduleDisplaySettings())
+        .upcomingPullRefreshAction;
+
+class _Reminders extends ReminderSettingsNotifier {
+  @override
+  Future<ReminderSettings> build() async => const ReminderSettings();
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('hides Moodle sync when signed out', (tester) async {
-    await _pumpUpcoming(tester, _MoodleNotifier(signedIn: false));
-
-    expect(find.byKey(_syncKey), findsNothing);
-    expect(find.byIcon(Icons.refresh), findsNothing);
-    expect(find.byKey(_searchKey), findsOneWidget);
-    expect(find.byType(RefreshIndicator), findsOneWidget);
-  });
-
-  testWidgets('hides Moodle sync when disabled', (tester) async {
-    await _pumpUpcoming(tester, _MoodleNotifier(enabled: false));
-
-    expect(find.byKey(_syncKey), findsNothing);
-    expect(find.byIcon(Icons.refresh), findsNothing);
-    expect(find.byKey(_searchKey), findsOneWidget);
-  });
+  for (final (signedIn, enabled) in [(false, true), (true, false)]) {
+    testWidgets('pull stays local when signedIn=$signedIn, enabled=$enabled', (
+      tester,
+    ) async {
+      final notifier = _MoodleNotifier(signedIn: signedIn, enabled: enabled);
+      await _pumpUpcoming(tester, notifier);
+      final before = notifier.database.reads;
+      await _pull(tester);
+      await tester.pumpAndSettle();
+      expect(notifier.database.reads, before + 1);
+      expect(notifier.calls, 0);
+      expect(find.byType(SimpleDialog), findsNothing);
+      expect(await _savedAction(), UpcomingPullRefreshAction.ask);
+    });
+  }
 
   for (final locale in [
     _locale,
@@ -234,16 +257,17 @@ void main() {
       expect(titleRect.left, greaterThan(tester.getRect(leading).right));
       expect(
         titleRect.right,
-        lessThan(tester.getRect(find.byKey(_syncKey)).left),
+        lessThan(tester.getRect(find.byKey(_searchKey)).left),
       );
-      expect(find.byIcon(Icons.refresh), findsNothing);
+      expect(find.byIcon(Icons.cloud_sync_outlined), findsNothing);
       expect(find.byKey(_searchKey), findsOneWidget);
+      expect(tester.widget<AppBar>(find.byType(AppBar)).actions, hasLength(1));
       expect(tester.takeException(), isNull);
     });
   }
 
   testWidgets(
-    '320dp Moodle sync guards repeated taps and refreshes empty DDLs',
+    '320dp first pull refreshes locally, saves sync choice and imports DDLs',
     (tester) async {
       final notifier = _MoodleNotifier(importsDeadline: true);
       await _pumpUpcoming(
@@ -253,101 +277,172 @@ void main() {
         narrow: true,
       );
 
-      final syncButton = find.byKey(_syncKey);
-      expect(
-        tester.getCenter(syncButton).dx,
-        lessThan(tester.getCenter(find.byKey(_searchKey)).dx),
-      );
-      expect(
-        tester.widget<IconButton>(syncButton).tooltip,
-        _l10n.moodleSyncTitle,
-      );
-      expect(find.byIcon(Icons.cloud_sync_outlined), findsOneWidget);
       expect(find.text(_l10n.upcomingEmptyTitle), findsOneWidget);
-
       final beforeReads = notifier.database.reads;
-      await tester.tap(syncButton);
-      await tester.tap(syncButton);
+      await _pull(tester);
+      expect(notifier.database.reads, beforeReads + 1);
+      expect(find.text(_l10n.upcomingPullRefreshTitle), findsOneWidget);
+      expect(find.text(_l10n.upcomingPullRefreshOnly), findsOneWidget);
+      expect(notifier.calls, 0);
+
+      final refresh = tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh;
+      unawaited(refresh());
+      await tester.tap(find.text(_l10n.upcomingPullRefreshAndSync));
       await tester.pump();
       expect(notifier.calls, 1);
       expect(notifier.manual, isTrue);
-      expect(tester.widget<IconButton>(syncButton).onPressed, isNull);
-      expect(
-        tester.widget<IconButton>(syncButton).tooltip,
-        _l10n.moodleSyncInProgress,
-      );
-      final indicator = find.descendant(
-        of: syncButton,
-        matching: find.byType(CircularProgressIndicator),
-      );
-      expect(tester.getSize(indicator), const Size(18, 18));
-      expect(
-        tester.widget<CircularProgressIndicator>(indicator).strokeWidth,
-        2,
-      );
-      expect(
-        tester.widget<CircularProgressIndicator>(indicator).value,
-        isNotNull,
-      );
-
+      expect(await _savedAction(), UpcomingPullRefreshAction.refreshAndSync);
       notifier.finish.complete();
       await tester.pumpAndSettle();
-      expect(_snackText(_l10n.moodleSyncSummary(1, 1, 0, 0)), findsOneWidget);
       expect(find.text(_l10n.upcomingEmptyTitle), findsNothing);
       expect(find.byKey(Key('deadline-${_deadline.id}')), findsOneWidget);
-      expect(notifier.database.reads, beforeReads + 1);
-      expect(tester.widget<IconButton>(syncButton).onPressed, isNotNull);
+      expect(notifier.database.reads, beforeReads + 2);
+      expect(_snackText(_l10n.upcomingPullRefreshSaved), findsOneWidget);
+      ScaffoldMessenger.of(
+        tester.element(find.byType(UpcomingPage)),
+      ).removeCurrentSnackBar();
+      await tester.pumpAndSettle();
+      expect(_snackText(_l10n.moodleSyncSummary(1, 1, 0, 0)), findsOneWidget);
+
+      final reads = notifier.database.reads;
+      await _pull(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(SimpleDialog), findsNothing);
+      expect(notifier.calls, 2);
+      expect(notifier.database.reads, reads + 2);
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets('Moodle shortcut is disabled during a timetable sync', (
-    tester,
-  ) async {
-    final notifier = _MoodleNotifier(timetableSyncing: true);
-    await _pumpUpcoming(tester, notifier, narrow: true);
-
-    final button = tester.widget<IconButton>(find.byKey(_syncKey));
-    expect(button.onPressed, isNull);
-    expect(button.tooltip, _l10n.moodleSyncInProgress);
-    expect(notifier.calls, 0);
-  });
-
-  testWidgets('Moodle shortcut reports an up-to-date list at 1100dp', (
+  testWidgets('refresh-only choice persists and skips all later syncs', (
     tester,
   ) async {
     final notifier = _MoodleNotifier();
-    await _pumpUpcoming(tester, notifier, size: const Size(1100, 760));
-
-    final beforeReads = notifier.database.reads;
-    await tester.tap(find.byKey(_syncKey));
-    notifier.finish.complete();
+    await _pumpUpcoming(tester, notifier);
+    await _pull(tester);
+    await tester.tap(find.text(_l10n.upcomingPullRefreshOnly));
     await tester.pumpAndSettle();
-    expect(_snackText(_l10n.moodleSyncLatest), findsOneWidget);
-    expect(notifier.database.reads, beforeReads);
-    expect(tester.takeException(), isNull);
+    expect(notifier.calls, 0);
+    expect(await _savedAction(), UpcomingPullRefreshAction.refreshOnly);
+    expect(_snackText(_l10n.upcomingPullRefreshSaved), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final restarted = _MoodleNotifier();
+    await _pumpUpcoming(tester, restarted);
+    final before = restarted.database.reads;
+    await _pull(tester);
+    await tester.pumpAndSettle();
+    expect(restarted.calls, 0);
+    expect(restarted.database.reads, before + 1);
+    expect(find.byType(SimpleDialog), findsNothing);
   });
 
-  testWidgets('Moodle shortcut reports a localized failure and recovers', (
+  testWidgets('refreshing on tab entry stays local with sync preference', (
     tester,
   ) async {
+    await _saveAction(UpcomingPullRefreshAction.refreshAndSync);
+    final notifier = _MoodleNotifier();
+    await _pumpUpcoming(tester, notifier);
+    final beforeReads = notifier.database.reads;
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(UpcomingPage)),
+    );
+    final nav = container.read(appNavIndexProvider.notifier);
+    nav.state = AppTab.grid.index;
+    await tester.pump();
+    nav.state = AppTab.upcoming.index;
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(notifier.database.reads, beforeReads + 1);
+    expect(notifier.calls, 0);
+    expect(find.byType(SimpleDialog), findsNothing);
+  });
+
+  testWidgets('pull refresh avoids starting a duplicate Moodle sync', (
+    tester,
+  ) async {
+    await _saveAction(UpcomingPullRefreshAction.refreshAndSync);
+    final notifier = _MoodleNotifier(timetableSyncing: true);
+    await _pumpUpcoming(tester, notifier);
+    final before = notifier.database.reads;
+    await _pull(tester);
+    await tester.pumpAndSettle();
+    expect(notifier.database.reads, before + 1);
+    expect(notifier.calls, 0);
+  });
+
+  testWidgets('Moodle pull refresh stays quiet when nothing changed', (
+    tester,
+  ) async {
+    await _saveAction(UpcomingPullRefreshAction.refreshAndSync);
+    final notifier = _MoodleNotifier()..finish.complete();
+    await _pumpUpcoming(tester, notifier);
+    await _pull(tester);
+    await tester.pumpAndSettle();
+    expect(notifier.calls, 1);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('Moodle pull refresh reports a localized failure', (
+    tester,
+  ) async {
+    await _saveAction(UpcomingPullRefreshAction.refreshAndSync);
     final notifier = _MoodleNotifier(
       error: const WemustClientException(
         WemustAuthErrorCode.networkError,
         'internal fixture diagnostics',
       ),
-    );
+    )..finish.complete();
     await _pumpUpcoming(tester, notifier);
-
-    await tester.tap(find.byKey(_syncKey));
-    notifier.finish.complete();
+    await _pull(tester);
     await tester.pumpAndSettle();
     expect(_snackText(_l10n.moodleSyncNetworkError), findsOneWidget);
     expect(find.textContaining('internal fixture diagnostics'), findsNothing);
-    expect(
-      tester.widget<IconButton>(find.byKey(_syncKey)).onPressed,
-      isNotNull,
+    expect(notifier.calls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('schedule settings can change the saved pull action', (
+    tester,
+  ) async {
+    await _saveAction(UpcomingPullRefreshAction.refreshOnly);
+    await tester.binding.setSurfaceSize(const Size(400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [reminderSettingsProvider.overrideWith(_Reminders.new)],
+        child: MaterialApp(
+          locale: _locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const SettingsPage(),
+        ),
+      ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-category-1')));
+    await tester.pumpAndSettle();
+    final tile = find.byKey(const Key('upcoming-pull-refresh-setting'));
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const Key('settings-category-content-1')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(tile, 300, scrollable: scrollable);
+    final dropdown = find.descendant(
+      of: tile,
+      matching: find.byType(DropdownButton<UpcomingPullRefreshAction>),
+    );
+    await tester.ensureVisible(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_l10n.upcomingPullRefreshAndSync).last);
+    await tester.pumpAndSettle();
+    expect(await _savedAction(), UpcomingPullRefreshAction.refreshAndSync);
     expect(tester.takeException(), isNull);
   });
 }

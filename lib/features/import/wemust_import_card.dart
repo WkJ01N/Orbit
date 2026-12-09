@@ -482,6 +482,16 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                 : null,
           ),
           if (settings.moodleSyncEnabled) ...[
+            SwitchListTile(
+              key: const Key('wemust-moodle-shift-midnight'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(l.wemustMoodleShiftMidnight),
+              value: settings.shiftMidnightDeadlines,
+              onChanged: enabled
+                  ? (value) =>
+                        _save((s) => s.copyWith(shiftMidnightDeadlines: value))
+                  : null,
+            ),
             if (details != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),

@@ -967,5 +967,15 @@
   "widgetPinAppInfoUnavailable": "無法開啟應用程式資訊。請前往系統設定 → 應用程式 → Orbit。",
   "widgetPreviewRemaining": "剩餘 1/1 節",
   "widgetPreviewDeadlineCount": "1 項 DDL",
-  "widgetPreviewDeadlineName": "實驗報告"
+  "widgetPreviewDeadlineName": "實驗報告",
+  "deadlineMidnightHint": "00:00 的截止事項會顯示在課表的所選日期。要前移 1 分鐘至前一天 23:59 嗎？",
+  "deadlineShiftMidnight": "前移至前一天 23:59",
+  "wemustMoodleShiftMidnight": "將 00:00 的 Moodle DDL 前移至前一天 23:59",
+  "upcomingPullRefreshTitle": "下拉重新整理方式",
+  "upcomingPullRefreshSetting": "即將開始頁下拉重新整理",
+  "upcomingPullRefreshAsk": "首次重新整理時詢問",
+  "upcomingPullRefreshOnly": "僅重新整理頁面",
+  "upcomingPullRefreshAndSync": "重新整理頁面並同步",
+  "upcomingPullRefreshSaved": "日後可隨時在設定中變更。",
+  "upcomingPullRefreshSaveFailed": "無法儲存下拉重新整理偏好。"
 }

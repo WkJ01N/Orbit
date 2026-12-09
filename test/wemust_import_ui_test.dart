@@ -451,15 +451,25 @@ void main() {
     },
   );
 
-  testWidgets('Moodle toggle persists and hides the independent action', (
+  testWidgets('Moodle midnight adjustment persists when sync is disabled', (
     tester,
   ) async {
     final notifier = _FakeWemustNotifier();
     await _pump(tester, notifier);
     final toggle = _control('moodle-toggle');
+    final shift = _control('moodle-shift-midnight');
     final storedSettings = SettingsService();
     expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(tester.widget<SwitchListTile>(shift).value, isFalse);
+    expect(find.text(_l10n.wemustMoodleShiftMidnight), findsOneWidget);
     expect(_control('moodle-sync'), findsOneWidget);
+
+    await _tap(tester, shift);
+    expect(tester.widget<SwitchListTile>(shift).value, isTrue);
+    expect(
+      (await storedSettings.loadWemustSyncSettings()).shiftMidnightDeadlines,
+      isTrue,
+    );
 
     await _tap(tester, toggle);
     expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
@@ -468,6 +478,7 @@ void main() {
       isFalse,
     );
     expect(_control('moodle-sync'), findsNothing);
+    expect(shift, findsNothing);
 
     await _tap(tester, toggle);
     expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
@@ -476,6 +487,8 @@ void main() {
       isTrue,
     );
     expect(_control('moodle-sync'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(shift).value, isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('320dp Moodle-only sync prevents repeat taps and shows totals', (
@@ -744,7 +757,7 @@ void main() {
           of: find.byType(WemustImportCard),
           matching: find.byType(Card),
         );
-        expect(card.hitTestable(), findsOneWidget);
+        expect(find.text(_studentName).hitTestable(), findsOneWidget);
         final material = tester.widget<Material>(
           find.descendant(of: card, matching: find.byType(Material)).first,
         );

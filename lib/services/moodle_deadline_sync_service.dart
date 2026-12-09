@@ -64,21 +64,25 @@ class MoodleDeadlineSyncService {
       }
 
       final old = existingById[moodleDeadlineId(event.eventId)];
-      if (old == null) {
-        if (event.actionable) {
-          toSave.add(mapMoodleEventToNewDeadline(event, sessions: sessions));
-          added++;
-        }
+      if (old?.deleted == true || (old == null && !event.actionable)) {
         continue;
       }
-      if (old.deleted) continue;
+      final mapped = mapMoodleEventToNewDeadline(
+        event,
+        sessions: sessions,
+        shiftMidnightDeadlines: settings.shiftMidnightDeadlines,
+      );
+      if (old == null) {
+        toSave.add(mapped);
+        added++;
+        continue;
+      }
 
-      final (:subject, :courseKey) = matchMoodleCourse(event, sessions);
       final hasRemoteChanges =
-          event.title != old.title ||
-          subject != old.subject ||
-          !event.dueAt.isAtSameMomentAs(old.dueAt) ||
-          courseKey != old.courseKey;
+          mapped.title != old.title ||
+          mapped.subject != old.subject ||
+          !mapped.dueAt.isAtSameMomentAs(old.dueAt) ||
+          mapped.courseKey != old.courseKey;
       final shouldComplete =
           fetched.usedActionEventsApi &&
           !event.actionable &&
@@ -91,10 +95,10 @@ class MoodleDeadlineSyncService {
       toSave.add(
         Deadline(
           id: old.id,
-          subject: subject,
-          title: event.title,
-          dueAt: event.dueAt,
-          courseKey: courseKey,
+          subject: mapped.subject,
+          title: mapped.title,
+          dueAt: mapped.dueAt,
+          courseKey: mapped.courseKey,
           leadMinutes: old.leadMinutes,
           strongReminderEnabled: old.strongReminderEnabled,
           strongLeadMinutes: old.strongLeadMinutes,

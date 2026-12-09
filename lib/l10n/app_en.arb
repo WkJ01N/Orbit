@@ -1310,5 +1310,15 @@
   "widgetPinAppInfoUnavailable": "Couldn’t open App info. Go to Settings → Apps → Orbit.",
   "widgetPreviewRemaining": "1/1 left",
   "widgetPreviewDeadlineCount": "1 DDL",
-  "widgetPreviewDeadlineName": "Lab 4 report"
+  "widgetPreviewDeadlineName": "Lab 4 report",
+  "deadlineMidnightHint": "A deadline at 00:00 appears on the selected date in your schedule. Move it one minute earlier to 23:59 on the previous day?",
+  "deadlineShiftMidnight": "Move to 23:59 on the previous day",
+  "wemustMoodleShiftMidnight": "Move 00:00 Moodle deadlines to 23:59 on the previous day",
+  "upcomingPullRefreshTitle": "Pull-to-refresh",
+  "upcomingPullRefreshSetting": "Upcoming pull-to-refresh",
+  "upcomingPullRefreshAsk": "Ask on first refresh",
+  "upcomingPullRefreshOnly": "Refresh page only",
+  "upcomingPullRefreshAndSync": "Refresh and sync",
+  "upcomingPullRefreshSaved": "You can change this anytime in Settings.",
+  "upcomingPullRefreshSaveFailed": "Couldn’t save the pull-to-refresh preference."
 }

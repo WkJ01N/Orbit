@@ -967,5 +967,15 @@
   "widgetPinAppInfoUnavailable": "无法打开应用信息。请前往系统设置 → 应用 → Orbit。",
   "widgetPreviewRemaining": "剩余 1/1 节",
   "widgetPreviewDeadlineCount": "1 项 DDL",
-  "widgetPreviewDeadlineName": "实验报告"
+  "widgetPreviewDeadlineName": "实验报告",
+  "deadlineMidnightHint": "00:00 的截止事项会显示在课表中所选的当天。是否前移 1 分钟至前一天 23:59？",
+  "deadlineShiftMidnight": "前移至前一天 23:59",
+  "wemustMoodleShiftMidnight": "将 00:00 的 Moodle DDL 前移至前一天 23:59",
+  "upcomingPullRefreshTitle": "下拉刷新方式",
+  "upcomingPullRefreshSetting": "即将开始页下拉刷新",
+  "upcomingPullRefreshAsk": "首次刷新时询问",
+  "upcomingPullRefreshOnly": "仅刷新页面",
+  "upcomingPullRefreshAndSync": "刷新页面并同步",
+  "upcomingPullRefreshSaved": "后续可在设置中随时更改。",
+  "upcomingPullRefreshSaveFailed": "无法保存下拉刷新偏好。"
 }

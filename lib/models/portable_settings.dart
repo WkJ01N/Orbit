@@ -177,6 +177,8 @@ class PortableSettings {
       'showEmptyDays': scheduleDisplay.showEmptyDays,
       'showUpcomingCourseDate': scheduleDisplay.showUpcomingCourseDate,
       'upcomingDateDisplay': scheduleDisplay.upcomingDateDisplay.name,
+      'upcomingPullRefreshAction':
+          scheduleDisplay.upcomingPullRefreshAction.name,
       'backToTopPosition': scheduleDisplay.backToTopPosition.name,
       'verticalScalePercent':
           ScheduleDisplaySettings.normalizeVerticalScalePercent(
@@ -302,6 +304,10 @@ class PortableSettings {
         upcomingDateDisplay: UpcomingDateDisplay.values.firstWhere(
           (value) => value.name == display['upcomingDateDisplay'],
           orElse: () => UpcomingDateDisplay.dateAndWeekday,
+        ),
+        upcomingPullRefreshAction: UpcomingPullRefreshAction.values.firstWhere(
+          (value) => value.name == display['upcomingPullRefreshAction'],
+          orElse: () => UpcomingPullRefreshAction.ask,
         ),
       ),
       courseColorOverrides: colors.map(

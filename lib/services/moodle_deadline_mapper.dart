@@ -80,13 +80,19 @@ Deadline mapMoodleEventToNewDeadline(
   MoodleDeadlineEvent event, {
   required List<CourseSession> sessions,
   DateTime? completedAt,
+  bool shiftMidnightDeadlines = false,
 }) {
   final course = matchMoodleCourse(event, sessions);
+  final localDueAt = event.dueAt.toLocal();
+  final dueAt =
+      shiftMidnightDeadlines && localDueAt.hour == 0 && localDueAt.minute == 0
+      ? localDueAt.subtract(const Duration(minutes: 1))
+      : event.dueAt;
   return Deadline(
     id: moodleDeadlineId(event.eventId),
     subject: course.subject,
     title: event.title,
-    dueAt: event.dueAt,
+    dueAt: dueAt,
     leadMinutes: kDefaultMoodleDeadlineLeadMinutes,
     courseKey: course.courseKey,
     completedAt: completedAt,

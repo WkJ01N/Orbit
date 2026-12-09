@@ -52,11 +52,19 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
   List<CourseSession>? _lastSessions;
   List<Deadline> _lastDeadlines = [];
   Future<void>? _refreshing;
-  bool _syncingMoodle = false;
+  Future<void>? _pullRefreshing;
   Timer? _entryRefresh;
   List<CourseSession>? _groupSource;
   List<_SessionGroup> _groups = const [];
   DateTime? _groupDay;
+
+  @override
+  void initState() {
+    super.initState();
+    // Resolve credentials ahead of the first pull so the local refresh does
+    // not need to wait on secure storage.
+    ref.read(wemustSyncProvider);
+  }
 
   @override
   void dispose() {
@@ -77,6 +85,74 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
 
   Future<void> _refresh() =>
       _refreshing ??= _refreshData().whenComplete(() => _refreshing = null);
+
+  Future<void> _pullRefresh() => _pullRefreshing ??= _refreshFromGesture()
+      .whenComplete(() => _pullRefreshing = null);
+
+  Future<void> _refreshFromGesture() async {
+    await _refresh();
+    if (!mounted) return;
+    var action = ref
+        .read(scheduleDisplaySettingsProvider)
+        .upcomingPullRefreshAction;
+    if (action == UpcomingPullRefreshAction.refreshOnly) return;
+
+    final sync = ref.read(wemustSyncProvider).valueOrNull;
+    if (sync == null || !sync.isSignedIn || !sync.settings.moodleSyncEnabled) {
+      return;
+    }
+    if (action == UpcomingPullRefreshAction.ask) {
+      final l10n = AppLocalizations.of(context)!;
+      final selected = await showDialog<UpcomingPullRefreshAction>(
+        context: context,
+        animationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
+        builder: (context) => SimpleDialog(
+          title: Text(l10n.upcomingPullRefreshTitle),
+          children: [
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(context, UpcomingPullRefreshAction.refreshOnly),
+              child: Text(l10n.upcomingPullRefreshOnly),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(
+                context,
+                UpcomingPullRefreshAction.refreshAndSync,
+              ),
+              child: Text(l10n.upcomingPullRefreshAndSync),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || selected == null) return;
+      action = selected;
+      var saved = true;
+      try {
+        await ref
+            .read(scheduleDisplaySettingsProvider.notifier)
+            .setUpcomingPullRefreshAction(action);
+      } catch (_) {
+        saved = false;
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showAppSnackBar(
+        SnackBar(
+          content: Text(
+            saved
+                ? l10n.upcomingPullRefreshSaved
+                : l10n.upcomingPullRefreshSaveFailed,
+          ),
+        ),
+        isError: !saved,
+      );
+    }
+    if (action == UpcomingPullRefreshAction.refreshAndSync) {
+      await _syncMoodle();
+    }
+  }
+
   Future<void> _refreshData() async {
     try {
       await Future.wait([
@@ -98,8 +174,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
 
   Future<void> _syncMoodle() async {
     final before = ref.read(wemustSyncProvider).valueOrNull;
-    if (_syncingMoodle ||
-        before == null ||
+    if (before == null ||
         !before.isSignedIn ||
         !before.settings.moodleSyncEnabled ||
         before.isSyncing ||
@@ -107,7 +182,6 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
       return;
     }
 
-    setState(() => _syncingMoodle = true);
     WemustAuthErrorCode? errorCode;
     try {
       await ref.read(wemustSyncProvider.notifier).syncMoodleOnly(manual: true);
@@ -115,14 +189,14 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
       errorCode = error.code;
     } catch (_) {
       errorCode = WemustAuthErrorCode.unexpectedResponse;
-    } finally {
-      if (mounted) setState(() => _syncingMoodle = false);
     }
     if (!mounted) return;
 
     final after = ref.read(wemustSyncProvider).valueOrNull;
     final failure = after?.moodleLastError;
-    if (failure != null && !identical(failure, before.moodleLastError)) {
+    if (failure != null &&
+        after?.moodleLastErrorWasManual == true &&
+        !identical(failure, before.moodleLastError)) {
       errorCode = failure.code;
     }
     final summary = after?.settings.moodleLastSummary;
@@ -131,6 +205,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     if (errorCode != null) {
       message = moodleSyncErrorMessage(l10n, errorCode);
     } else if (summary != null &&
+        summary.hasChanges &&
         !identical(summary, before.settings.moodleLastSummary)) {
       // The notifier refreshes deadlinesProvider before completing the sync.
       message = moodleSyncResultMessage(l10n, summary);
@@ -160,18 +235,11 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     final l10n = AppLocalizations.of(context)!;
     final upcomingAsync = ref.watch(upcomingSessionsProvider);
     final ddlAsync = ref.watch(deadlinesProvider);
-    final moodleBusy = ref.watch(
-      wemustSyncProvider.select((value) {
-        final sync = value.valueOrNull;
-        if (sync == null ||
-            !sync.isSignedIn ||
-            !sync.settings.moodleSyncEnabled) {
-          return null;
-        }
-        return sync.isSyncing || sync.isMoodleSyncing;
-      }),
+    final backToTopPosition = ref.watch(
+      scheduleDisplaySettingsProvider.select(
+        (value) => value.backToTopPosition,
+      ),
     );
-    final syncingMoodle = _syncingMoodle || moodleBusy == true;
     const actionWidth = 48.0;
     if (ddlAsync.hasValue && !ddlAsync.hasError) {
       _lastDeadlines = ddlAsync.value!;
@@ -183,7 +251,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     Widget list(List<CourseSession> sessions) {
       if (sessions.isEmpty && deadlines.isEmpty) {
         return RefreshIndicator(
-          onRefresh: _refresh,
+          onRefresh: _pullRefresh,
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: const [
@@ -193,7 +261,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
         );
       }
       return _UpcomingList(
-        position: ref.watch(scheduleDisplaySettingsProvider).backToTopPosition,
+        position: backToTopPosition,
         active:
             widget.showBackButton ||
             ref.watch(appNavIndexProvider) == AppTab.upcoming.index,
@@ -201,6 +269,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
         deadlines: deadlines,
         clock: ref.watch(currentTimeClockProvider),
         onRefresh: _refresh,
+        onPullRefresh: _pullRefresh,
       );
     }
 
@@ -209,7 +278,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
         child: AppBar(
           centerTitle: true,
           titleSpacing: 4,
-          leadingWidth: moodleBusy == null ? actionWidth : actionWidth * 2,
+          leadingWidth: actionWidth,
           leading: Align(
             alignment: AlignmentDirectional.centerStart,
             child: SizedBox(
@@ -235,29 +304,6 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
             ),
           ),
           actions: [
-            if (moodleBusy != null)
-              PageModule(
-                child: IconButton(
-                  key: const Key('upcoming-moodle-sync'),
-                  tooltip: syncingMoodle
-                      ? l10n.moodleSyncInProgress
-                      : l10n.moodleSyncTitle,
-                  icon: syncingMoodle
-                      ? ExcludeSemantics(
-                          child: SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              value: MediaQuery.disableAnimationsOf(context)
-                                  ? .7
-                                  : null,
-                            ),
-                          ),
-                        )
-                      : const Icon(Icons.cloud_sync_outlined),
-                  onPressed: syncingMoodle ? null : _syncMoodle,
-                ),
-              ),
             PageModule(
               child: IconButton(
                 key: const Key('upcoming-search'),
@@ -409,14 +455,29 @@ class _CompletedDeadlineGroup extends _FlatItem {
 // Lazy agenda with a per-minute time refresh
 // ---------------------------------------------------------------------------
 
-const _deadlineCollapseDuration = Duration(milliseconds: 220);
+const _deadlineCollapseDuration = Duration(milliseconds: 260);
+const _deadlineArrivalDuration = Duration(milliseconds: 180);
+
+enum _DeadlineMotionPhase { ticking, collapsing, restoring, arriving }
 
 class _DeadlineCompletionMotion {
-  _DeadlineCompletionMotion(this.completed);
+  _DeadlineCompletionMotion(this.clock);
 
-  final bool completed;
-  Timer? timer;
-  bool collapsing = false;
+  final AnimationController clock;
+  _DeadlineMotionPhase phase = _DeadlineMotionPhase.ticking;
+
+  bool get showsCheckPreview =>
+      phase == _DeadlineMotionPhase.ticking ||
+      phase == _DeadlineMotionPhase.collapsing;
+
+  Animation<double> get visibility => switch (phase) {
+    _DeadlineMotionPhase.ticking => kAlwaysCompleteAnimation,
+    _DeadlineMotionPhase.collapsing || _DeadlineMotionPhase.restoring =>
+      ReverseAnimation(clock.drive(CurveTween(curve: Curves.easeInOutCubic))),
+    _DeadlineMotionPhase.arriving => clock.drive(
+      CurveTween(curve: Curves.easeOutCubic),
+    ),
+  };
 }
 
 class _UpcomingList extends StatefulWidget {
@@ -427,8 +488,10 @@ class _UpcomingList extends StatefulWidget {
     required this.deadlines,
     required this.clock,
     required this.onRefresh,
+    required this.onPullRefresh,
   });
   final Future<void> Function() onRefresh;
+  final Future<void> Function() onPullRefresh;
 
   final BackToTopPosition position;
   final bool active;
@@ -441,7 +504,7 @@ class _UpcomingList extends StatefulWidget {
 }
 
 class _UpcomingListState extends State<_UpcomingList>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   Timer? _timer;
   bool _foreground = true;
   late DateTime _now;
@@ -454,44 +517,79 @@ class _UpcomingListState extends State<_UpcomingList>
   List<_FlatItem> _deadlineItems = const [];
   bool _completedExpanded = false;
   final _completionMotions = <String, _DeadlineCompletionMotion>{};
+  List<Deadline>? _lockedDeadlineOrder;
 
-  void _rememberDeadlineCompletion(String id, bool completed) {
-    _completionMotions[id] = _DeadlineCompletionMotion(completed);
-  }
-
-  void _finishDeadlineFeedback(String id) {
+  Future<void> _animateDeadlineCompletion(
+    Deadline deadline,
+    Future<Deadline?> save,
+  ) async {
+    final id = deadline.id;
+    final clock = AnimationController(
+      vsync: this,
+      duration: deadlineCompletionFeedbackDuration,
+    );
+    final motion = _DeadlineCompletionMotion(clock);
     setState(() {
-      _completionMotions.remove(id);
+      _lockedDeadlineOrder ??= List.of(widget.deadlines);
+      _completionMotions[id] = motion;
       _flatDeadlines = null;
     });
-  }
 
-  void _holdDeadlineFeedback(String id, _DeadlineCompletionMotion motion) {
-    if (!motion.completed) {
-      motion.timer = Timer(
-        const Duration(milliseconds: 220),
-        () => _finishDeadlineFeedback(id),
-      );
-      return;
-    }
-    motion.timer = Timer(const Duration(milliseconds: 240), () {
-      setState(() => motion.collapsing = true);
-      // Start the second timer after AnimatedSize has received its new target.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _completionMotions[id] != motion) return;
-        motion.timer = Timer(
-          _deadlineCollapseDuration,
-          () => _finishDeadlineFeedback(id),
-        );
+    try {
+      Deadline? saved;
+      var saveFinished = false;
+      final persistence = save.then<void>((value) {
+        saved = value;
+        saveFinished = true;
       });
-    });
+      await clock.forward().orCancel;
+      if (!mounted ||
+          _completionMotions[id] != motion ||
+          (saveFinished && saved == null)) {
+        return;
+      }
+
+      setState(() => motion.phase = _DeadlineMotionPhase.collapsing);
+      clock.duration = _deadlineCollapseDuration;
+      await clock.forward(from: 0).orCancel;
+      await persistence;
+      if (!mounted || _completionMotions[id] != motion) return;
+      final updated = saved;
+      if (updated == null) {
+        setState(() => motion.phase = _DeadlineMotionPhase.restoring);
+        await clock.reverse().orCancel;
+        return;
+      }
+
+      setState(() {
+        motion.phase = _DeadlineMotionPhase.arriving;
+        final locked = _lockedDeadlineOrder!;
+        final index = locked.indexWhere((value) => value.id == id);
+        locked[index] = updated;
+        _flatDeadlines = null;
+      });
+      clock.duration = _deadlineArrivalDuration;
+      await clock.forward(from: 0).orCancel;
+    } on TickerCanceled {
+      // Changing the motion preference or closing the page settles the list.
+    } finally {
+      if (mounted && _completionMotions[id] == motion) {
+        clock.dispose();
+        setState(() {
+          _completionMotions.remove(id);
+          if (_completionMotions.isEmpty) _lockedDeadlineOrder = null;
+          _flatDeadlines = null;
+        });
+      }
+    }
   }
 
   void _clearDeadlineCompletionMotions() {
     for (final motion in _completionMotions.values) {
-      motion.timer?.cancel();
+      motion.clock.dispose();
     }
     _completionMotions.clear();
+    _lockedDeadlineOrder = null;
     _flatDeadlines = null;
   }
 
@@ -537,20 +635,6 @@ class _UpcomingListState extends State<_UpcomingList>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.clock != widget.clock) _now = widget.clock();
     if (oldWidget.active != widget.active) _syncTimer();
-    if (_completionMotions.isNotEmpty &&
-        !identical(oldWidget.deadlines, widget.deadlines)) {
-      final deadlines = {for (final ddl in widget.deadlines) ddl.id: ddl};
-      _completionMotions.removeWhere((id, motion) {
-        final deadline = deadlines[id];
-        if (deadline?.completed == motion.completed) {
-          if (motion.timer == null) _holdDeadlineFeedback(id, motion);
-          return false;
-        }
-        if (deadline != null && motion.timer == null) return false;
-        motion.timer?.cancel();
-        return true;
-      });
-    }
   }
 
   @override
@@ -631,15 +715,14 @@ class _UpcomingListState extends State<_UpcomingList>
     }
     if (deadlineChanged) {
       final items = <_FlatItem>[];
-      if (widget.deadlines.isNotEmpty) {
+      // Refreshes may move a saved deadline elsewhere in the database's
+      // ordering. Keep the rows in their pre-tap positions until they settle.
+      final deadlines = _lockedDeadlineOrder ?? widget.deadlines;
+      if (deadlines.isNotEmpty) {
         items.add(_HeaderItem(DeadlineText.of(context).ddl));
         final completed = <Deadline>[];
-        for (final deadline in widget.deadlines) {
-          final motion = _completionMotions[deadline.id];
-          final inCompletedGroup = motion == null
-              ? deadline.completed
-              : !motion.completed;
-          if (inCompletedGroup) {
+        for (final deadline in deadlines) {
+          if (deadline.completed) {
             completed.add(deadline);
           } else {
             items.add(_DeadlineItem(deadline));
@@ -669,7 +752,7 @@ class _UpcomingListState extends State<_UpcomingList>
     return UpcomingScrollToTop(
       position: widget.position,
       active: widget.active,
-      onRefresh: widget.onRefresh,
+      onRefresh: widget.onPullRefresh,
       sliver: SliverList.builder(
         itemCount: items.length,
         findChildIndexCallback: (key) => _itemIndexes[key],
@@ -694,17 +777,18 @@ class _UpcomingListState extends State<_UpcomingList>
               key: item.key,
               deadline: deadline,
               now: _now,
-              onCompletionSaved: (completed) =>
-                  _rememberDeadlineCompletion(deadline.id, completed),
-              completionLocked: deadline.completed,
-              collapsing: _completionMotions[deadline.id]?.collapsing ?? false,
+              motion: _completionMotions[deadline.id],
+              onCompletionStarted: (save) =>
+                  unawaited(_animateDeadlineCompletion(deadline, save)),
             ),
             _CompletedDeadlineGroup(:final deadlines) => _CompletedDeadlines(
               key: item.key,
               deadlines: deadlines,
               now: _now,
               expanded: _completedExpanded,
-              onCompletionSaved: _rememberDeadlineCompletion,
+              completionMotions: _completionMotions,
+              onCompletionStarted: (deadline, save) =>
+                  unawaited(_animateDeadlineCompletion(deadline, save)),
               onToggle: () =>
                   setState(() => _completedExpanded = !_completedExpanded),
             ),
@@ -722,14 +806,17 @@ class _CompletedDeadlines extends StatelessWidget {
     required this.now,
     required this.expanded,
     required this.onToggle,
-    required this.onCompletionSaved,
+    required this.completionMotions,
+    required this.onCompletionStarted,
   });
 
   final List<Deadline> deadlines;
   final DateTime now;
   final bool expanded;
   final VoidCallback onToggle;
-  final void Function(String id, bool completed) onCompletionSaved;
+  final Map<String, _DeadlineCompletionMotion> completionMotions;
+  final void Function(Deadline deadline, Future<Deadline?> save)
+  onCompletionStarted;
 
   @override
   Widget build(BuildContext context) {
@@ -737,6 +824,17 @@ class _CompletedDeadlines extends StatelessWidget {
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 200);
+    final onlyMotion = deadlines.length == 1
+        ? completionMotions[deadlines.single.id]
+        : null;
+    final headerVisibility = onlyMotion?.visibility ?? kAlwaysCompleteAnimation;
+    final count = Text(
+      DeadlineText.of(context).completedCount(deadlines.length),
+      key: ValueKey(deadlines.length),
+      style: theme.textTheme.titleSmall?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
     final body = expanded
         ? Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -747,9 +845,9 @@ class _CompletedDeadlines extends StatelessWidget {
                     key: ValueKey('upcoming-deadline-${deadline.id}'),
                     deadline: deadline,
                     now: now,
-                    completionLocked: !deadline.completed,
-                    onCompletionSaved: (completed) =>
-                        onCompletionSaved(deadline.id, completed),
+                    motion: completionMotions[deadline.id],
+                    onCompletionStarted: (save) =>
+                        onCompletionStarted(deadline, save),
                   ),
               ],
             ),
@@ -757,24 +855,37 @@ class _CompletedDeadlines extends StatelessWidget {
         : const SizedBox.shrink();
     return Column(
       children: [
-        Semantics(
-          expanded: expanded,
-          child: ListTile(
-            key: const Key('upcoming-completed-deadlines'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            title: Text(
-              DeadlineText.of(context).completedCount(deadlines.length),
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+        SizeTransition(
+          sizeFactor: headerVisibility,
+          alignment: Alignment.topCenter,
+          child: FadeTransition(
+            opacity: headerVisibility,
+            child: Semantics(
+              expanded: expanded,
+              child: ListTile(
+                key: const Key('upcoming-completed-deadlines'),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                title: AnimatedSwitcher(
+                  duration: duration,
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: AlignmentDirectional.centerStart,
+                    children: [
+                      for (final child in previous)
+                        ExcludeSemantics(child: child),
+                      ?current,
+                    ],
+                  ),
+                  child: count,
+                ),
+                trailing: AnimatedRotation(
+                  turns: expanded ? .5 : 0,
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  child: const Icon(Icons.keyboard_arrow_down_rounded),
+                ),
+                onTap: onToggle,
               ),
             ),
-            trailing: AnimatedRotation(
-              turns: expanded ? .5 : 0,
-              duration: duration,
-              curve: Curves.easeOutCubic,
-              child: const Icon(Icons.keyboard_arrow_down_rounded),
-            ),
-            onTap: onToggle,
           ),
         ),
         if (duration == Duration.zero)
@@ -834,16 +945,14 @@ class _UpcomingDeadlineCard extends ConsumerWidget {
     super.key,
     required this.deadline,
     required this.now,
-    this.completionLocked = false,
-    this.collapsing,
-    this.onCompletionSaved,
+    this.motion,
+    required this.onCompletionStarted,
   });
 
   final Deadline deadline;
   final DateTime now;
-  final bool completionLocked;
-  final bool? collapsing;
-  final ValueChanged<bool>? onCompletionSaved;
+  final _DeadlineCompletionMotion? motion;
+  final ValueChanged<Future<Deadline?>> onCompletionStarted;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -855,27 +964,22 @@ class _UpcomingDeadlineCard extends ConsumerWidget {
       deadline: deadline,
       now: now,
       courseAccent: course == null ? null : _courseAccent(context, ref, course),
-      completionLocked: completionLocked,
-      onCompletionSaved: onCompletionSaved,
+      completionLocked: motion != null,
+      completionPreview: motion?.showsCheckPreview == true
+          ? !deadline.completed
+          : null,
+      onCompletionStarted: onCompletionStarted,
     );
-    final collapsing = this.collapsing;
-    if (collapsing == null || MediaQuery.disableAnimationsOf(context)) {
-      return card;
-    }
-    return ClipRect(
-      child: AnimatedSize(
-        alignment: Alignment.topCenter,
-        duration: _deadlineCollapseDuration,
-        curve: Curves.easeOutCubic,
-        child: Align(
+    final visibility = motion?.visibility ?? kAlwaysCompleteAnimation;
+    return SizeTransition(
+      sizeFactor: visibility,
+      alignment: Alignment.topCenter,
+      child: FadeTransition(
+        opacity: visibility,
+        child: ScaleTransition(
           alignment: Alignment.topCenter,
-          heightFactor: collapsing ? 0 : 1,
-          child: AnimatedOpacity(
-            opacity: collapsing ? 0 : 1,
-            duration: _deadlineCollapseDuration,
-            curve: Curves.easeOutCubic,
-            child: card,
-          ),
+          scale: visibility.drive(Tween(begin: .96, end: 1.0)),
+          child: card,
         ),
       ),
     );
