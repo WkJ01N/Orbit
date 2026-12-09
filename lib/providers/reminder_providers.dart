@@ -419,6 +419,25 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
     return _rescheduleReminders();
   }
 
+  Future<void> reloadAfterSync() async {
+    final service = ref.read(settingsServiceProvider);
+    while (!_disposed) {
+      final writes = _saveQueue;
+      await writes.catchError((Object _) {});
+      if (_disposed) return;
+      final settings = await service.load();
+      if (_disposed) return;
+      // An edit made during this read still has to reach storage before the
+      // reload can replace the optimistic state.
+      if (!identical(writes, _saveQueue)) continue;
+      _latestSelection = settings;
+      state = AsyncData(settings);
+      ref.read(reminderConfigurationRevisionProvider.notifier).state++;
+      await resyncReminders();
+      return;
+    }
+  }
+
   void scheduleResync() {
     _deferredResync?.cancel();
     _deferredResync = Timer(const Duration(milliseconds: 250), () {

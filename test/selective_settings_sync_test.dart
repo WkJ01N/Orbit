@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,32 +10,32 @@ import 'package:orbit/models/custom_reminder_rule.dart';
 import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/models/sync_content.dart';
 import 'package:orbit/services/account_sync_service.dart';
-import 'package:orbit/services/orbit_api_client.dart';
 import 'package:orbit/services/schedule_sync_coordinator.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/settings_sync_codec.dart';
 import 'package:orbit/services/sync_scope_service.dart';
 
-class _Api extends OrbitApiClient {
-  _Api() : super(environment: 'test');
+class _PolicyStore {
   SyncScopePolicy policy = const SyncScopePolicy();
   bool fail = false;
-  @override
-  Future<Map<String, dynamic>> syncPolicy({Map<String, dynamic>? body}) async {
+
+  Future<SyncScopePolicy> load() async {
     if (fail) throw const SocketException('offline');
-    if (body != null) {
-      final requested = SyncScopePolicy.fromJson(body);
-      if (requested.revision != policy.revision) {
-        throw StateError('policy conflict');
-      }
-      policy = SyncScopePolicy(
-        mode: requested.mode,
-        selection: requested.selection,
-        revision: policy.revision + 1,
-      );
-    }
-    return policy.toJson();
+    return policy;
   }
+
+  Future<SyncScopePolicy> save(SyncScopePolicy requested) async {
+    if (fail) throw const SocketException('offline');
+    return policy = SyncScopePolicy(
+      mode: requested.mode,
+      selection: requested.selection,
+      revision: policy.revision + 1,
+    );
+  }
+
+  SyncScopeService scope(SettingsService settings, {String device = 'u'}) =>
+      SyncScopeService(settings, loadPolicy: load, savePolicy: save)
+        ..accountUid = device;
 }
 
 class _Backend implements SyncBackend {
@@ -91,7 +92,6 @@ void main() {
       await db.setSyncCursor(account.uid, 10);
 
       final settings = SettingsService();
-      await settings.saveLocalJson('sync_exams_v1_u', {'applied': true});
       await settings.saveCourseIconOverrides({'LOCAL': 'palette'});
       final legacy = SettingsSyncCodec.groups(
         await settings.exportPortableSettings(),
@@ -147,9 +147,9 @@ void main() {
   test(
     'default categories keep strong reminders local and mode changes require an online save',
     () async {
-      final api = _Api();
+      final policies = _PolicyStore();
       final settings = SettingsService();
-      final scope = SyncScopeService(settings, api)..accountUid = 'u';
+      final scope = policies.scope(settings);
       expect((await scope.selection()).enabled, SyncSelection.defaults.enabled);
       final original = SyncSelection.defaults.toggle(
         SyncCategory.appearance,
@@ -160,7 +160,7 @@ void main() {
       await scope.saveSelection(original.toggle(SyncCategory.strong, true));
       await scope.setMode(SyncScopeMode.perDevice);
       expect((await scope.selection()).enabled, original.enabled);
-      api.fail = true;
+      policies.fail = true;
       await expectLater(
         scope.setMode(SyncScopeMode.shared),
         throwsA(isA<SocketException>()),
@@ -168,6 +168,56 @@ void main() {
       expect((await scope.cachedPolicy()).mode, SyncScopeMode.perDevice);
     },
   );
+  test(
+    'shared selection propagates and each device keeps its own choice',
+    () async {
+      final policies = _PolicyStore();
+      final settings = SettingsService();
+      final first = policies.scope(settings, device: 'first');
+      final second = policies.scope(settings, device: 'second');
+      final firstChoice = SyncSelection.defaults.toggle(
+        SyncCategory.colors,
+        true,
+      );
+      final secondChoice = SyncSelection.defaults.toggle(
+        SyncCategory.reminders,
+        true,
+      );
+      await first.saveSelection(firstChoice);
+      await second.saveSelection(secondChoice);
+
+      await first.setMode(SyncScopeMode.shared);
+      await second.refresh();
+      expect((await second.selection()).enabled, firstChoice.enabled);
+
+      await first.setMode(SyncScopeMode.perDevice);
+      await second.refresh();
+      expect((await first.selection()).enabled, firstChoice.enabled);
+      expect((await second.selection()).enabled, secondChoice.enabled);
+    },
+  );
+
+  test('a pending refresh saves to its original account', () async {
+    final settings = SettingsService();
+    final pending = Completer<SyncScopePolicy>();
+    final scope = SyncScopeService(
+      settings,
+      loadPolicy: () => pending.future,
+      savePolicy: (policy) async => policy,
+    )..accountUid = 'first';
+
+    final refresh = scope.refresh();
+    scope.accountUid = 'second';
+    pending.complete(
+      const SyncScopePolicy(mode: SyncScopeMode.shared, revision: 1),
+    );
+    await refresh;
+
+    expect((await scope.cachedPolicy()).mode, SyncScopeMode.perDevice);
+    expect(await settings.loadLocalJson('sync_scope_second'), isEmpty);
+    scope.accountUid = 'first';
+    expect((await scope.cachedPolicy()).mode, SyncScopeMode.shared);
+  });
   test(
     'normal rules cannot overwrite local strong flags, overrides, timings or audio paths',
     () async {
@@ -236,8 +286,7 @@ void main() {
       const account = SyncAccount(uid: 'u', email: 'u@test');
       await db.setActiveSyncAccount(account);
       final settings = SettingsService();
-      final api = _Api();
-      final scope = SyncScopeService(settings, api)..accountUid = 'u';
+      final scope = _PolicyStore().scope(settings);
       final backend = _Backend();
       final coordinator = ScheduleSyncCoordinator(
         database: db,
@@ -312,7 +361,7 @@ void main() {
       const account = SyncAccount(uid: 'u', email: 'u@test');
       await db.setActiveSyncAccount(account);
       final settings = SettingsService();
-      final scope = SyncScopeService(settings, _Api())..accountUid = 'u';
+      final scope = _PolicyStore().scope(settings);
       final backend = _Backend();
       final coordinator = ScheduleSyncCoordinator(
         database: db,

@@ -23,11 +23,6 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter analyze
       - run: flutter test
-      - name: Cloud function tests
-        working-directory: cloudbase/functions/orbit-api
-        run: |
-          npm ci
-          npm test
       # Fail in the first job, not after five builds, when a tag has no notes.
       - name: Release notes exist
         run: test -f "docs/releases/${GITHUB_REF_NAME}.md"
@@ -96,7 +91,7 @@ jobs:
           printf 'storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$ANDROID_STORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" \
             > android/key.properties
-      - run: flutter build apk --release --dart-define=ORBIT_CLOUDBASE_ENV=orbit-sync-beta-d6fjsl9220203313 --dart-define=ORBIT_CLOUDBASE_REGION=ap-shanghai --dart-define=ORBIT_API_BASE_URL=https://orbit-sync-beta-d6fjsl9220203313-1302156756.ap-shanghai.app.tcloudbase.com/orbit
+      - run: flutter build apk --release
       - run: cp build/app/outputs/flutter-apk/app-release.apk orbit-${{ github.ref_name }}-android.apk
       # Build each target independently: --split-per-abi adds versionCode offsets
       # intended for Play multi-APK tracks and prevents fallback to universal APKs.
@@ -105,7 +100,7 @@ jobs:
           for entry in arm64-v8a:android-arm64 armeabi-v7a:android-arm x86_64:android-x64; do
             abi="${entry%%:*}"
             target="${entry#*:}"
-            flutter build apk --release --target-platform "$target" --dart-define=ORBIT_CLOUDBASE_ENV=orbit-sync-beta-d6fjsl9220203313 --dart-define=ORBIT_CLOUDBASE_REGION=ap-shanghai --dart-define=ORBIT_API_BASE_URL=https://orbit-sync-beta-d6fjsl9220203313-1302156756.ap-shanghai.app.tcloudbase.com/orbit
+            flutter build apk --release --target-platform "$target"
             cp build/app/outputs/flutter-apk/app-release.apk "orbit-${{ github.ref_name }}-$abi.apk"
           done
       - name: Verify Android version codes
@@ -145,7 +140,7 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build windows --release --dart-define=ORBIT_CLOUDBASE_ENV=orbit-sync-beta-d6fjsl9220203313 --dart-define=ORBIT_CLOUDBASE_REGION=ap-shanghai --dart-define=ORBIT_API_BASE_URL=https://orbit-sync-beta-d6fjsl9220203313-1302156756.ap-shanghai.app.tcloudbase.com/orbit
+      - run: flutter build windows --release
       - name: Package Windows build
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath orbit-${{ github.ref_name }}-windows-x64.zip

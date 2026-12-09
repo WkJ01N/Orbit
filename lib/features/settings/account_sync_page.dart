@@ -1,50 +1,30 @@
-import 'package:orbit/core/widgets/app_snack_bar.dart';
-import 'package:orbit/core/motion/page_module.dart';
-import 'package:orbit/core/background/background_scope.dart';
-import 'package:orbit/providers/database_providers.dart';
-import 'package:orbit/data/database/app_database.dart';
-import 'package:orbit/models/statistics_text.dart';
-import 'package:orbit/providers/reminder_providers.dart';
-import 'package:orbit/features/settings/sync_content_page.dart';
-import 'package:orbit/features/settings/privacy_policy_page.dart';
-import 'package:orbit/models/sync_update_text.dart';
 import 'dart:async';
-import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:orbit/features/settings/avatar_crop_dialog.dart';
+import 'package:orbit/core/background/background_scope.dart';
+import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/data/database/app_database.dart';
+import 'package:orbit/features/settings/privacy_policy_page.dart';
+import 'package:orbit/features/settings/sync_content_page.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
+import 'package:orbit/models/statistics_text.dart';
+import 'package:orbit/models/sync_update_text.dart';
+import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
-import 'package:orbit/services/account_sync_service.dart';
+import 'package:orbit/providers/database_providers.dart';
+import 'package:orbit/providers/reminder_providers.dart';
+import 'package:orbit/services/webdav_client.dart';
 
-class AccountSyncPage extends ConsumerStatefulWidget {
+class AccountSyncPage extends ConsumerWidget {
   const AccountSyncPage({super.key});
 
   @override
-  ConsumerState<AccountSyncPage> createState() => _AccountSyncPageState();
-}
-
-class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
-  String? _refreshedUid;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final text = _SyncText.of(context);
     final state = ref.watch(accountSyncProvider);
-    final account = state.value?.account;
-    if (account == null) _refreshedUid = null;
-    if (account != null && _refreshedUid != account.uid) {
-      _refreshedUid = account.uid;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          unawaited(ref.read(accountSyncProvider.notifier).refreshProfile());
-        }
-      });
-    }
     return BackgroundScaffold(
       appBar: AppBar(title: PageModule(child: Text(text.title))),
       body: state.when(
@@ -55,95 +35,54 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
         ),
         data: (status) => status.signedIn
             ? _SignedInBody(status: status)
-            : _SignedOutBody(
-                configured: ref.read(accountSyncProvider.notifier).configured,
+            : ListView(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                children: [
+                  PageModule(
+                    child: FilledButton.icon(
+                      onPressed: () => _connect(context, ref),
+                      icon: const Icon(Icons.cloud_sync_outlined),
+                      label: Text(text.connect),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const _PrivacyLink(),
+                ],
               ),
       ),
     );
   }
+
+  Future<void> _connect(BuildContext context, WidgetRef ref) async {
+    try {
+      final preview = await showDialog<InitialSyncPreview>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const _WebDavConnectionDialog(),
+      );
+      if (preview != null && context.mounted) {
+        await _showMergePreview(context, ref, preview);
+      }
+    } catch (error) {
+      if (context.mounted) _showSyncError(context, error);
+    }
+  }
 }
 
-class _SignedOutBody extends ConsumerWidget {
-  const _SignedOutBody({required this.configured});
-
-  final bool configured;
+class _PrivacyLink extends StatelessWidget {
+  const _PrivacyLink();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final text = _SyncText.of(context);
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 24),
-      children: [
-        Icon(
-          configured ? Icons.cloud_sync_outlined : Icons.cloud_off_outlined,
-          size: 64,
-          color: Theme.of(context).colorScheme.primary,
-        ),
-        const SizedBox(height: 20),
-        PageModule(
-          child: Text(
-            configured ? text.optionalIntro : text.notAvailable,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-        ),
-        const SizedBox(height: 12),
-        PageModule(
-          child: Text(
-            text.offlineWorks,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-        ),
-        const SizedBox(height: 32),
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                PageModule(
-                  child: FilledButton(
-                    onPressed: configured
-                        ? () => _showAuth(context, ref, register: false)
-                        : null,
-                    child: _buttonText(text.signIn),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                PageModule(
-                  child: OutlinedButton(
-                    onPressed: configured
-                        ? () => _showAuth(context, ref, register: true)
-                        : null,
-                    child: _buttonText(text.register),
-                  ),
-                ),
-                PageModule(
-                  child: TextButton(
-                    onPressed: configured
-                        ? () => _showReset(context, ref)
-                        : null,
-                    child: _buttonText(text.forgotPassword),
-                  ),
-                ),
-                PageModule(
-                  child: TextButton(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const PrivacyPolicyPage(),
-                      ),
-                    ),
-                    child: _buttonText(text.privacy),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => PageModule(
+    child: ListTile(
+      leading: const Icon(Icons.privacy_tip_outlined),
+      title: Text(_SyncText.of(context).privacy),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const PrivacyPolicyPage()),
+      ),
+    ),
+  );
 }
 
 class _SignedInBody extends ConsumerWidget {
@@ -154,25 +93,16 @@ class _SignedInBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final text = _SyncText.of(context);
+    final account = status.account!;
     final syncing = status.phase == SyncPhase.syncing;
+    final needsMerge = status.phase == SyncPhase.needsInitialMerge;
     return ListView(
       children: [
         PageModule(
           child: ListTile(
-            leading: _AccountAvatar(account: status.account!, radius: 24),
-            title: Text(status.account!.username ?? status.account!.email),
-            subtitle: Text(
-              status.account!.username == null
-                  ? text.accountReady
-                  : status.account!.email,
-            ),
-            trailing: const Icon(Icons.edit_outlined),
-            onTap: () async {
-              await ref.read(accountSyncProvider.notifier).refreshProfile();
-              if (!context.mounted) return;
-              final account = ref.read(accountSyncProvider).value?.account;
-              if (account != null) await _showProfileEditor(context, account);
-            },
+            leading: const Icon(Icons.dns_outlined),
+            title: Text(account.username ?? 'WebDAV'),
+            subtitle: Text(account.email),
           ),
         ),
         const Divider(),
@@ -192,9 +122,9 @@ class _SignedInBody extends ConsumerWidget {
             ),
             trailing: IconButton(
               tooltip: text.syncNow,
-              onPressed: syncing
+              onPressed: syncing || needsMerge
                   ? null
-                  : () => ref.read(accountSyncProvider.notifier).syncNow(),
+                  : () => _synchronize(context, ref),
               icon: const Icon(Icons.refresh),
             ),
           ),
@@ -223,7 +153,7 @@ class _SignedInBody extends ConsumerWidget {
               ),
             ),
           ),
-        if (status.phase == SyncPhase.needsInitialMerge)
+        if (needsMerge)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: PageModule(
@@ -240,10 +170,15 @@ class _SignedInBody extends ConsumerWidget {
             leading: const Icon(Icons.tune),
             title: Text(SyncUpdateText.of(context).content),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const SyncContentPage()),
-            ),
+            enabled: !needsMerge && !syncing,
+            onTap: needsMerge || syncing
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SyncContentPage(),
+                    ),
+                  ),
           ),
         ),
         FutureBuilder<Map<String, dynamic>>(
@@ -259,45 +194,196 @@ class _SignedInBody extends ConsumerWidget {
                 )
               : const SizedBox.shrink(),
         ),
-        FutureBuilder(
-          future: ref.read(syncScopeServiceProvider).pendingCategories(),
-          builder: (context, snapshot) => snapshot.data?.isNotEmpty == true
-              ? PageModule(
-                  child: ListTile(
-                    leading: const Icon(Icons.merge),
-                    title: Text(SyncUpdateText.of(context).preview),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => const SyncContentPage(),
-                      ),
-                    ),
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
         const _AutoSyncSection(),
         const Divider(),
         PageModule(
           child: ListTile(
-            leading: const Icon(Icons.logout),
-            title: Text(text.signOut),
-            subtitle: Text(text.signOutKeepsData),
-            onTap: () => _confirmSignOut(context, ref),
+            leading: const Icon(Icons.link_off),
+            title: Text(text.disconnect),
+            enabled: !syncing,
+            onTap: syncing ? null : () => _confirmDisconnect(context, ref),
           ),
         ),
-        PageModule(
-          child: ListTile(
-            leading: Icon(
-              Icons.person_remove_outlined,
-              color: Theme.of(context).colorScheme.error,
-            ),
-            title: Text(text.deleteAccount),
-            subtitle: Text(text.deleteAccountHint),
-            onTap: () => _confirmDeleteAccount(context, ref),
-          ),
-        ),
+        const _PrivacyLink(),
       ],
+    );
+  }
+
+  Future<void> _synchronize(BuildContext context, WidgetRef ref) async {
+    try {
+      await ref.read(accountSyncProvider.notifier).synchronizeNow();
+    } catch (error) {
+      if (context.mounted) _showSyncError(context, error);
+    }
+  }
+}
+
+class _WebDavConnectionDialog extends ConsumerStatefulWidget {
+  const _WebDavConnectionDialog();
+
+  @override
+  ConsumerState<_WebDavConnectionDialog> createState() =>
+      _WebDavConnectionDialogState();
+}
+
+class _WebDavConnectionDialogState
+    extends ConsumerState<_WebDavConnectionDialog> {
+  final _server = TextEditingController();
+  final _remotePath = TextEditingController(text: '/Orbit');
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  bool _allowInsecureHttp = false;
+  bool _busy = false;
+  bool _connected = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _server.dispose();
+    _remotePath.dispose();
+    _username.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  void _clearResult() {
+    if (_connected || _error != null) {
+      setState(() {
+        _connected = false;
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _submit({required bool connect}) async {
+    if (_busy) return;
+    final creds = WebDavCredentials(
+      config: WebDavConfig(
+        serverUrl: _server.text,
+        remotePath: _remotePath.text,
+        username: _username.text.trim(),
+        allowInsecureHttp: _allowInsecureHttp,
+      ),
+      password: _password.text,
+    );
+    setState(() {
+      _busy = true;
+      _connected = false;
+      _error = null;
+    });
+    try {
+      creds.config.validate();
+      final notifier = ref.read(accountSyncProvider.notifier);
+      if (connect) {
+        final preview = await notifier.connectWebDav(creds);
+        if (mounted) Navigator.of(context).pop(preview);
+      } else {
+        await notifier.testWebDavConnection(creds);
+        if (mounted) setState(() => _connected = true);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = _friendlyError(_SyncText.of(context), error));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = _SyncText.of(context);
+    final colors = Theme.of(context).colorScheme;
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        title: Text(text.connect),
+        scrollable: true,
+        constraints: const BoxConstraints(maxWidth: 468),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 12,
+            children: [
+              TextField(
+                controller: _server,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.next,
+                autocorrect: false,
+                enabled: !_busy,
+                decoration: InputDecoration(
+                  labelText: text.serverUrl,
+                  hintText: 'https://cloud.example/dav/',
+                ),
+                onChanged: (_) => _clearResult(),
+              ),
+              TextField(
+                controller: _remotePath,
+                textInputAction: TextInputAction.next,
+                autocorrect: false,
+                enabled: !_busy,
+                decoration: InputDecoration(labelText: text.remotePath),
+                onChanged: (_) => _clearResult(),
+              ),
+              TextField(
+                controller: _username,
+                textInputAction: TextInputAction.next,
+                autocorrect: false,
+                enabled: !_busy,
+                decoration: InputDecoration(labelText: text.username),
+                onChanged: (_) => _clearResult(),
+              ),
+              TextField(
+                controller: _password,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                enabled: !_busy,
+                decoration: InputDecoration(labelText: text.password),
+                onChanged: (_) => _clearResult(),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(text.allowInsecureHttp),
+                value: _allowInsecureHttp,
+                onChanged: _busy
+                    ? null
+                    : (checked) => setState(() {
+                        _allowInsecureHttp = checked ?? false;
+                        _connected = false;
+                        _error = null;
+                      }),
+              ),
+              if (_busy) const LinearProgressIndicator(),
+              if (_error case final error?)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(error, style: TextStyle(color: colors.error)),
+                ),
+              if (_connected)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(text.connectionSucceeded),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.pop(context),
+            child: Text(text.cancel),
+          ),
+          TextButton(
+            onPressed: _busy ? null : () => _submit(connect: false),
+            child: Text(text.testConnection),
+          ),
+          FilledButton(
+            onPressed: _busy ? null : () => _submit(connect: true),
+            child: Text(text.connectAction),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -328,19 +414,9 @@ class _AutoSyncSection extends ConsumerWidget {
       data: (value) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 12, bottom: 4),
-            child: PageModule(
-              child: Text(
-                text.autoSync,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-          ),
           PageModule(
             child: SwitchListTile(
               title: Text(text.autoSync),
-              subtitle: Text(text.autoSyncHint),
               value: value.enabled,
               onChanged: (enabled) =>
                   _save(ref, value.copyWith(enabled: enabled)),
@@ -523,11 +599,14 @@ class _SyncConflictsPageState extends ConsumerState<SyncConflictsPage> {
   }
 
   Future<void> _resolve(SyncConflict conflict, bool useLocal) async {
-    await ref
-        .read(accountSyncProvider.notifier)
-        .resolveConflict(conflict, useLocal);
-    if (!mounted) return;
-    setState(_reload);
+    try {
+      await ref
+          .read(accountSyncProvider.notifier)
+          .resolveConflict(conflict, useLocal);
+      if (mounted) setState(_reload);
+    } catch (error) {
+      if (mounted) _showSyncError(context, error);
+    }
   }
 }
 
@@ -598,599 +677,6 @@ class _SyncConflictHistoryPageState
                 );
               },
             ),
-    );
-  }
-}
-
-class _AccountAvatar extends ConsumerStatefulWidget {
-  const _AccountAvatar({required this.account, required this.radius});
-
-  final SyncAccount account;
-  final double radius;
-
-  @override
-  ConsumerState<_AccountAvatar> createState() => _AccountAvatarState();
-}
-
-class _AccountAvatarState extends ConsumerState<_AccountAvatar> {
-  Uint8List? _bytes;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
-
-  @override
-  void didUpdateWidget(covariant _AccountAvatar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.account.uid != widget.account.uid) _bytes = null;
-    if (oldWidget.account.uid != widget.account.uid ||
-        oldWidget.account.avatarFileId != widget.account.avatarFileId) {
-      unawaited(_load());
-    } else if (!identical(oldWidget.account, widget.account)) {
-      // A profile refresh with the same remote id retries a previously failed
-      // download without making stable avatars hit the network again.
-      unawaited(_load());
-    }
-  }
-
-  Future<void> _load() async {
-    final account = widget.account;
-    if (account.avatarFileId == null) {
-      if (mounted) setState(() => _bytes = null);
-      try {
-        await ref.read(accountAvatarCacheProvider).clearUser(account.uid);
-      } catch (_) {
-        // A missing or unavailable cache must never break profile rendering.
-      }
-      return;
-    }
-    final bytes = await ref
-        .read(accountAvatarCacheProvider)
-        .load(
-          uid: account.uid,
-          fileId: account.avatarFileId,
-          resolveUrl: ref.read(accountServiceProvider).avatarDownloadUrl,
-        );
-    if (!mounted ||
-        account.uid != widget.account.uid ||
-        account.avatarFileId != widget.account.avatarFileId) {
-      return;
-    }
-    setState(() => _bytes = bytes);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final diameter = widget.radius * 2;
-    final fallback = CircleAvatar(
-      radius: widget.radius,
-      child: const Icon(Icons.person_outline),
-    );
-    final bytes = _bytes;
-    if (bytes == null) return fallback;
-    return ClipOval(
-      child: Image.memory(
-        bytes,
-        width: diameter,
-        height: diameter,
-        fit: BoxFit.cover,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => fallback,
-      ),
-    );
-  }
-}
-
-Future<void> _showProfileEditor(BuildContext context, SyncAccount account) =>
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _ProfileEditorDialog(account: account),
-    );
-
-class _ProfileEditorDialog extends ConsumerStatefulWidget {
-  const _ProfileEditorDialog({required this.account});
-
-  final SyncAccount account;
-
-  @override
-  ConsumerState<_ProfileEditorDialog> createState() =>
-      _ProfileEditorDialogState();
-}
-
-class _ProfileEditorDialogState extends ConsumerState<_ProfileEditorDialog> {
-  late final TextEditingController _username;
-  Uint8List? _avatarBytes;
-  String? _extension;
-  String? _contentType;
-  String? _error;
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _username = TextEditingController(text: widget.account.username ?? '');
-  }
-
-  @override
-  void dispose() {
-    _username.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickAvatar() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
-      withData: true,
-    );
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.single;
-    final bytes =
-        file.bytes ??
-        (file.path == null ? null : await File(file.path!).readAsBytes());
-    if (!mounted || bytes == null) return;
-    if (bytes.length > 2 * 1024 * 1024) {
-      setState(() => _error = _SyncText.of(context).avatarTooLarge);
-      return;
-    }
-    final extension = (file.extension ?? '').toLowerCase();
-    final contentType = switch (extension) {
-      'png' => 'image/png',
-      'webp' => 'image/webp',
-      'jpg' || 'jpeg' => 'image/jpeg',
-      _ => null,
-    };
-    if (contentType == null) {
-      setState(() => _error = _SyncText.of(context).avatarTypeInvalid);
-      return;
-    }
-    final cropped = await showAvatarCropDialog(context, bytes);
-    if (!mounted || cropped == null) return;
-    setState(() {
-      _avatarBytes = cropped;
-      _extension = 'png';
-      _contentType = 'image/png';
-      _error = null;
-    });
-  }
-
-  Future<void> _save() async {
-    final text = _SyncText.of(context);
-    if (!isValidOrbitUsername(_username.text)) {
-      setState(() => _error = text.invalidUsername);
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final avatar = _avatarBytes == null
-          ? null
-          : AccountAvatarUpload(
-              bytes: _avatarBytes!,
-              extension: _extension!,
-              contentType: _contentType!,
-            );
-      await ref
-          .read(accountSyncProvider.notifier)
-          .updateProfile(username: _username.text, avatar: avatar);
-      if (mounted) Navigator.pop(context);
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = _friendlyError(text, error);
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = _SyncText.of(context);
-    final preview = _avatarBytes == null
-        ? _AccountAvatar(account: widget.account, radius: 42)
-        : CircleAvatar(radius: 42, backgroundImage: MemoryImage(_avatarBytes!));
-    return AlertDialog(
-      title: PageModule(child: Text(text.editProfile)),
-      content: SingleChildScrollView(
-        child: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              preview,
-              PageModule(
-                child: TextButton.icon(
-                  onPressed: _busy ? null : _pickAvatar,
-                  icon: const Icon(Icons.photo_camera_outlined),
-                  label: _buttonText(text.chooseAvatar),
-                ),
-              ),
-              PageModule(
-                child: Text(
-                  text.avatarHint,
-                  style: Theme.of(context).textTheme.bodySmall,
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              const SizedBox(height: 12),
-              PageModule(
-                child: TextField(
-                  controller: _username,
-                  enabled: !_busy,
-                  maxLength: 24,
-                  decoration: InputDecoration(
-                    labelText: text.usernameOptional,
-                    helperText: text.usernameHint,
-                    helperMaxLines: 2,
-                  ),
-                ),
-              ),
-              if (_error != null)
-                PageModule(
-                  child: Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-      actionsOverflowButtonSpacing: 8,
-      actions: [
-        PageModule(
-          child: TextButton(
-            onPressed: _busy ? null : () => Navigator.pop(context),
-            child: _buttonText(text.cancel),
-          ),
-        ),
-        PageModule(
-          child: FilledButton(
-            onPressed: _busy ? null : _save,
-            child: _busy
-                ? const SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : _buttonText(text.save),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-Future<void> _showAuth(
-  BuildContext context,
-  WidgetRef ref, {
-  required bool register,
-}) async {
-  final text = _SyncText.of(context);
-  final email = TextEditingController();
-  final username = TextEditingController();
-  final password = TextEditingController();
-  final confirm = TextEditingController();
-  var obscure = true;
-  var busy = false;
-  String? error;
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: PageModule(child: Text(register ? text.register : text.signIn)),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                PageModule(
-                  child: TextField(
-                    controller: email,
-                    enabled: !busy,
-                    keyboardType: TextInputType.emailAddress,
-                    autofillHints: const [AutofillHints.email],
-                    decoration: InputDecoration(labelText: text.email),
-                  ),
-                ),
-                if (register)
-                  PageModule(
-                    child: TextField(
-                      controller: username,
-                      enabled: !busy,
-                      maxLength: 24,
-                      decoration: InputDecoration(
-                        labelText: text.usernameOptional,
-                        helperText: text.usernameHint,
-                        helperMaxLines: 2,
-                      ),
-                    ),
-                  ),
-                PageModule(
-                  child: TextField(
-                    controller: password,
-                    enabled: !busy,
-                    obscureText: obscure,
-                    maxLength: 20,
-                    inputFormatters: [LengthLimitingTextInputFormatter(20)],
-                    autofillHints: register
-                        ? const [AutofillHints.newPassword]
-                        : const [AutofillHints.password],
-                    decoration: InputDecoration(
-                      labelText: text.password,
-                      helperText: register ? text.passwordRule : null,
-                      helperMaxLines: 2,
-                      suffixIcon: IconButton(
-                        tooltip: obscure
-                            ? text.showPassword
-                            : text.hidePassword,
-                        onPressed: () => setState(() => obscure = !obscure),
-                        icon: Icon(
-                          obscure ? Icons.visibility : Icons.visibility_off,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                if (register)
-                  PageModule(
-                    child: TextField(
-                      controller: confirm,
-                      enabled: !busy,
-                      obscureText: true,
-                      maxLength: 20,
-                      inputFormatters: [LengthLimitingTextInputFormatter(20)],
-                      decoration: InputDecoration(
-                        labelText: text.confirmPassword,
-                      ),
-                    ),
-                  ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: PageModule(
-                      child: Text(
-                        error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          PageModule(
-            child: TextButton(
-              onPressed: busy ? null : () => Navigator.pop(dialogContext),
-              child: _buttonText(text.cancel),
-            ),
-          ),
-          PageModule(
-            child: FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      if (!email.text.contains('@') ||
-                          !isValidOrbitPassword(password.text)) {
-                        setState(() => error = text.invalidCredentials);
-                        return;
-                      }
-                      if (register && !isValidOrbitUsername(username.text)) {
-                        setState(() => error = text.invalidUsername);
-                        return;
-                      }
-                      if (register && password.text != confirm.text) {
-                        setState(() => error = text.passwordMismatch);
-                        return;
-                      }
-                      setState(() {
-                        busy = true;
-                        error = null;
-                      });
-                      try {
-                        InitialSyncPreview preview;
-                        if (register) {
-                          final challenge = await ref
-                              .read(accountSyncProvider.notifier)
-                              .signUp(
-                                email.text,
-                                password.text,
-                                username: username.text,
-                              );
-                          if (!dialogContext.mounted) return;
-                          var code = '';
-                          if (challenge.requiresCode) {
-                            final entered = await _askCode(
-                              dialogContext,
-                              challenge,
-                            );
-                            if (entered == null) {
-                              setState(() => busy = false);
-                              return;
-                            }
-                            code = entered;
-                          }
-                          preview = await ref
-                              .read(accountSyncProvider.notifier)
-                              .finishVerification(challenge, code);
-                        } else {
-                          preview = await ref
-                              .read(accountSyncProvider.notifier)
-                              .signIn(email.text, password.text);
-                        }
-                        if (!dialogContext.mounted) return;
-                        Navigator.pop(dialogContext);
-                        await _showMergePreview(context, ref, preview);
-                      } catch (value) {
-                        setState(() {
-                          busy = false;
-                          error = _friendlyError(text, value);
-                        });
-                      }
-                    },
-              child: _buttonText(register ? text.register : text.signIn),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-Future<String?> _askCode(
-  BuildContext context,
-  VerificationChallenge challenge,
-) => showDialog<String>(
-  context: context,
-  barrierDismissible: false,
-  builder: (_) => _VerificationCodeDialog(challenge: challenge),
-);
-
-class _VerificationCodeDialog extends StatefulWidget {
-  const _VerificationCodeDialog({required this.challenge});
-
-  final VerificationChallenge challenge;
-
-  @override
-  State<_VerificationCodeDialog> createState() =>
-      _VerificationCodeDialogState();
-}
-
-class _VerificationCodeDialogState extends State<_VerificationCodeDialog> {
-  final _controller = TextEditingController();
-  Timer? _timer;
-  int _seconds = 60;
-  bool _resending = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller.addListener(_refresh);
-    _startCooldown();
-  }
-
-  void _refresh() => setState(() {});
-
-  void _startCooldown() {
-    _timer?.cancel();
-    setStateIfMounted(() => _seconds = 60);
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) return;
-      if (_seconds <= 1) {
-        timer.cancel();
-        setState(() => _seconds = 0);
-      } else {
-        setState(() => _seconds--);
-      }
-    });
-  }
-
-  void setStateIfMounted(VoidCallback update) {
-    if (mounted) setState(update);
-  }
-
-  Future<void> _resend() async {
-    if (_seconds > 0 || _resending) return;
-    setState(() {
-      _resending = true;
-      _error = null;
-    });
-    try {
-      await widget.challenge.resend();
-      if (mounted) _startCooldown();
-    } catch (error) {
-      if (mounted) {
-        setState(() => _error = _friendlyError(_SyncText.of(context), error));
-      }
-    } finally {
-      if (mounted) setState(() => _resending = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _controller
-      ..removeListener(_refresh)
-      ..dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = _SyncText.of(context);
-    return AlertDialog(
-      title: PageModule(child: Text(text.verificationCode)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          PageModule(
-            child: TextField(
-              controller: _controller,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(8),
-              ],
-              decoration: InputDecoration(hintText: text.codeHint),
-            ),
-          ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: PageModule(
-              child: TextButton(
-                onPressed: _seconds == 0 && !_resending ? _resend : null,
-                child: _buttonText(
-                  _resending
-                      ? text.sendingCode
-                      : _seconds > 0
-                      ? text.resendIn(_seconds)
-                      : text.resendCode,
-                ),
-              ),
-            ),
-          ),
-          if (_error != null)
-            PageModule(
-              child: Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-        ],
-      ),
-      actionsOverflowButtonSpacing: 8,
-      actions: [
-        PageModule(
-          child: TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: _buttonText(text.cancel),
-          ),
-        ),
-        PageModule(
-          child: FilledButton(
-            onPressed: _controller.text.trim().isEmpty
-                ? null
-                : () => Navigator.pop(context, _controller.text.trim()),
-            child: _buttonText(text.confirm),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -1291,7 +777,7 @@ Future<void> _showMergePreview(
       },
     ),
   );
-  if (confirmed == true) {
+  if (confirmed == true && context.mounted) {
     await ref
         .read(accountSyncProvider.notifier)
         .confirmInitialMerge(
@@ -1309,314 +795,34 @@ Future<void> _resumeInitialMerge(BuildContext context, WidgetRef ref) async {
         .previewInitialMerge();
     if (context.mounted) await _showMergePreview(context, ref, preview);
   } catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showAppSnackBar(
-        SnackBar(
-          content: PageModule(
-            child: Text(_friendlyError(_SyncText.of(context), error)),
-          ),
-        ),
-      );
-    }
+    if (context.mounted) _showSyncError(context, error);
   }
 }
 
-Future<void> _showReset(BuildContext context, WidgetRef ref) async {
-  final text = _SyncText.of(context);
-  final email = TextEditingController();
-  final submitted = await showDialog<bool>(
-    context: context,
-    barrierDismissible: false,
-    builder: (context) => AlertDialog(
-      title: PageModule(child: Text(text.forgotPassword)),
-      content: PageModule(
-        child: TextField(
-          controller: email,
-          keyboardType: TextInputType.emailAddress,
-          decoration: InputDecoration(labelText: text.email),
-        ),
-      ),
-      actions: [
-        PageModule(
-          child: TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: _buttonText(text.cancel),
-          ),
-        ),
-        PageModule(
-          child: FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: _buttonText(text.sendCode),
-          ),
-        ),
-      ],
-    ),
-  );
-  if (submitted != true || !context.mounted) return;
-  try {
-    final challenge = await ref
-        .read(accountSyncProvider.notifier)
-        .beginPasswordReset(email.text);
-    if (!context.mounted) return;
-    final values = await _askResetValues(context, challenge);
-    if (values == null) return;
-    await challenge.complete(values.$1, values.$2);
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showAppSnackBar(
-        SnackBar(content: PageModule(child: Text(text.passwordResetDone))),
-      );
-    }
-  } catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showAppSnackBar(
-        SnackBar(content: PageModule(child: Text(_friendlyError(text, error)))),
-      );
-    }
-  }
-}
-
-Future<(String, String)?> _askResetValues(
-  BuildContext context,
-  PasswordResetChallenge challenge,
-) => showDialog<(String, String)>(
-  context: context,
-  barrierDismissible: false,
-  builder: (_) => _PasswordResetDialog(challenge: challenge),
-);
-
-class _PasswordResetDialog extends StatefulWidget {
-  const _PasswordResetDialog({required this.challenge});
-
-  final PasswordResetChallenge challenge;
-
-  @override
-  State<_PasswordResetDialog> createState() => _PasswordResetDialogState();
-}
-
-class _PasswordResetDialogState extends State<_PasswordResetDialog> {
-  final _code = TextEditingController();
-  final _password = TextEditingController();
-  Timer? _timer;
-  int _seconds = 60;
-  bool _resending = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _code.addListener(_refresh);
-    _password.addListener(_refresh);
-    _timer = Timer.periodic(const Duration(seconds: 1), _tick);
-  }
-
-  void _refresh() => setState(() {});
-
-  void _tick(Timer timer) {
-    if (!mounted) return;
-    if (_seconds <= 1) {
-      timer.cancel();
-      setState(() => _seconds = 0);
-    } else {
-      setState(() => _seconds--);
-    }
-  }
-
-  void _restartCooldown() {
-    _timer?.cancel();
-    setState(() => _seconds = 60);
-    _timer = Timer.periodic(const Duration(seconds: 1), _tick);
-  }
-
-  Future<void> _resend() async {
-    setState(() {
-      _resending = true;
-      _error = null;
-    });
-    try {
-      await widget.challenge.resend();
-      if (mounted) _restartCooldown();
-    } catch (error) {
-      if (mounted) {
-        setState(() => _error = _friendlyError(_SyncText.of(context), error));
-      }
-    } finally {
-      if (mounted) setState(() => _resending = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _code
-      ..removeListener(_refresh)
-      ..dispose();
-    _password
-      ..removeListener(_refresh)
-      ..dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = _SyncText.of(context);
-    final valid =
-        _code.text.trim().isNotEmpty && isValidOrbitPassword(_password.text);
-    return AlertDialog(
-      title: PageModule(child: Text(text.resetPassword)),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            PageModule(
-              child: TextField(
-                controller: _code,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(8),
-                ],
-                decoration: InputDecoration(labelText: text.verificationCode),
-              ),
-            ),
-            PageModule(
-              child: TextField(
-                controller: _password,
-                obscureText: true,
-                maxLength: 20,
-                inputFormatters: [LengthLimitingTextInputFormatter(20)],
-                decoration: InputDecoration(
-                  labelText: text.newPassword,
-                  helperText: text.passwordRule,
-                  helperMaxLines: 2,
-                ),
-              ),
-            ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: PageModule(
-                child: TextButton(
-                  onPressed: _seconds == 0 && !_resending ? _resend : null,
-                  child: _buttonText(
-                    _resending
-                        ? text.sendingCode
-                        : _seconds > 0
-                        ? text.resendIn(_seconds)
-                        : text.resendCode,
-                  ),
-                ),
-              ),
-            ),
-            if (_error != null)
-              PageModule(
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-          ],
-        ),
-      ),
-      actionsOverflowButtonSpacing: 8,
-      actions: [
-        PageModule(
-          child: TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: _buttonText(text.cancel),
-          ),
-        ),
-        PageModule(
-          child: FilledButton(
-            onPressed: valid
-                ? () => Navigator.pop(context, (
-                    _code.text.trim(),
-                    _password.text,
-                  ))
-                : null,
-            child: _buttonText(text.confirm),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-Future<void> _confirmSignOut(BuildContext context, WidgetRef ref) async {
+Future<void> _confirmDisconnect(BuildContext context, WidgetRef ref) async {
   final text = _SyncText.of(context);
   final confirmed = await showDialog<bool>(
     context: context,
-    barrierDismissible: false,
     builder: (context) => AlertDialog(
-      title: PageModule(child: Text(text.signOut)),
-      content: PageModule(child: Text(text.signOutKeepsData)),
+      title: Text(text.disconnect),
+      content: Text(text.disconnectKeepsData),
       actions: [
-        PageModule(
-          child: TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: _buttonText(text.cancel),
-          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(text.cancel),
         ),
-        PageModule(
-          child: FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: _buttonText(text.signOut),
-          ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(text.disconnect),
         ),
       ],
     ),
   );
-  if (confirmed == true) await ref.read(accountSyncProvider.notifier).signOut();
-}
-
-Future<void> _confirmDeleteAccount(BuildContext context, WidgetRef ref) async {
-  final text = _SyncText.of(context);
-  final password = TextEditingController();
-  final confirmed = await showDialog<bool>(
-    context: context,
-    barrierDismissible: false,
-    builder: (context) => AlertDialog(
-      title: PageModule(child: Text(text.deleteAccount)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          PageModule(child: Text(text.deleteAccountConfirm)),
-          PageModule(
-            child: TextField(
-              controller: password,
-              obscureText: true,
-              decoration: InputDecoration(labelText: text.password),
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        PageModule(
-          child: TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: _buttonText(text.cancel),
-          ),
-        ),
-        PageModule(
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: _buttonText(text.deleteAccount),
-          ),
-        ),
-      ],
-    ),
-  );
-  if (confirmed != true) return;
+  if (confirmed != true || !context.mounted) return;
   try {
-    await ref.read(accountSyncProvider.notifier).deleteAccount(password.text);
+    await ref.read(accountSyncProvider.notifier).disconnectWebDav();
   } catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showAppSnackBar(
-        SnackBar(content: PageModule(child: Text(_friendlyError(text, error)))),
-      );
-    }
+    if (context.mounted) _showSyncError(context, error);
   }
 }
 
@@ -1667,23 +873,20 @@ String _entityTitle(SyncEntity entity) =>
     entity.payload['name'] as String? ??
     entity.id;
 
-String _friendlyError(_SyncText text, Object error) {
-  final value = '$error';
-  if (value.contains('cloud_not_configured')) return text.notAvailable;
-  if (value.contains('invalid_password_format')) return text.passwordRule;
-  if (value.contains('invalid_username')) return text.invalidUsername;
-  if (value.contains('avatar_too_large')) return text.avatarTooLarge;
-  if (value.contains('avatar_type_invalid')) return text.avatarTypeInvalid;
-  if (value.contains('avatar_upload_failed')) return text.avatarUploadFailed;
-  if (value.contains('invalid_credentials') || value.contains('password')) {
-    return text.authFailed;
-  }
-  if (value.contains('network') ||
-      value.contains('unreachable') ||
-      value.contains('SocketException')) {
-    return text.networkFailed;
-  }
-  return '${text.operationFailed}: $value';
+String _friendlyError(_SyncText text, Object error) => switch (error) {
+  FormatException() ||
+  WebDavException(code: WebDavErrorCode.invalidConfig) => text.invalidConfig,
+  WebDavException(code: WebDavErrorCode.unauthorized) => text.authFailed,
+  WebDavException(code: WebDavErrorCode.forbidden) => text.forbidden,
+  WebDavException(code: WebDavErrorCode.rateLimited) => text.rateLimited,
+  WebDavException(code: WebDavErrorCode.networkError) => text.networkFailed,
+  _ => text.operationFailed,
+};
+
+void _showSyncError(BuildContext context, Object error) {
+  ScaffoldMessenger.of(context).showAppSnackBar(
+    SnackBar(content: Text(_friendlyError(_SyncText.of(context), error))),
+  );
 }
 
 Widget _buttonText(String value) => PageModule(
@@ -1705,8 +908,6 @@ class _SyncText {
 
   String pick(String en, String hans, String traditional) =>
       zh ? (hant ? traditional : hans) : en;
-  String get showPassword => pick('Show password', '显示密码', '顯示密碼');
-  String get hidePassword => pick('Hide password', '隐藏密码', '隱藏密碼');
   String get privacy => pick('Privacy policy', '隐私政策', '隱私政策');
 
   String get conflictHistoryTitle => pick('Conflict history', '冲突历史', '衝突歷史');
@@ -1720,91 +921,44 @@ class _SyncText {
   String get conflictHistoryResolved => pick('Resolved', '已处理', '已處理');
   String get conflictHistoryPending => pick('Pending', '待处理', '待處理');
   String get title => pick('Account & sync', '账号与同步', '帳號與同步');
-  String get optionalIntro => pick(
-    'Sign in to sync schedules across your devices.',
-    '登录后可在不同设备间同步课表。',
-    '登入後可在不同裝置間同步課表。',
-  );
-  String get notAvailable => pick(
-    'Cloud sync is not available in this build yet.',
-    '此版本暂未开放云同步。',
-    '此版本暫未開放雲端同步。',
-  );
-  String get offlineWorks => pick(
-    'Orbit remains fully usable offline without an account.',
-    '不登录也可继续离线使用 Orbit 的全部课表和提醒功能。',
-    '不登入也可繼續離線使用 Orbit 的全部課表和提醒功能。',
-  );
-  String get signIn => pick('Sign in', '登录', '登入');
-  String get register => pick('Create account', '注册账号', '註冊帳號');
-  String get forgotPassword => pick('Forgot password', '忘记密码', '忘記密碼');
-  String get email => pick('Email', '邮箱', '電子郵件');
+  String get connect => pick('Connect WebDAV', '连接 WebDAV', '連線 WebDAV');
+  String get connectAction => pick('Connect', '连接', '連線');
+  String get serverUrl => pick('Server URL', '服务器地址', '伺服器網址');
+  String get remotePath => pick('Remote folder', '远程目录', '遠端資料夾');
+  String get username => pick('Username', '用户名', '使用者名稱');
   String get password => pick('Password', '密码', '密碼');
-  String get newPassword => pick('New password', '新密码', '新密碼');
-  String get confirmPassword => pick('Confirm password', '确认密码', '確認密碼');
-  String get usernameOptional =>
-      pick('Display name (optional)', '用户名（可选）', '使用者名稱（選填）');
-  String get usernameHint => pick(
-    '1–24 characters; you can change it later.',
-    '1–24 个字符，可稍后修改。',
-    '1–24 個字元，可稍後修改。',
+  String get allowInsecureHttp =>
+      pick('Allow insecure HTTP', '允许不安全的 HTTP', '允許不安全的 HTTP');
+  String get testConnection => pick('Test connection', '测试连接', '測試連線');
+  String get connectionSucceeded =>
+      pick('Connection successful', '连接成功', '連線成功');
+  String get invalidConfig => pick(
+    'Check the server URL, folder, and username.',
+    '请检查服务器地址、目录和用户名。',
+    '請檢查伺服器網址、資料夾與使用者名稱。',
   );
-  String get invalidUsername => pick(
-    'Display name must be 1–24 characters.',
-    '用户名必须为 1–24 个字符。',
-    '使用者名稱必須為 1–24 個字元。',
+  String get forbidden => pick(
+    'The server denied access to this location.',
+    '服务器拒绝访问此目录。',
+    '伺服器拒絕存取此資料夾。',
   );
-  String get passwordRule => pick(
-    '8–20 characters with at least one letter and one number.',
-    '密码须为 8–20 位，且必须包含字母和数字。',
-    '密碼須為 8–20 位，且必須包含字母和數字。',
+  String get rateLimited => pick(
+    'Too many requests. Try again later.',
+    '请求过于频繁，请稍后重试。',
+    '要求過於頻繁，請稍後重試。',
   );
-  String get invalidCredentials => pick(
-    'Enter a valid email and an 8–20 character password containing letters and numbers.',
-    '请输入有效邮箱；密码须为 8–20 位并包含字母和数字。',
-    '請輸入有效電子郵件；密碼須為 8–20 位並包含字母和數字。',
+  String get disconnect =>
+      pick('Disconnect WebDAV', '断开 WebDAV', '中斷 WebDAV 連線');
+  String get disconnectKeepsData => pick(
+    'Sync will stop. Courses, DDLs, and statistics stay on this device.',
+    '同步将停止。本机的课程、DDL 和统计数据会保留。',
+    '同步將停止。本機的課程、DDL 與統計資料會保留。',
   );
-  String get passwordMismatch =>
-      pick('Passwords do not match.', '两次密码不一致。', '兩次密碼不一致。');
-  String get verificationCode => pick('Verification code', '邮箱验证码', '電子郵件驗證碼');
-  String get codeHint =>
-      pick('Enter the code sent to your email', '输入邮箱中收到的验证码', '輸入電子郵件中收到的驗證碼');
-  String get sendingCode => pick('Sending…', '正在发送…', '正在傳送…');
-  String resendIn(int seconds) =>
-      pick('Resend in ${seconds}s', '$seconds 秒后可重新发送', '$seconds 秒後可重新傳送');
-  String get resendCode => pick('Resend code', '重新发送验证码', '重新傳送驗證碼');
-  String get confirm => pick('Confirm', '确认', '確認');
+
   String get cancel => pick('Cancel', '取消', '取消');
   String get retry => pick('Retry', '重试', '重試');
-  String get accountReady =>
-      pick('Schedule sync enabled', '课表同步已启用', '課表同步已啟用');
-  String get editProfile => pick('Edit profile', '编辑个人资料', '編輯個人資料');
-  String get chooseAvatar => pick('Choose avatar', '选择头像', '選擇頭像');
-  String get avatarHint => pick(
-    'JPG, PNG or WebP, up to 2 MB.',
-    '支持 JPG、PNG 或 WebP，最大 2 MB。',
-    '支援 JPG、PNG 或 WebP，最大 2 MB。',
-  );
-  String get avatarTooLarge => pick(
-    'The image must be no larger than 2 MB.',
-    '头像不能超过 2 MB。',
-    '頭像不能超過 2 MB。',
-  );
-  String get avatarTypeInvalid => pick(
-    'Choose a JPG, PNG or WebP image.',
-    '请选择 JPG、PNG 或 WebP 图片。',
-    '請選擇 JPG、PNG 或 WebP 圖片。',
-  );
-  String get avatarUploadFailed =>
-      pick('Avatar upload failed. Try again.', '头像上传失败，请重试。', '頭像上傳失敗，請重試。');
-  String get save => pick('Save', '保存', '儲存');
   String get syncNow => pick('Sync now', '立即同步', '立即同步');
   String get autoSync => pick('Automatic sync', '自动同步', '自動同步');
-  String get autoSyncHint => pick(
-    'Sync when selected events occur. Manual sync remains available.',
-    '在所选事件发生时同步，仍可随时手动同步。',
-    '在所選事件發生時同步，仍可隨時手動同步。',
-  );
   String get syncOnStartup =>
       pick('When Orbit starts', 'Orbit 启动时', 'Orbit 啟動時');
   String get syncOnResume => pick(
@@ -1863,35 +1017,12 @@ class _SyncText {
     '本機獨有 $local 項，雲端獨有 $cloud 項，相同 $same 項，衝突 $conflicts 項。',
   );
   String get startSync => pick('Confirm and sync', '确认并同步', '確認並同步');
-  String get signOut => pick('Sign out', '退出账号', '登出帳號');
-  String get signOutKeepsData => pick(
-    'Schedules and reminders stay on this device; cloud sync stops.',
-    '本机课表和提醒会保留，云同步将停止。',
-    '本機課表和提醒會保留，雲端同步將停止。',
-  );
-  String get deleteAccount => pick('Delete account', '注销账号', '刪除帳號');
-  String get deleteAccountHint => pick(
-    'Permanently removes cloud data; local schedules are kept.',
-    '永久删除云端数据，本机课表默认保留。',
-    '永久刪除雲端資料，本機課表預設保留。',
-  );
-  String get deleteAccountConfirm => pick(
-    'Enter your password to permanently delete the account and all cloud schedule data.',
-    '输入密码以永久注销账号并删除全部云端课表数据。',
-    '輸入密碼以永久刪除帳號及全部雲端課表資料。',
-  );
-  String get sendCode => pick('Send code', '发送验证码', '傳送驗證碼');
-  String get resetPassword => pick('Reset password', '重置密码', '重設密碼');
-  String get passwordResetDone => pick(
-    'Password reset. You can now sign in.',
-    '密码已重置，现在可以登录。',
-    '密碼已重設，現在可以登入。',
-  );
   String get authFailed => pick(
-    'Authentication failed. Check your email, password or code.',
-    '验证失败，请检查邮箱、密码或验证码。',
-    '驗證失敗，請檢查電子郵件、密碼或驗證碼。',
+    'Authentication failed. Check your WebDAV username and password.',
+    '验证失败，请检查 WebDAV 用户名和密码。',
+    '驗證失敗，請檢查 WebDAV 使用者名稱與密碼。',
   );
+
   String get networkFailed => pick(
     'Network unavailable. Try again later.',
     '网络不可用，请稍后重试。',

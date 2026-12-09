@@ -50,9 +50,6 @@ class _Account extends AccountSyncNotifier {
     phase: SyncPhase.idle,
     account: SyncAccount(uid: 'test-account', email: 'orbit@example.com'),
   );
-
-  @override
-  Future<void> refreshProfile() async {}
 }
 
 class _Components extends ComponentService {

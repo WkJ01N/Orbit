@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Required by account authentication and schedule synchronization. -->
+    <!-- Used by WebDAV sync, WeMUST imports, and update checks. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 通知權限 (Android 13+) -->

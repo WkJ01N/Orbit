@@ -90,7 +90,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
           _pending.remove(category);
         });
       }
-      await ref.read(accountSyncProvider.notifier).syncNow();
+      await ref.read(accountSyncProvider.notifier).synchronizeNow();
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {

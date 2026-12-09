@@ -1,7 +1,3 @@
-import 'package:orbit/services/settings_service.dart';
-import 'package:orbit/services/settings_sync_codec.dart';
-import 'package:orbit/models/sync_content.dart';
-import 'package:orbit/services/sync_scope_service.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -9,7 +5,12 @@ import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/portable_settings.dart';
 import 'package:orbit/models/schedule_import.dart';
+import 'package:orbit/models/sync_content.dart';
 import 'package:orbit/services/account_sync_service.dart';
+import 'package:orbit/services/settings_service.dart';
+import 'package:orbit/services/settings_sync_codec.dart';
+import 'package:orbit/services/sync_scope_service.dart';
+import 'package:orbit/services/webdav_client.dart';
 
 class ScheduleSyncCoordinator {
   ScheduleSyncCoordinator({
@@ -67,7 +68,7 @@ class ScheduleSyncCoordinator {
 
   Future<InitialSyncPreview> previewInitialMerge(SyncAccount account) async {
     if (!_backend.configured) {
-      throw const AccountSyncException('cloud_not_configured');
+      throw const AccountSyncException('webdav_not_configured');
     }
     final sameAccount = await _database.boundSyncAccountUid() == account.uid;
     if (sameAccount) await captureSettingsChanges(account.uid);
@@ -88,14 +89,14 @@ class ScheduleSyncCoordinator {
     final identical = <SyncEntity>[];
     final conflicts = <SyncConflict>[];
     for (final entry in localByKey.entries) {
-      final cloud = remoteByKey[entry.key];
-      if (cloud == null) {
+      final remoteEntity = remoteByKey[entry.key];
+      if (remoteEntity == null) {
         localOnly.add(entry.value);
-      } else if (entry.value.deleted == cloud.deleted &&
-          (cloud.deleted ||
+      } else if (entry.value.deleted == remoteEntity.deleted &&
+          (remoteEntity.deleted ||
               canonicalSyncPayload(entry.value.payload) ==
-                  canonicalSyncPayload(cloud.payload))) {
-        identical.add(cloud);
+                  canonicalSyncPayload(remoteEntity.payload))) {
+        identical.add(remoteEntity);
       } else {
         final mutation = SyncMutation(
           mutationId: 'initial:${entry.key}',
@@ -103,13 +104,13 @@ class ScheduleSyncCoordinator {
           operation: entry.value.deleted
               ? SyncOperation.delete
               : SyncOperation.upsert,
-          baseRevision: cloud.revision,
+          baseRevision: remoteEntity.revision,
         );
         conflicts.add(
           SyncConflict(
             id: mutation.mutationId,
             local: mutation,
-            remote: cloud,
+            remote: remoteEntity,
             createdAt: DateTime.now(),
           ),
         );
@@ -195,7 +196,7 @@ class ScheduleSyncCoordinator {
     if (!_backend.configured) {
       return (await status()).copyWith(
         phase: SyncPhase.error,
-        message: 'cloud_not_configured',
+        message: 'webdav_not_configured',
       );
     }
     try {
@@ -207,11 +208,6 @@ class ScheduleSyncCoordinator {
       var coursesChanged = await _backfillCourseIcons(account.uid);
       await captureSettingsChanges(account.uid);
       var cursor = await _database.syncCursor(account.uid);
-      final capabilityKey = 'sync_exams_v1_${account.uid}';
-      final firstExamSync =
-          _settings != null &&
-          (await _settings.loadLocalJson(capabilityKey)).isEmpty;
-      if (firstExamSync) cursor = 0;
       var receivedPull = false;
       var hasMore = true;
 
@@ -254,7 +250,7 @@ class ScheduleSyncCoordinator {
             await _database.storeSyncConflicts(pushed.conflicts);
           }
           if (pushed.accepted.isEmpty && pushed.conflicts.isEmpty) {
-            throw const AccountSyncException('invalid_cloud_response');
+            throw const AccountSyncException('invalid_sync_response');
           }
         } on AccountSyncException catch (error) {
           // One oversized or malformed entity must not wedge the queue: bisect
@@ -309,9 +305,6 @@ class ScheduleSyncCoordinator {
         }
       }
       await _database.setSyncCursor(account.uid, cursor);
-      if (firstExamSync) {
-        await _settings.saveLocalJson(capabilityKey, {'applied': true});
-      }
       final now = DateTime.now();
       await _database.setLastSyncAt(account.uid, now);
       if (coursesChanged) await _onCoursesChanged();
@@ -322,22 +315,52 @@ class ScheduleSyncCoordinator {
         conflictCount: await _database.syncConflictCount(),
         lastSyncedAt: now,
       );
-    } on AccountSyncException catch (error) {
-      return (await status()).copyWith(
-        phase: isAccountNetworkError(error)
-            ? SyncPhase.offline
-            : SyncPhase.error,
-        message: error.code,
-      );
     } catch (error) {
-      return (await status()).copyWith(
-        phase: SyncPhase.offline,
-        message: '$error',
-      );
+      return _failed(error);
     }
   }
 
-  Future<void> enqueueConfigurationChange(
+  /// Replays the restored remote revisions before any local uploads can run.
+  Future<SyncStatus> pullRestoredSnapshot() async {
+    final account = await _database.activeSyncAccount();
+    if (account == null) throw const AccountSyncException('invalid_account');
+    try {
+      if (_scope != null) {
+        _scope.accountUid = account.uid;
+        await _scope.refresh();
+        _selection = await _scope.selection();
+      }
+      var cursor = await _database.syncCursor(account.uid);
+      bool hasMore;
+      do {
+        final page = await _backend.pull(cursor);
+        for (final entity in page.entities.where(_allows)) {
+          await _applyRemote(entity, accountUid: account.uid, restored: true);
+        }
+        cursor = page.cursor;
+        hasMore = page.hasMore;
+      } while (hasMore);
+      await _scope?.markApplied(_selection);
+      await _database.setSyncCursor(account.uid, cursor);
+      await _database.setLastSyncAt(account.uid, DateTime.now());
+      await _onCoursesChanged();
+      return status();
+    } catch (error) {
+      return _failed(error);
+    }
+  }
+
+  Future<SyncStatus> _failed(Object error) async => (await status()).copyWith(
+    phase: isAccountNetworkError(error) ? SyncPhase.offline : SyncPhase.error,
+    message: switch (error) {
+      AccountSyncException() => error.code,
+      WebDavException() => error.code.name,
+      _ => '$error',
+    },
+  );
+
+  static Future<void> enqueueConfigurationChange(
+    AppDatabase database,
     ImportConfiguration before,
     ImportConfiguration after,
   ) async {
@@ -350,12 +373,12 @@ class ScheduleSyncCoordinator {
     for (final entry in next.entries) {
       if (canonicalSyncPayload(old[entry.key]?.payload ?? const {}) !=
           canonicalSyncPayload(entry.value.payload)) {
-        await _database.enqueueSyncEntity(entry.value);
+        await database.enqueueSyncEntity(entry.value);
       }
     }
     for (final entry in old.entries) {
       if (!next.containsKey(entry.key)) {
-        await _database.enqueueSyncEntity(
+        await database.enqueueSyncEntity(
           SyncEntity(
             type: entry.value.type,
             id: entry.value.id,
@@ -424,29 +447,34 @@ class ScheduleSyncCoordinator {
     return values.values.toList();
   }
 
-  List<SyncEntity> _configurationEntities(ImportConfiguration configuration) =>
-      [
-        for (final template in configuration.templates)
-          SyncEntity(
-            type: SyncEntityType.importTemplate,
-            id: template.id,
-            payload: template.toJson(),
-          ),
-        for (final plan in configuration.semesters)
-          SyncEntity(
-            type: SyncEntityType.semesterPlan,
-            id: plan.id,
-            payload: plan.toJson(),
-          ),
-        for (final plan in configuration.periodTimes)
-          SyncEntity(
-            type: SyncEntityType.periodTimePlan,
-            id: plan.id,
-            payload: plan.toJson(),
-          ),
-      ];
+  static List<SyncEntity> _configurationEntities(
+    ImportConfiguration configuration,
+  ) => [
+    for (final template in configuration.templates)
+      SyncEntity(
+        type: SyncEntityType.importTemplate,
+        id: template.id,
+        payload: template.toJson(),
+      ),
+    for (final plan in configuration.semesters)
+      SyncEntity(
+        type: SyncEntityType.semesterPlan,
+        id: plan.id,
+        payload: plan.toJson(),
+      ),
+    for (final plan in configuration.periodTimes)
+      SyncEntity(
+        type: SyncEntityType.periodTimePlan,
+        id: plan.id,
+        payload: plan.toJson(),
+      ),
+  ];
 
-  Future<bool> _applyRemote(SyncEntity entity, {String? accountUid}) async {
+  Future<bool> _applyRemote(
+    SyncEntity entity, {
+    String? accountUid,
+    bool restored = false,
+  }) async {
     if (entity.type == SyncEntityType.settingGroup) {
       if (_settings != null && !entity.deleted) {
         var incoming = entity;
@@ -478,13 +506,21 @@ class ScheduleSyncCoordinator {
           await _settings.saveLocalJson('sync_settings_$uid', hashes);
         }
       }
-      await _database.applyRemoteEntities([entity], accountUid: accountUid);
+      await _database.applyRemoteEntities(
+        [entity],
+        accountUid: accountUid,
+        restored: restored,
+      );
       return true;
     }
     if (entity.type == SyncEntityType.statistic ||
         entity.type == SyncEntityType.courseSession ||
         entity.type == SyncEntityType.deadline) {
-      await _database.applyRemoteEntities([entity], accountUid: accountUid);
+      await _database.applyRemoteEntities(
+        [entity],
+        accountUid: accountUid,
+        restored: restored,
+      );
       return true;
     }
     final current = await _loadConfiguration();
@@ -516,7 +552,11 @@ class ScheduleSyncCoordinator {
         throw StateError('Handled above');
     }
     await _saveConfiguration(next);
-    await _database.applyRemoteEntities([entity], accountUid: accountUid);
+    await _database.applyRemoteEntities(
+      [entity],
+      accountUid: accountUid,
+      restored: restored,
+    );
     return false;
   }
 
@@ -604,57 +644,47 @@ class ScheduleSyncCoordinator {
     final account = await _database.activeSyncAccount();
     if (account == null) throw const AccountSyncException('invalid_account');
     await captureSettingsChanges(account.uid);
-    final backend = _backend;
-    if (backend is CloudBaseSyncBackend) backend.previewAll = true;
-    final previous = _selection;
-    _selection = target;
-    try {
-      // Avoid refreshing policy while previewing a not-yet-enabled range.
-      final local = await _localEntities(includeLinkedChanges: true);
-      final remote = await _backend.snapshot();
-      final byKey = {for (final e in local.where(target.allows)) _key(e): e};
-      final clouds = {for (final e in remote.where(target.allows)) _key(e): e};
-      final conflicts = <SyncConflict>[];
-      final identical = <SyncEntity>[];
-      final localOnly = <SyncEntity>[];
-      for (final e in byKey.values) {
-        final r = clouds[_key(e)];
-        if (r == null) {
-          localOnly.add(e);
-        } else if (r.deleted == e.deleted &&
-            canonicalSyncPayload(r.payload) ==
-                canonicalSyncPayload(e.payload)) {
-          identical.add(r);
-        } else {
-          conflicts.add(
-            SyncConflict(
-              id: 'range:${_key(e)}',
-              local: SyncMutation(
-                mutationId: 'range:${_key(e)}',
-                entity: e,
-                operation: e.deleted
-                    ? SyncOperation.delete
-                    : SyncOperation.upsert,
-                baseRevision: r.revision,
-              ),
-              remote: r,
-              createdAt: DateTime.now(),
+    // Avoid refreshing policy while previewing a not-yet-enabled range.
+    final local = await _localEntities(includeLinkedChanges: true);
+    final remote = await _backend.snapshot();
+    final byKey = {for (final e in local.where(target.allows)) _key(e): e};
+    final clouds = {for (final e in remote.where(target.allows)) _key(e): e};
+    final conflicts = <SyncConflict>[];
+    final identical = <SyncEntity>[];
+    final localOnly = <SyncEntity>[];
+    for (final e in byKey.values) {
+      final r = clouds[_key(e)];
+      if (r == null) {
+        localOnly.add(e);
+      } else if (r.deleted == e.deleted &&
+          canonicalSyncPayload(r.payload) == canonicalSyncPayload(e.payload)) {
+        identical.add(r);
+      } else {
+        conflicts.add(
+          SyncConflict(
+            id: 'range:${_key(e)}',
+            local: SyncMutation(
+              mutationId: 'range:${_key(e)}',
+              entity: e,
+              operation: e.deleted
+                  ? SyncOperation.delete
+                  : SyncOperation.upsert,
+              baseRevision: r.revision,
             ),
-          );
-        }
+            remote: r,
+            createdAt: DateTime.now(),
+          ),
+        );
       }
-      return InitialSyncPreview(
-        localOnly: localOnly,
-        remoteOnly: clouds.values
-            .where((r) => !byKey.containsKey(_key(r)))
-            .toList(),
-        identical: identical,
-        conflicts: conflicts,
-      );
-    } finally {
-      _selection = previous;
-      if (backend is CloudBaseSyncBackend) backend.previewAll = false;
     }
+    return InitialSyncPreview(
+      localOnly: localOnly,
+      remoteOnly: clouds.values
+          .where((r) => !byKey.containsKey(_key(r)))
+          .toList(),
+      identical: identical,
+      conflicts: conflicts,
+    );
   }
 
   static String _key(SyncEntity entity) => '${entity.type.name}|${entity.id}';

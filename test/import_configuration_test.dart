@@ -1,11 +1,16 @@
 import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/schedule_import.dart';
+import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/import_providers.dart';
 import 'package:orbit/services/schedule_backup_service.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const custom = ScheduleImportTemplate(
   id: 'custom',
@@ -201,7 +206,17 @@ void main() {
     },
   );
   test('serialized provider edits do not lose neighboring changes', () async {
-    final container = ProviderContainer();
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    final directory = await Directory.systemTemp.createTemp(
+      'orbit_import_edits_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final database = await AppDatabase.open(directory.path);
+    addTearDown(database.close);
+    final container = ProviderContainer(
+      overrides: [appDatabaseProvider.overrideWithValue(database)],
+    );
     addTearDown(container.dispose);
     await container.read(importConfigurationProvider.future);
     final notifier = container.read(importConfigurationProvider.notifier);

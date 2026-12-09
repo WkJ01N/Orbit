@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
+import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/services/schedule_import_service.dart';
+import 'package:orbit/services/schedule_sync_coordinator.dart';
 
 final scheduleImportServiceProvider = Provider(
   (ref) => ScheduleImportService(),
@@ -31,10 +33,14 @@ class ImportConfigurationNotifier extends AsyncNotifier<ImportConfiguration> {
       final current = await future;
       final next = change(current);
       await service.saveImportConfiguration(next);
-      if (ref.read(accountServiceProvider).configured) {
-        await ref
-            .read(scheduleSyncCoordinatorProvider)
-            .enqueueConfigurationChange(current, next);
+      final database = ref.read(appDatabaseProvider);
+      // Keep import edits in the local outbox when the linked server is offline.
+      if (await database.boundSyncAccountUid() != null) {
+        await ScheduleSyncCoordinator.enqueueConfigurationChange(
+          database,
+          current,
+          next,
+        );
         ref.read(accountSyncProvider.notifier).scheduleSync();
       }
       if (!_disposed) state = AsyncData(next);

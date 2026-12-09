@@ -253,7 +253,9 @@ class _AccountSyncLifecycleHostState
       final connectivity = Connectivity();
       final initial = await connectivity.checkConnectivity();
       if (!mounted) return;
-      _networkAllowed = await _isAllowedNetwork(initial);
+      final allowed = await _isAllowedNetwork(initial);
+      if (!mounted) return;
+      _networkAllowed = allowed;
       _connectivitySubscription = connectivity.onConnectivityChanged.listen(
         _onConnectivityChanged,
         onError: (Object error, StackTrace stack) {
@@ -282,9 +284,10 @@ class _AccountSyncLifecycleHostState
 
   Future<void> _onConnectivityChanged(List<ConnectivityResult> results) async {
     final allowed = await _isAllowedNetwork(results);
+    if (!mounted) return;
     final wasAllowed = _networkAllowed;
     _networkAllowed = allowed;
-    if (wasAllowed == false && allowed && mounted) {
+    if (wasAllowed == false && allowed) {
       await ref
           .read(accountSyncProvider.notifier)
           .triggerSync(SyncTrigger.networkRestored);
@@ -301,14 +304,12 @@ class _AccountSyncLifecycleHostState
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(_refreshAndSyncOnResume());
+      unawaited(
+        ref
+            .read(accountSyncProvider.notifier)
+            .triggerSync(SyncTrigger.appResume),
+      );
     }
-  }
-
-  Future<void> _refreshAndSyncOnResume() async {
-    final account = ref.read(accountSyncProvider.notifier);
-    await account.refreshProfile();
-    await account.triggerSync(SyncTrigger.appResume);
   }
 
   @override

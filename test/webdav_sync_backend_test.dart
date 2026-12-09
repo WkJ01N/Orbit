@@ -265,6 +265,23 @@ void main() {
   });
 
   test(
+    'backs up an existing policy-only document before initial merge',
+    () async {
+      expect(await device.createSnapshotBackupIfExists(), isNull);
+      expect(server.requests.map((request) => request.method), ['GET']);
+      const policy = SyncScopePolicy(mode: SyncScopeMode.shared, revision: 1);
+      await device.saveSyncPolicy(policy);
+
+      final backup = await device.createSnapshotBackupIfExists();
+
+      expect(backup, isNotNull);
+      final contents = server.readJson('$_snapshotPath/${backup!.fileName}');
+      expect(contents['entities'], isEmpty);
+      expect(contents['policy'], policy.toJson());
+    },
+  );
+
+  test(
     'lists the newest five backups and prunes only Orbit snapshots',
     () async {
       await device.exchange([_update('math', 'Mathematics')], 0);
@@ -388,6 +405,36 @@ void main() {
   );
 
   test(
+    'a rollback backup cleanup failure leaves the live document intact',
+    () async {
+      await device.exchange([_update('math', 'Mathematics')], 0);
+      final first = await device.createSnapshotBackup();
+      for (var i = 0; i < 4; i++) {
+        await device.createSnapshotBackup();
+      }
+      await device.exchange([_update('math', 'Algebra', baseRevision: 1)], 1);
+      final current = server.document;
+      server.requests.clear();
+      server.denyDeletes = true;
+
+      await expectLater(
+        device.restoreSnapshotBackup(first.fileName),
+        throwsA(
+          isA<WebDavException>().having(
+            (error) => error.code,
+            'code',
+            WebDavErrorCode.forbidden,
+          ),
+        ),
+      );
+
+      expect(server.mainPuts, isEmpty);
+      expect(server.document, current);
+      expect(server.fileExists('$_snapshotPath/${first.fileName}'), isTrue);
+    },
+  );
+
+  test(
     'account data deletion removes the main file and is idempotent',
     () async {
       await device.exchange([_update('math', 'Mathematics')], 0);
@@ -445,6 +492,7 @@ class _MemoryDav implements WebDavHttpTransport {
   void Function()? beforeMainPut;
   int getBytes = 0;
   bool omitGetEtags = false;
+  bool denyDeletes = false;
   int _version = 0;
 
   Iterable<WebDavHttpRequest> get mainPuts => requests.where(
@@ -558,6 +606,7 @@ class _MemoryDav implements WebDavHttpTransport {
           body: utf8.encode(body.toString()),
         );
       case 'DELETE':
+        if (denyDeletes) return const WebDavHttpResponse(statusCode: 403);
         return WebDavHttpResponse(
           statusCode: _files.remove(path) == null ? 404 : 204,
         );

@@ -16,7 +16,7 @@ import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/moodle_deadline_client.dart';
 import 'package:orbit/services/moodle_deadline_sync_service.dart';
-import 'package:orbit/services/orbit_api_client.dart';
+import 'package:orbit/services/secure_key_value_store.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/settings_sync_codec.dart';
 import 'package:orbit/services/wemust_credential_store.dart';

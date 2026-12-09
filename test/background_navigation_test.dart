@@ -71,8 +71,6 @@ class _SignedIn extends AccountSyncNotifier {
     phase: SyncPhase.idle,
     account: SyncAccount(uid: 'test-user', email: 'test@example.com'),
   );
-  @override
-  Future<void> refreshProfile() async {}
 }
 
 Widget _app({

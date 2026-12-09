@@ -203,18 +203,11 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
           whereArgs: ['active_account_username'],
         );
       }
-      if (account.avatarFileId case final avatar?) {
-        await txn.insert('sync_metadata', {
-          'key': 'active_account_avatar',
-          'value': avatar,
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
-      } else {
-        await txn.delete(
-          'sync_metadata',
-          where: 'key = ?',
-          whereArgs: ['active_account_avatar'],
-        );
-      }
+      await txn.delete(
+        'sync_metadata',
+        where: 'key = ?',
+        whereArgs: ['active_account_avatar'],
+      );
     });
     _syncChanges.add(null);
   }
@@ -233,12 +226,11 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
   Future<SyncAccount?> activeSyncAccount() async {
     final rows = await _db.query(
       'sync_metadata',
-      where: 'key IN (?, ?, ?, ?)',
+      where: 'key IN (?, ?, ?)',
       whereArgs: [
         'active_account_uid',
         'active_account_email',
         'active_account_username',
-        'active_account_avatar',
       ],
     );
     final values = {for (final row in rows) row['key']: row['value']};
@@ -248,7 +240,6 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
       uid: uid,
       email: values['active_account_email'] as String? ?? '',
       username: values['active_account_username'] as String?,
-      avatarFileId: values['active_account_avatar'] as String?,
     );
   }
 
@@ -524,6 +515,7 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
   Future<void> applyRemoteEntities(
     List<SyncEntity> entities, {
     String? accountUid,
+    bool restored = false,
   }) async {
     await _db.transaction((txn) async {
       final owner = accountUid ?? await _self._statisticsOwner(txn);
@@ -565,8 +557,25 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
             }
           }
         } else if (entity.type == SyncEntityType.statistic) {
-          await _self._mergeStatistic(txn, owner, entity.id, entity.payload);
-          if (owner != 'guest' &&
+          if (entity.deleted) {
+            await txn.delete(
+              'statistics_records',
+              where: 'owner=? AND id=?',
+              whereArgs: [owner, entity.id],
+            );
+          } else if (restored) {
+            await _self._writeStatistic(
+              txn,
+              owner,
+              entity.id,
+              entity.payload,
+              queue: false,
+            );
+          } else {
+            await _self._mergeStatistic(txn, owner, entity.id, entity.payload);
+          }
+          if (!entity.deleted &&
+              owner != 'guest' &&
               (entity.id.startsWith('course|') ||
                   entity.id.startsWith('exam|') ||
                   entity.id.startsWith('ddl|'))) {
@@ -615,6 +624,22 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
           'entity_id': entity.id,
           'revision': entity.revision,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
+        if (restored) {
+          final key = [entity.type.name, entity.id];
+          for (final table in ['sync_outbox', 'sync_conflicts']) {
+            await txn.delete(
+              table,
+              where: 'entity_type=? AND entity_id=?',
+              whereArgs: key,
+            );
+          }
+          await txn.update(
+            'sync_conflict_history',
+            {'resolved_at': DateTime.now().toUtc().toIso8601String()},
+            where: 'entity_type=? AND entity_id=? AND resolved_at IS NULL',
+            whereArgs: key,
+          );
+        }
       }
     });
   }

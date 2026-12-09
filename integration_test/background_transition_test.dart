@@ -40,8 +40,6 @@ class _Account extends AccountSyncNotifier {
     phase: SyncPhase.idle,
     account: SyncAccount(uid: 'benchmark', email: 'benchmark@example.com'),
   );
-  @override
-  Future<void> refreshProfile() async {}
 }
 
 double _paintedOpacity(Element element) {

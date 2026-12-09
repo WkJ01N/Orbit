@@ -184,8 +184,15 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
         );
       });
 
-  Future<WebDavSnapshotInfo> createSnapshotBackup() async {
+  Future<WebDavSnapshotInfo> createSnapshotBackup() async =>
+      _backupAndTrim(await _readCurrent());
+
+  Future<WebDavSnapshotInfo?> createSnapshotBackupIfExists() async {
     final remote = await _readCurrent();
+    return remote.exists ? _backupAndTrim(remote) : null;
+  }
+
+  Future<WebDavSnapshotInfo> _backupAndTrim(_RemoteDocument remote) async {
     final backup = await _writeSnapshot(remote);
     await _trimSnapshotBackups();
     return backup;
@@ -227,7 +234,7 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
     await _update((remote) async {
       _requireWriteValidator(remote);
       final current = remote.document;
-      await _writeSnapshot(remote);
+      await _backupAndTrim(remote);
       final restored = {...current.entities};
       var cursor = math.max(current.cursor, backup.cursor);
 
@@ -259,7 +266,6 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
         null,
       );
     });
-    await _trimSnapshotBackups();
   }
 
   Future<_RemoteDocument> _readCurrent() async => (await _readRemote())!;

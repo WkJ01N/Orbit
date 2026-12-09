@@ -1,17 +1,20 @@
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/course_session.dart';
+import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/schedule_import.dart';
-import 'package:orbit/providers/account_sync_providers.dart';
-import 'package:orbit/providers/database_providers.dart';
-import 'package:orbit/providers/reminder_providers.dart';
+import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/services/account_sync_service.dart';
 import 'package:orbit/services/schedule_sync_coordinator.dart';
+import 'package:orbit/services/secure_key_value_store.dart';
 import 'package:orbit/services/settings_service.dart';
+import 'package:orbit/services/webdav_client.dart';
+import 'package:orbit/services/webdav_credential_store.dart';
+import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -54,33 +57,19 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  test('password and display name rules match the account forms', () {
-    expect(isValidOrbitPassword('orbit123'), isTrue);
-    expect(isValidOrbitPassword('12345678'), isFalse);
-    expect(isValidOrbitPassword('abcdefgh'), isFalse);
-    expect(isValidOrbitPassword('a1short'), isFalse);
-    expect(isValidOrbitPassword('a12345678901234567890'), isFalse);
-    expect(isValidOrbitUsername(''), isTrue);
-    expect(isValidOrbitUsername('星'), isTrue);
-    expect(isValidOrbitUsername('Orbit user'), isTrue);
-    expect(isValidOrbitUsername('line\nbreak'), isFalse);
-  });
-
-  test('account profile metadata persists with the active account', () async {
-    const account = SyncAccount(
-      uid: 'user-1',
-      email: 'one@example.com',
-      username: 'Orbit user',
-      avatarFileId: 'cloud://avatar-file',
+  test('WebDAV account identity persists with the local binding', () async {
+    const config = WebDavConfig(
+      serverUrl: 'https://files.example/dav/',
+      username: 'sync-user',
     );
-
+    final account = config.toSyncAccount();
     await database.setActiveSyncAccount(account);
 
     final restored = await database.activeSyncAccount();
     expect(restored?.uid, account.uid);
-    expect(restored?.email, account.email);
-    expect(restored?.username, account.username);
-    expect(restored?.avatarFileId, account.avatarFileId);
+    expect(restored?.email, 'sync-user');
+    expect(restored?.username, 'files.example');
+    expect(await database.boundSyncAccountUid(), account.uid);
   });
 
   test('local writes queue and coalesce only while signed in', () async {
@@ -451,13 +440,7 @@ void main() {
     await database.setActiveSyncAccount(
       const SyncAccount(uid: 'user-1', email: 'one@example.com'),
     );
-    final coordinator = ScheduleSyncCoordinator(
-      database: database,
-      backend: _MemoryBackend(),
-      loadConfiguration: () async => const ImportConfiguration(),
-      saveConfiguration: (_) async {},
-      onCoursesChanged: () async {},
-    );
+    await database.setActiveSyncAccount(null);
     final after = ImportConfiguration(
       semesters: [
         SemesterPlan(
@@ -468,7 +451,8 @@ void main() {
       ],
     );
 
-    await coordinator.enqueueConfigurationChange(
+    await ScheduleSyncCoordinator.enqueueConfigurationChange(
+      database,
       const ImportConfiguration(),
       after,
     );
@@ -589,104 +573,204 @@ void main() {
   });
 
   test(
-    'transient startup restore failure keeps stored signed-in account while session_invalid signs out',
+    'WebDAV authorization failures keep local data and the binding',
     () async {
-      SharedPreferences.setMockInitialValues({});
       const stored = SyncAccount(uid: 'user-1', email: 'one@example.com');
       await database.setActiveSyncAccount(stored);
-
-      final transientContainer = ProviderContainer(
-        overrides: [
-          appDatabaseProvider.overrideWithValue(database),
-          settingsServiceProvider.overrideWithValue(SettingsService()),
-          accountServiceProvider.overrideWithValue(
-            _RestoringAccountService(
-              () async => throw const AccountSyncException(
-                'http_502',
-                'upstream unavailable',
-              ),
-            ),
-          ),
-        ],
+      await database.applyRemoteEntities([
+        const SyncEntity(
+          type: SyncEntityType.statistic,
+          id: 'day|2026-09-21',
+          payload: {
+            'kind': 'day',
+            'date': '2026-09-21',
+            'updatedAt': '2026-09-21T08:00:00Z',
+          },
+        ),
+      ]);
+      final backend = _MemoryBackend(
+        pullError: const WebDavException(
+          WebDavErrorCode.unauthorized,
+          'HTTP 401',
+          statusCode: 401,
+        ),
       );
-      addTearDown(transientContainer.dispose);
-
-      final transientStatus = await transientContainer.read(
-        accountSyncProvider.future,
+      final coordinator = ScheduleSyncCoordinator(
+        database: database,
+        backend: backend,
+        loadConfiguration: () async => const ImportConfiguration(),
+        saveConfiguration: (_) async {},
+        onCoursesChanged: () async {},
       );
-      expect(transientStatus.signedIn, isTrue);
-      expect(transientStatus.account?.uid, stored.uid);
-      expect(transientStatus.phase, SyncPhase.error);
+      final status = await coordinator.synchronize();
+      expect(backend.pullCursors, [0]);
+      expect(status.phase, SyncPhase.error);
+      expect(status.message, 'unauthorized');
+      expect(status.account?.uid, stored.uid);
       expect((await database.activeSyncAccount())?.uid, stored.uid);
-
-      final invalidContainer = ProviderContainer(
-        overrides: [
-          appDatabaseProvider.overrideWithValue(database),
-          settingsServiceProvider.overrideWithValue(SettingsService()),
-          accountServiceProvider.overrideWithValue(
-            _RestoringAccountService(
-              () async => throw const AccountSyncException(
-                'session_invalid',
-                'revoked',
-              ),
-            ),
-          ),
-        ],
+      expect(await database.boundSyncAccountUid(), stored.uid);
+      expect(
+        (await database.statisticsRecords()).single['id'],
+        'day|2026-09-21',
       );
-      addTearDown(invalidContainer.dispose);
-
-      final invalidStatus = await invalidContainer.read(
-        accountSyncProvider.future,
-      );
-      expect(invalidStatus.signedIn, isFalse);
-      expect(await database.activeSyncAccount(), isNull);
     },
   );
 
-  test('session loss during startup sync shows local statistics', () async {
+  test('sync never exports WebDAV, WeMUST, or Moodle credentials', () async {
     SharedPreferences.setMockInitialValues({});
-    const stored = SyncAccount(uid: 'user-1', email: 'one@example.com');
-    await database.setActiveSyncAccount(stored);
-    await database.applyRemoteEntities([
-      const SyncEntity(
-        type: SyncEntityType.statistic,
-        id: 'day|2026-09-21',
-        payload: {
-          'kind': 'day',
-          'date': '2026-09-21',
-          'updatedAt': '2026-09-21T08:00:00Z',
-        },
+    const webDav = WebDavCredentials(
+      config: WebDavConfig(
+        serverUrl: 'https://files.example/dav/',
+        username: 'sync',
       ),
-    ]);
-    final backend = _MemoryBackend(
-      pullError: const AccountSyncException('session_invalid'),
+      password: 'webdav-private-password',
     );
+    const weMustPassword = 'wemust-private-password';
+    const moodleToken = 'moodle-private-token';
+    final storage = _MemorySecureStore();
+    await WebDavCredentialStore(storage: storage).saveCredentials(webDav);
+    final weMust = FlutterWemustCredentialStore(storage: storage);
+    await weMust.saveCredentials('student', weMustPassword);
+    await weMust.saveMoodleToken(moodleToken);
+    await database.setActiveSyncAccount(webDav.config.toSyncAccount());
+    await database.upsertSessions([_session()]);
+    final settings = SettingsService();
+    final backend = _MemoryBackend();
     final coordinator = ScheduleSyncCoordinator(
       database: database,
+      settings: settings,
       backend: backend,
-      loadConfiguration: () async => const ImportConfiguration(),
-      saveConfiguration: (_) async {},
+      loadConfiguration: settings.loadImportConfiguration,
+      saveConfiguration: settings.saveImportConfiguration,
       onCoursesChanged: () async {},
     );
-    final container = ProviderContainer(
-      overrides: [
-        appDatabaseProvider.overrideWithValue(database),
-        settingsServiceProvider.overrideWithValue(SettingsService()),
-        accountServiceProvider.overrideWithValue(
-          _RestoringAccountService(() async => stored),
-        ),
-        scheduleSyncCoordinatorProvider.overrideWithValue(coordinator),
-      ],
-    );
-    addTearDown(container.dispose);
 
-    final status = await container.read(accountSyncProvider.future);
-    expect(backend.pullCursors, [0]);
-    expect(status.signedIn, isFalse);
-    expect(await database.activeSyncAccount(), isNull);
-    expect(await database.boundSyncAccountUid(), stored.uid);
-    expect((await database.statisticsRecords()).single['id'], 'day|2026-09-21');
+    expect((await coordinator.synchronize()).phase, SyncPhase.idle);
+    expect(
+      backend.pushedMutations.map((m) => m.entity.type),
+      containsAll([SyncEntityType.courseSession, SyncEntityType.settingGroup]),
+    );
+    final outgoing = jsonEncode(
+      backend.pushedMutations.map((m) => m.toJson()).toList(),
+    );
+    for (final secret in [webDav.password, weMustPassword, moodleToken]) {
+      expect(storage.values.values, contains(secret));
+      expect(outgoing, isNot(contains(secret)));
+    }
   });
+
+  test(
+    'pulling a restored snapshot replaces local data before uploads',
+    () async {
+      const account = SyncAccount(uid: 'webdav:restored', email: 'sync');
+      await database.setActiveSyncAccount(account);
+      await database.setSyncCursor(account.uid, 3);
+      await database.upsertSessions([
+        _session(room: 'Pending edit'),
+        _session(id: 'local-only'),
+      ]);
+      await database.saveDeadline(
+        Deadline(
+          id: 'ddl-1',
+          title: 'Pending deadline',
+          subject: 'Mathematics',
+          dueAt: DateTime(2026, 9, 21),
+          leadMinutes: const [],
+        ),
+      );
+      await database.applyRemoteEntities([
+        const SyncEntity(
+          type: SyncEntityType.statistic,
+          id: 'day|2026-09-21',
+          revision: 2,
+          payload: {
+            'kind': 'day',
+            'date': '2026-09-21',
+            'updatedAt': '2026-09-21T10:00:00Z',
+            'duration': 90,
+          },
+        ),
+        const SyncEntity(
+          type: SyncEntityType.statistic,
+          id: 'day|2026-09-22',
+          revision: 3,
+          payload: {
+            'kind': 'day',
+            'date': '2026-09-22',
+            'updatedAt': '2026-09-22T10:00:00Z',
+          },
+        ),
+      ], accountUid: account.uid);
+      final backend = _RestoredMemoryBackend([
+        SyncEntity(
+          type: SyncEntityType.courseSession,
+          id: 'course-1',
+          revision: 4,
+          payload: courseSessionSyncPayload(_session(room: 'Snapshot room')),
+        ),
+        const SyncEntity(
+          type: SyncEntityType.deadline,
+          id: 'ddl-1',
+          payload: {},
+          revision: 5,
+          deleted: true,
+        ),
+        const SyncEntity(
+          type: SyncEntityType.statistic,
+          id: 'day|2026-09-21',
+          revision: 6,
+          payload: {
+            'kind': 'day',
+            'date': '2026-09-21',
+            'updatedAt': '2026-09-21T08:00:00Z',
+            'duration': 45,
+          },
+        ),
+        const SyncEntity(
+          type: SyncEntityType.statistic,
+          id: 'day|2026-09-22',
+          payload: {},
+          revision: 7,
+          deleted: true,
+        ),
+      ]);
+      var refreshes = 0;
+      final coordinator = ScheduleSyncCoordinator(
+        database: database,
+        backend: backend,
+        loadConfiguration: () async => const ImportConfiguration(),
+        saveConfiguration: (_) async {},
+        onCoursesChanged: () async {
+          refreshes++;
+        },
+      );
+
+      expect((await coordinator.pullRestoredSnapshot()).phase, SyncPhase.idle);
+      expect(backend.pullCursors, [3, 4]);
+      expect(backend.pushedMutations, isEmpty);
+      expect(await database.syncCursor(account.uid), 7);
+      expect(refreshes, 1);
+      expect(
+        (await database.localCourseSyncEntities())
+            .singleWhere((item) => item.id == 'course-1')
+            .payload['room'],
+        'Snapshot room',
+      );
+      expect(await database.getDeadlineById('ddl-1'), isNull);
+      expect(
+        (await database.statisticsRecords(
+          owner: account.uid,
+        )).single['duration'],
+        45,
+      );
+      expect(
+        (await database.pendingSyncMutations()).map(
+          (mutation) => mutation.entity.id,
+        ),
+        ['local-only'],
+      );
+    },
+  );
 
   test(
     'applyRemoteEntities targets explicit accountUid and does not leak statistics into guest',
@@ -712,50 +796,17 @@ void main() {
   );
 }
 
-class _RestoringAccountService implements AccountService {
-  _RestoringAccountService(this._restore);
-
-  final Future<SyncAccount?> Function() _restore;
+class _MemorySecureStore implements SecureKeyValueStore {
+  final values = <String, String>{};
 
   @override
-  bool get configured => true;
+  Future<String?> read(String key) async => values[key];
 
   @override
-  Future<SyncAccount?> restoreSession() => _restore();
+  Future<void> write(String key, String value) async => values[key] = value;
 
   @override
-  Future<SyncAccount> refreshAccount() async => throw UnimplementedError();
-
-  @override
-  Future<SyncAccount> signIn(String email, String password) async =>
-      throw UnimplementedError();
-
-  @override
-  Future<VerificationChallenge> signUp(
-    String email,
-    String password, {
-    String? username,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<PasswordResetChallenge> beginPasswordReset(String email) async =>
-      throw UnimplementedError();
-
-  @override
-  Future<SyncAccount> updateProfile(
-    SyncAccount account, {
-    required String username,
-    AccountAvatarUpload? avatar,
-  }) async => throw UnimplementedError();
-
-  @override
-  Future<String?> avatarDownloadUrl(String? fileId) async => null;
-
-  @override
-  Future<void> signOut() async {}
-
-  @override
-  Future<void> deleteAccount(String password) async {}
+  Future<void> delete(String key) async => values.remove(key);
 }
 
 class _BisectingBackend extends _MemoryBackend {
@@ -781,6 +832,7 @@ class _MemoryBackend implements SyncBackend {
   final List<int> pullCursors = [];
   final List<int> pushBatchSizes = [];
   final List<SyncOperation> pushedOperations = [];
+  final List<SyncMutation> pushedMutations = [];
   bool _returned = false;
 
   @override
@@ -803,6 +855,7 @@ class _MemoryBackend implements SyncBackend {
   @override
   Future<SyncPushResult> push(List<SyncMutation> mutations, int cursor) async {
     pushBatchSizes.add(mutations.length);
+    pushedMutations.addAll(mutations);
     pushedOperations.addAll(mutations.map((mutation) => mutation.operation));
     return SyncPushResult(
       accepted: {for (final mutation in mutations) mutation.mutationId: 10},
@@ -834,6 +887,24 @@ class _OptimizedMemoryBackend extends _MemoryBackend
         cursor: 10,
       ),
       pull: SyncPullResult(entities: [pulled!], cursor: 10),
+    );
+  }
+}
+
+class _RestoredMemoryBackend extends _MemoryBackend {
+  _RestoredMemoryBackend(this.entities);
+
+  final List<SyncEntity> entities;
+
+  @override
+  Future<SyncPullResult> pull(int cursor, {int limit = 200}) async {
+    pullCursors.add(cursor);
+    final unseen = entities.where((item) => item.revision > cursor).toList();
+    final page = cursor == 3 ? unseen.take(1).toList() : unseen;
+    return SyncPullResult(
+      entities: page,
+      cursor: page.last.revision,
+      hasMore: page.length < unseen.length,
     );
   }
 }

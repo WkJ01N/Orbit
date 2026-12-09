@@ -15,7 +15,7 @@
 | 桌面微件（Android） | 原生「下一节课」紧凑卡与「今日课表」可滚动列表；支持展示近期未完成 DDL、主题与课程多彩配色同步、背景不透明度调节及节点自动刷新 |
 | 考试、DDL 与统计 | 独立考试日程与默认强提醒；支持按日/周/月批量生成 DDL；按学期与课程累计学时，游客/账号统计隔离与归属保护 |
 | 导入、导出与备份 | XLSX / CSV 智能识别与自定义模板；JSON 完整备份与分项恢复；支持包含 `VALARM` 提醒与 DDL 的 `.ics` 日历导出 |
-| 账号与云同步（可选） | CloudBase 邮箱账号登录（最多 5 台设备）；本地优先同步课程、模板、学期、DDL 与统计，支持冲突历史回溯 |
+| WebDAV 同步（可选） | 连接自选的 WebDAV 服务器；按分类同步课程、模板、学期、DDL、便携设置与统计，支持冲突历史和远程快照 |
 | 外观与扩展 | Material 3 单/多色主题与课程自定义配色；自定义字体与图片/GIF/视频背景（按需下载）；支持繁中 / 简中 / English |
 
 ## 安装使用
@@ -37,18 +37,11 @@ flutter test
 flutter run -d android   # 或 windows
 ```
 
-构建正式发布包（连接自建 CloudBase 环境时，按 [CloudBase 部署说明](cloudbase/README.md) 替换参数）：
+构建正式发布包。WebDAV 连接在应用的同步设置中配置：
 
 ```bash
-flutter build apk --release \
-  --dart-define=ORBIT_CLOUDBASE_ENV=<你的环境 ID> \
-  --dart-define=ORBIT_CLOUDBASE_REGION=ap-shanghai \
-  --dart-define=ORBIT_API_BASE_URL=https://<CloudBase 默认域名>/orbit
-
-flutter build windows --release \
-  --dart-define=ORBIT_CLOUDBASE_ENV=<你的环境 ID> \
-  --dart-define=ORBIT_CLOUDBASE_REGION=ap-shanghai \
-  --dart-define=ORBIT_API_BASE_URL=https://<CloudBase 默认域名>/orbit
+flutter build apk --release
+flutter build windows --release
 ```
 
 > **提示**：项目在 `pubspec.yaml` 中配置了 `hooks.user_defines.sqlite3.source: system`，直接复用系统自带 SQLite（Windows 为 `winsqlite3.dll`），避免测试或构建时卡在外部二进制下载。
@@ -58,7 +51,6 @@ flutter build windows --release \
 - 版本更新：[CHANGELOG.md](CHANGELOG.md) · [v1.7.0 发布说明](docs/releases/v1.7.0.md)
 - 使用与功能：[课表导入指南](docs/importing-schedules.md) · [导航与 WeMust 打卡辅助](docs/navigation-assistance.md) · [DDL 强提醒说明](docs/ddl-strong-reminders.md)
 - 外观与动效：[字体设置](docs/typography.md) · [页面背景](docs/page-backgrounds.md) · [启动与入场动画](docs/launch-animation.md)
-- 云端服务：[CloudBase 部署说明](cloudbase/README.md)
 
 ## 开源许可
 

@@ -97,17 +97,11 @@ class SyncConflict {
 }
 
 class SyncAccount {
-  const SyncAccount({
-    required this.uid,
-    required this.email,
-    this.username,
-    this.avatarFileId,
-  });
+  const SyncAccount({required this.uid, required this.email, this.username});
 
   final String uid;
   final String email;
   final String? username;
-  final String? avatarFileId;
 }
 
 class SyncStatus {

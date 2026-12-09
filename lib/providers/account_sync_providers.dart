@@ -1,56 +1,89 @@
-import 'package:orbit/providers/archive_providers.dart';
-import 'package:orbit/services/sync_scope_service.dart';
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
+import 'package:orbit/models/webdav_sync.dart';
+import 'package:orbit/providers/archive_providers.dart';
+import 'package:orbit/providers/course_color_providers.dart';
 import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/providers/schedule_providers.dart';
+import 'package:orbit/providers/statistics_providers.dart';
 import 'package:orbit/services/account_sync_service.dart';
-import 'package:orbit/services/account_avatar_cache.dart';
-import 'package:orbit/services/orbit_api_client.dart';
 import 'package:orbit/services/schedule_sync_coordinator.dart';
+import 'package:orbit/services/sync_scope_service.dart';
+import 'package:orbit/services/webdav_client.dart';
+import 'package:orbit/services/webdav_credential_store.dart';
+import 'package:orbit/services/webdav_sync_backend.dart';
 
-final cloudBaseGatewayProvider = Provider((ref) => CloudBaseGateway());
+final webDavCredentialStoreProvider = Provider(
+  (ref) => WebDavCredentialStore(),
+);
+final webDavClientProvider = Provider((ref) => WebDavClient());
 
-final orbitApiClientProvider = Provider((ref) {
-  final gateway = ref.watch(cloudBaseGatewayProvider);
-  return OrbitApiClient(environment: gateway.environment);
+final webDavAccountServiceProvider = Provider(
+  (ref) => WebDavAccountService(
+    credentialStore: ref.watch(webDavCredentialStoreProvider),
+    client: ref.watch(webDavClientProvider),
+  ),
+);
+
+final webDavCredentialsProvider =
+    AsyncNotifierProvider<WebDavCredentialsNotifier, WebDavCredentials?>(
+      WebDavCredentialsNotifier.new,
+    );
+
+class WebDavCredentialsNotifier extends AsyncNotifier<WebDavCredentials?> {
+  @override
+  Future<WebDavCredentials?> build() =>
+      ref.watch(webDavAccountServiceProvider).restoreCredentials();
+
+  void _replace(WebDavCredentials? credentials) =>
+      state = AsyncData(credentials);
+}
+
+final webDavSyncBackendProvider = Provider<WebDavSyncBackend?>((ref) {
+  final credentials = ref.watch(webDavCredentialsProvider).valueOrNull;
+  if (credentials == null) return null;
+  return WebDavSyncBackend(
+    client: ref.watch(webDavClientProvider),
+    credentials: credentials,
+  );
 });
 
-final accountServiceProvider = Provider<AccountService>(
-  (ref) => CloudBaseAccountService(
-    ref.watch(cloudBaseGatewayProvider),
-    ref.watch(orbitApiClientProvider),
-  ),
+final syncBackendProvider = Provider<SyncBackend?>(
+  (ref) => ref.watch(webDavSyncBackendProvider),
 );
 
-final accountAvatarCacheProvider = Provider<AccountAvatarCache>(
-  (ref) => AccountAvatarCache(),
-);
+const _notConfigured = AccountSyncException('webdav_not_configured');
 
-final syncScopeServiceProvider = Provider(
-  (ref) => SyncScopeService(
+final syncScopeServiceProvider = Provider((ref) {
+  final backend = ref.watch(webDavSyncBackendProvider);
+  return SyncScopeService(
     ref.watch(settingsServiceProvider),
-    ref.watch(orbitApiClientProvider),
-  ),
-);
-
-final syncBackendProvider = Provider<SyncBackend>(
-  (ref) => CloudBaseSyncBackend(
-    ref.watch(orbitApiClientProvider),
-    scope: ref.watch(syncScopeServiceProvider),
-  ),
-);
+    loadPolicy: () async {
+      if (backend == null) throw _notConfigured;
+      return backend.loadSyncPolicy();
+    },
+    savePolicy: (policy) async {
+      if (backend == null) throw _notConfigured;
+      return backend.saveSyncPolicy(policy);
+    },
+  );
+});
 
 final importConfigurationRefreshProvider = StateProvider<int>((ref) => 0);
 
 final autoSyncSettingsProvider =
     AsyncNotifierProvider<AutoSyncSettingsNotifier, AutoSyncSettings>(
       AutoSyncSettingsNotifier.new,
+    );
+
+final accountSyncConnectivityProvider =
+    Provider<Future<List<ConnectivityResult>> Function()>(
+      (ref) => Connectivity().checkConnectivity,
     );
 
 class AutoSyncSettingsNotifier extends AsyncNotifier<AutoSyncSettings> {
@@ -70,40 +103,49 @@ class AutoSyncSettingsNotifier extends AsyncNotifier<AutoSyncSettings> {
   }
 }
 
+final _portableSettingsProviders = <ProviderBase<Object?>>[
+  reminderSettingsProvider,
+  localeProvider,
+  themeColorProvider,
+  themeModeProvider,
+  themeStyleProvider,
+  courseColorOverridesProvider,
+  courseIconOverridesProvider,
+  automaticCourseColorIdsProvider,
+  colorSchemeProvider,
+  multicolorSettingsProvider,
+  scheduleDisplaySettingsProvider,
+  archiveSettingsProvider,
+  gridDefaultWeekModeProvider,
+  weekStartDayProvider,
+  gridDensityProvider,
+];
+
 final scheduleSyncCoordinatorProvider = Provider<ScheduleSyncCoordinator>((
   ref,
 ) {
+  final backend = ref.watch(syncBackendProvider);
+  if (backend == null) throw _notConfigured;
   final settings = ref.watch(settingsServiceProvider);
   return ScheduleSyncCoordinator(
     settings: settings,
     scope: ref.watch(syncScopeServiceProvider),
     database: ref.watch(appDatabaseProvider),
-    backend: ref.watch(syncBackendProvider),
+    backend: backend,
     loadConfiguration: settings.loadImportConfiguration,
     saveConfiguration: settings.saveImportConfiguration,
     onCoursesChanged: () async {
       ref.read(scheduleRefreshProvider.notifier).state++;
+      ref.read(deadlinesRefreshProvider.notifier).state++;
       ref.read(importConfigurationRefreshProvider.notifier).state++;
-      for (final p in [
-        localeProvider,
-        themeColorProvider,
-        themeModeProvider,
-        themeStyleProvider,
-        courseColorOverridesProvider,
-        courseIconOverridesProvider,
-        colorSchemeProvider,
-        multicolorSettingsProvider,
-        scheduleDisplaySettingsProvider,
-      ]) {
-        ref.invalidate(p);
+      for (final provider in _portableSettingsProviders) {
+        if (provider != reminderSettingsProvider) ref.invalidate(provider);
       }
-      ref.invalidate(archiveSettingsProvider);
-      ref.invalidate(gridDefaultWeekModeProvider);
-      ref.invalidate(weekStartDayProvider);
-      ref.invalidate(gridDensityProvider);
       ref.invalidate(effectiveReminderSettingsProvider);
-      ref.invalidate(reminderSettingsProvider);
-      await ref.read(reminderSettingsProvider.notifier).resyncReminders();
+      await Future.wait([
+        ref.read(statisticsSnapshotProvider.notifier).refresh(reconcile: true),
+        ref.read(reminderSettingsProvider.notifier).reloadAfterSync(),
+      ]);
     },
   );
 });
@@ -114,202 +156,233 @@ final accountSyncProvider =
     );
 
 class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
+  Future<void> _actions = Future.value();
   Timer? _debounce;
-  StreamSubscription<void>? _changes;
   Future<void>? _syncRun;
   bool _syncQueued = false;
   bool _suppressLocalTrigger = false;
-  Future<void>? _profileRefresh;
+  bool _listening = false;
+  bool _disposed = false;
+  int _accountChanges = 0;
 
   @override
-  Future<SyncStatus> build() async {
+  Future<SyncStatus> build() {
+    _listening = false;
+    _disposed = false;
     ref.onDispose(() {
+      _disposed = true;
       _debounce?.cancel();
-      unawaited(_changes?.cancel());
+      _syncQueued = false;
     });
-    final auth = ref.read(accountServiceProvider);
-    if (!auth.configured) {
-      return const SyncStatus(
-        phase: SyncPhase.disabled,
-        message: 'cloud_not_configured',
-      );
-    }
-    for (final provider in <ProviderListenable<Object?>>[
-      reminderSettingsProvider,
-      localeProvider,
-      themeColorProvider,
-      themeModeProvider,
-      themeStyleProvider,
-      courseColorOverridesProvider,
-      courseIconOverridesProvider,
-      colorSchemeProvider,
-      multicolorSettingsProvider,
-      scheduleDisplaySettingsProvider,
-      archiveSettingsProvider,
-      gridDefaultWeekModeProvider,
-      weekStartDayProvider,
-      gridDensityProvider,
-    ]) {
-      ref.listen(provider, (_, _) {
-        if (!_suppressLocalTrigger) scheduleSync();
-      });
-    }
-    _changes = ref.read(appDatabaseProvider).syncChanges.listen((_) {
-      if (!_suppressLocalTrigger) scheduleSync();
-    });
+    return _serialize(_restore);
+  }
+
+  Future<T> _serialize<T>(Future<T> Function() operation) {
+    final result = _actions.then((_) => operation());
+    _actions = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  Future<T> _changeAccount<T>(Future<T> Function() operation) {
+    _accountChanges++;
+    _debounce?.cancel();
+    _syncQueued = false;
+    return _serialize(operation).whenComplete(() => _accountChanges--);
+  }
+
+  Future<SyncStatus> _restore() async {
+    var current = const SyncStatus();
     try {
-      final stored = await ref.read(appDatabaseProvider).activeSyncAccount();
-      final account = await auth.restoreSession();
-      if (account == null) {
-        if (stored != null) {
-          await ref.read(appDatabaseProvider).setActiveSyncAccount(null);
+      final credentials = await (ref.read(webDavCredentialsProvider).hasError
+          ? ref.refresh(webDavCredentialsProvider.future)
+          : ref.read(webDavCredentialsProvider.future));
+      if (_disposed) return const SyncStatus();
+      final database = ref.read(appDatabaseProvider);
+      if (credentials == null) {
+        if (await database.activeSyncAccount() != null) {
+          await database.setActiveSyncAccount(null);
         }
         return const SyncStatus();
       }
-      if (stored?.uid != account.uid) {
-        return SyncStatus(phase: SyncPhase.needsInitialMerge, account: account);
+      final account = credentials.config.toSyncAccount();
+      current = SyncStatus(
+        phase: SyncPhase.needsInitialMerge,
+        account: account,
+      );
+      current = await _activateIfBound(account);
+      if (!_disposed && current.phase != SyncPhase.needsInitialMerge) {
+        _listenForChanges();
+        if (await _allowsSync(SyncTrigger.startup)) {
+          _suppressLocalTrigger = true;
+          try {
+            return await _synchronizeAccount(account);
+          } finally {
+            _suppressLocalTrigger = false;
+          }
+        }
       }
-      final settings = await ref
-          .read(settingsServiceProvider)
-          .loadAutoSyncSettings();
-      if (!settings.allows(SyncTrigger.startup)) {
-        return ref.read(scheduleSyncCoordinatorProvider).status();
-      }
-      _suppressLocalTrigger = true;
-      try {
-        return await _synchronizeAccount();
-      } finally {
-        _suppressLocalTrigger = false;
-      }
+      return current;
     } catch (error) {
-      final stored = await ref.read(appDatabaseProvider).activeSyncAccount();
-      if (isAccountSessionInvalid(error)) {
-        await ref.read(appDatabaseProvider).setActiveSyncAccount(null);
-        return const SyncStatus();
-      }
-      if (stored != null && isAccountNetworkError(error)) {
-        return SyncStatus(
-          phase: SyncPhase.offline,
-          account: stored,
-          message: '$error',
+      final failed = _failedStatus(current, error);
+      return current.phase == SyncPhase.needsInitialMerge
+          ? failed.copyWith(phase: SyncPhase.needsInitialMerge)
+          : failed;
+    }
+  }
+
+  Future<SyncStatus> _activateIfBound(SyncAccount account) async {
+    final database = ref.read(appDatabaseProvider);
+    final bound = await database.boundSyncAccountUid();
+    if (bound != account.uid) {
+      await database.setActiveSyncAccount(null);
+      return SyncStatus(phase: SyncPhase.needsInitialMerge, account: account);
+    }
+    await database.setActiveSyncAccount(account);
+    return ref.read(scheduleSyncCoordinatorProvider).status();
+  }
+
+  void _listenForChanges() {
+    if (_listening || _disposed) return;
+    _listening = true;
+    for (final provider in _portableSettingsProviders) {
+      ref.listen(provider, (previous, next) {
+        if (previous != next &&
+            (previous is! AsyncValue || previous.hasValue)) {
+          scheduleSync();
+        }
+      });
+    }
+    final changes = ref.read(appDatabaseProvider).syncChanges.listen((_) {
+      scheduleSync();
+    });
+    ref.onDispose(() => unawaited(changes.cancel()));
+  }
+
+  Future<void> testWebDavConnection(WebDavCredentials credentials) =>
+      ref.read(webDavAccountServiceProvider).testConnection(credentials);
+
+  Future<InitialSyncPreview?> connectWebDav(WebDavCredentials credentials) =>
+      _changeAccount(() async {
+        final account = await ref
+            .read(webDavAccountServiceProvider)
+            .connect(credentials);
+        state = AsyncData(
+          SyncStatus(phase: SyncPhase.needsInitialMerge, account: account),
         );
-      }
-      return SyncStatus(
-        phase: SyncPhase.error,
-        account: stored,
-        message: '$error',
-      );
-    }
+        _publishCredentials(credentials);
+        final connected = await _activateIfBound(account);
+        state = AsyncData(connected);
+        if (connected.phase != SyncPhase.needsInitialMerge) {
+          _listenForChanges();
+          return null;
+        }
+        return ref
+            .read(scheduleSyncCoordinatorProvider)
+            .previewInitialMerge(account);
+      });
+
+  Future<void> disconnectWebDav() => _changeAccount(() async {
+    await ref.read(webDavAccountServiceProvider).disconnect();
+    _publishCredentials(null);
+    state = const AsyncData(SyncStatus());
+    await ref.read(appDatabaseProvider).setActiveSyncAccount(null);
+  });
+
+  void _publishCredentials(WebDavCredentials? credentials) {
+    ref.read(webDavCredentialsProvider.notifier)._replace(credentials);
+    ref.invalidate(webDavSyncBackendProvider);
   }
 
-  bool get configured => ref.read(accountServiceProvider).configured;
-
-  Future<InitialSyncPreview> signIn(String email, String password) async {
-    state = const AsyncLoading();
-    try {
-      final account = await ref
-          .read(accountServiceProvider)
-          .signIn(email, password);
-      final preview = await ref
-          .read(scheduleSyncCoordinatorProvider)
-          .previewInitialMerge(account);
-      state = AsyncData(
-        SyncStatus(phase: SyncPhase.needsInitialMerge, account: account),
-      );
-      return preview;
-    } catch (error, stack) {
-      state = AsyncError(error, stack);
-      rethrow;
-    }
-  }
-
-  Future<VerificationChallenge> signUp(
-    String email,
-    String password, {
-    String? username,
-  }) => ref
-      .read(accountServiceProvider)
-      .signUp(email, password, username: username);
-
-  Future<InitialSyncPreview> finishVerification(
-    VerificationChallenge challenge,
-    String code,
-  ) async {
-    state = const AsyncLoading();
-    try {
-      final account = await challenge.verify(code);
-      final preview = await ref
-          .read(scheduleSyncCoordinatorProvider)
-          .previewInitialMerge(account);
-      state = AsyncData(
-        SyncStatus(phase: SyncPhase.needsInitialMerge, account: account),
-      );
-      return preview;
-    } catch (error, stack) {
-      state = AsyncError(error, stack);
-      rethrow;
-    }
-  }
-
-  Future<PasswordResetChallenge> beginPasswordReset(String email) =>
-      ref.read(accountServiceProvider).beginPasswordReset(email);
+  Future<InitialSyncPreview> previewInitialMerge() => _serialize(() {
+    final account = _requireAccount();
+    return ref
+        .read(scheduleSyncCoordinatorProvider)
+        .previewInitialMerge(account);
+  });
 
   Future<void> confirmInitialMerge(
     InitialSyncPreview preview,
     Map<String, bool> conflictChoices, {
     bool mergeGuestStatistics = false,
-  }) async {
-    final account = state.value?.account;
-    if (account == null) {
+  }) => _changeAccount(() async {
+    final pending = state.valueOrNull;
+    if (pending?.phase != SyncPhase.needsInitialMerge) {
       throw const AccountSyncException('invalid_account');
     }
-    state = AsyncData(state.value!.copyWith(phase: SyncPhase.syncing));
-    _suppressLocalTrigger = true;
+    final account = _requireAccount();
+    if (preview.conflicts.any(
+      (item) => !conflictChoices.containsKey(item.id),
+    )) {
+      throw const AccountSyncException('unresolved_conflicts');
+    }
+    state = AsyncData(pending!.copyWith(phase: SyncPhase.syncing));
     try {
-      await ref
-          .read(scheduleSyncCoordinatorProvider)
-          .confirmInitialMerge(
-            account: account,
-            preview: preview,
-            useLocalForConflict: conflictChoices,
-            mergeGuestStatistics: mergeGuestStatistics,
-          );
-      ref.read(importConfigurationRefreshProvider.notifier).state++;
-      state = AsyncData(
-        await ref.read(scheduleSyncCoordinatorProvider).status(),
+      await _requireBackend().createSnapshotBackupIfExists();
+      final coordinator = ref.read(scheduleSyncCoordinatorProvider);
+      await coordinator.confirmInitialMerge(
+        account: account,
+        preview: preview,
+        useLocalForConflict: conflictChoices,
+        mergeGuestStatistics: mergeGuestStatistics,
+        synchronizeAfter: false,
       );
-    } catch (error, stack) {
-      state = AsyncError(error, stack);
+      state = AsyncData(await coordinator.synchronize());
+      ref.read(importConfigurationRefreshProvider.notifier).state++;
+      _listenForChanges();
+    } catch (_) {
+      state = AsyncData(pending);
       rethrow;
-    } finally {
-      _suppressLocalTrigger = false;
     }
-  }
+  });
 
-  Future<InitialSyncPreview> previewInitialMerge() async {
-    final account = state.value?.account;
-    if (account == null) {
-      throw const AccountSyncException('invalid_account');
-    }
-    return ref
-        .read(scheduleSyncCoordinatorProvider)
-        .previewInitialMerge(account);
-  }
-
-  Future<void> syncNow() async {
-    return triggerSync(SyncTrigger.manual);
-  }
+  Future<void> synchronizeNow() => triggerSync(SyncTrigger.manual);
 
   Future<void> triggerSync(SyncTrigger trigger) async {
+    if (!await _allowsSync(trigger) || !_readyToSync) return;
+    if (trigger == SyncTrigger.localChange) {
+      scheduleSync();
+    } else {
+      await _enqueueSync();
+    }
+  }
+
+  Future<bool> _allowsSync(SyncTrigger trigger) async {
     final settings = await ref
         .read(settingsServiceProvider)
         .loadAutoSyncSettings();
-    if (!settings.allows(trigger)) return;
-    if (trigger == SyncTrigger.localChange) {
-      scheduleSync();
-      return;
+    if (!settings.allows(trigger)) return false;
+    if (trigger == SyncTrigger.manual ||
+        settings.networkPolicy == SyncNetworkPolicy.any) {
+      return true;
     }
-    return _enqueueSync();
+    try {
+      final networks = await ref.read(accountSyncConnectivityProvider)();
+      return networks.contains(ConnectivityResult.wifi) ||
+          networks.contains(ConnectivityResult.ethernet);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool get _readyToSync {
+    if (_disposed || _accountChanges > 0) return false;
+    final current = state.valueOrNull;
+    return current?.account != null &&
+        current?.phase != SyncPhase.needsInitialMerge;
+  }
+
+  void scheduleSync() {
+    if (_suppressLocalTrigger || !_readyToSync) return;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(seconds: 2), () {
+      unawaited(_syncAfterLocalChange());
+    });
+  }
+
+  Future<void> _syncAfterLocalChange() async {
+    if (_readyToSync && await _allowsSync(SyncTrigger.localChange)) {
+      await _enqueueSync();
+    }
   }
 
   Future<void> _enqueueSync() {
@@ -318,174 +391,123 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
       _syncQueued = true;
       return running;
     }
-    final run = _drainSyncQueue();
-    _syncRun = run;
-    return run.whenComplete(() {
-      if (identical(_syncRun, run)) _syncRun = null;
-    });
-  }
-
-  Future<void> _drainSyncQueue() async {
-    do {
-      _syncQueued = false;
-      await _performSync();
-    } while (_syncQueued);
-  }
-
-  Future<SyncStatus> _synchronizeAccount() async {
-    final status = await ref
-        .read(scheduleSyncCoordinatorProvider)
-        .synchronize();
-    if (status.message != 'session_invalid') return status;
-    await ref.read(appDatabaseProvider).setActiveSyncAccount(null);
-    return const SyncStatus();
+    late final Future<void> run;
+    run =
+        _serialize(() async {
+          do {
+            _syncQueued = false;
+            if (_readyToSync) await _performSync();
+          } while (_syncQueued && _readyToSync);
+        }).whenComplete(() {
+          if (identical(_syncRun, run)) _syncRun = null;
+        });
+    return _syncRun = run;
   }
 
   Future<void> _performSync() async {
-    final current = state.value;
-    if (current == null ||
-        !current.signedIn ||
-        current.phase == SyncPhase.needsInitialMerge) {
-      return;
-    }
+    final current = state.valueOrNull!;
     state = AsyncData(current.copyWith(phase: SyncPhase.syncing));
     _suppressLocalTrigger = true;
     try {
-      final synchronized = await _synchronizeAccount();
-      state = AsyncData(synchronized);
-      if (synchronized.signedIn) {
-        ref.read(importConfigurationRefreshProvider.notifier).state++;
-      }
+      final synchronized = await _synchronizeAccount(current.account!);
+      if (!_disposed) state = AsyncData(synchronized);
     } catch (error) {
-      final message = '$error';
-      final offline = isAccountNetworkError(error);
-      state = AsyncData(
-        current.copyWith(
-          phase: offline ? SyncPhase.offline : SyncPhase.error,
-          message: message,
-        ),
-      );
+      if (!_disposed) state = AsyncData(_failedStatus(current, error));
     } finally {
       _suppressLocalTrigger = false;
     }
-  }
-
-  Future<void> updateProfile({
-    required String username,
-    AccountAvatarUpload? avatar,
-  }) async {
-    final current = state.value;
-    final account = current?.account;
-    if (current == null || account == null) {
-      throw const AccountSyncException('invalid_account');
-    }
-    final updated = await ref
-        .read(accountServiceProvider)
-        .updateProfile(account, username: username, avatar: avatar);
-    await ref.read(appDatabaseProvider).setActiveSyncAccount(updated);
-    if (avatar != null) {
-      final fileId = updated.avatarFileId;
-      if (fileId != null) {
-        try {
-          await ref
-              .read(accountAvatarCacheProvider)
-              .store(
-                uid: updated.uid,
-                fileId: fileId,
-                bytes: Uint8List.fromList(avatar.bytes),
-              );
-        } catch (_) {
-          // The cloud profile update succeeded; caching is best-effort.
-        }
-      }
-    }
-    state = AsyncData(current.copyWith(account: updated));
-  }
-
-  Future<void> refreshProfile() {
-    final active = _profileRefresh;
-    if (active != null) return active;
-    late final Future<void> run;
-    run = _refreshProfile().whenComplete(() {
-      if (identical(_profileRefresh, run)) _profileRefresh = null;
-    });
-    _profileRefresh = run;
-    return run;
-  }
-
-  Future<void> _refreshProfile() async {
-    final current = state.value;
-    final account = current?.account;
-    if (current == null || account == null) return;
-    try {
-      final updated = await ref.read(accountServiceProvider).refreshAccount();
-      if (updated.uid != account.uid) {
-        throw const AccountSyncException('session_invalid');
-      }
-      await ref.read(appDatabaseProvider).setActiveSyncAccount(updated);
-      final latest = state.value ?? current;
-      if (latest.account?.uid != updated.uid) return;
-      state = AsyncData(latest.copyWith(account: updated));
-    } catch (error) {
-      if (!isAccountSessionInvalid(error)) return;
-      await ref.read(appDatabaseProvider).setActiveSyncAccount(null);
-      state = const AsyncData(SyncStatus());
-    }
-  }
-
-  void scheduleSync() {
-    _debounce?.cancel();
-    _debounce = Timer(
-      const Duration(seconds: 2),
-      () => unawaited(_scheduleLocalSync()),
-    );
-  }
-
-  Future<void> _scheduleLocalSync() async {
-    final settings = await ref
-        .read(settingsServiceProvider)
-        .loadAutoSyncSettings();
-    if (settings.allows(SyncTrigger.localChange)) await _enqueueSync();
-  }
-
-  Future<void> signOut() async {
-    _debounce?.cancel();
-    _syncQueued = false;
-    await ref.read(accountServiceProvider).signOut();
-    await ref.read(appDatabaseProvider).setActiveSyncAccount(null);
-    state = const AsyncData(SyncStatus());
-  }
-
-  Future<void> deleteAccount(String password) async {
-    final account = state.value?.account;
-    if (account == null) {
-      throw const AccountSyncException('invalid_account');
-    }
-    await ref.read(accountServiceProvider).deleteAccount(password);
-    await ref
-        .read(appDatabaseProvider)
-        .setActiveSyncAccount(null, clearBinding: true);
-    try {
-      await ref.read(accountAvatarCacheProvider).clearUser(account.uid);
-    } catch (_) {
-      // Account deletion must not be reported as failed because of local cache.
-    }
-    state = const AsyncData(SyncStatus());
   }
 
   Future<List<SyncConflict>> conflicts() =>
       ref.read(appDatabaseProvider).syncConflicts();
 
-  Future<void> resolveConflict(SyncConflict conflict, bool useLocal) async {
-    _suppressLocalTrigger = true;
-    try {
-      await ref
-          .read(scheduleSyncCoordinatorProvider)
-          .resolveConflict(conflict, useLocal);
-    } finally {
-      _suppressLocalTrigger = false;
-    }
-    ref.read(importConfigurationRefreshProvider.notifier).state++;
-    await syncNow();
+  Future<void> resolveConflict(SyncConflict conflict, bool useLocal) =>
+      _serialize(() async {
+        if (!_readyToSync) throw const AccountSyncException('invalid_account');
+        _suppressLocalTrigger = true;
+        try {
+          await ref
+              .read(scheduleSyncCoordinatorProvider)
+              .resolveConflict(conflict, useLocal);
+        } finally {
+          _suppressLocalTrigger = false;
+        }
+        await _performSync();
+      });
+
+  Future<WebDavSnapshotInfo> createSnapshotBackup() =>
+      _serialize(() => _requireBackend().createSnapshotBackup());
+
+  Future<List<WebDavSnapshotInfo>> listSnapshotBackups() =>
+      _serialize(() => _requireBackend().listSnapshotBackups());
+
+  Future<void> restoreSnapshotBackup(String fileName) =>
+      _changeAccount(() async {
+        final current = state.valueOrNull;
+        if (current?.account == null ||
+            current?.phase == SyncPhase.needsInitialMerge) {
+          throw const AccountSyncException('invalid_account');
+        }
+        state = AsyncData(current!.copyWith(phase: SyncPhase.syncing));
+        try {
+          await _requireBackend().restoreSnapshotBackup(fileName);
+          final account = current.account!;
+          await ref.read(settingsServiceProvider).saveLocalJson(
+            _restoreKey(account.uid),
+            {'pending': true},
+          );
+          final synchronized = await _finishRestoredPull(account);
+          state = AsyncData(synchronized);
+          if (synchronized.phase != SyncPhase.idle) {
+            throw AccountSyncException(
+              synchronized.message ?? 'webdav_restore_pull_failed',
+            );
+          }
+          ref.read(importConfigurationRefreshProvider.notifier).state++;
+        } catch (error) {
+          state = AsyncData(_failedStatus(current, error));
+          rethrow;
+        }
+      });
+
+  static String _restoreKey(String uid) => 'webdav_restore_pull_$uid';
+
+  Future<SyncStatus> _synchronizeAccount(SyncAccount account) async {
+    final pending = await ref
+        .read(settingsServiceProvider)
+        .loadLocalJson(_restoreKey(account.uid));
+    if (pending['pending'] == true) return _finishRestoredPull(account);
+    return ref.read(scheduleSyncCoordinatorProvider).synchronize();
   }
+
+  Future<SyncStatus> _finishRestoredPull(SyncAccount account) async {
+    final pulled = await ref
+        .read(scheduleSyncCoordinatorProvider)
+        .pullRestoredSnapshot();
+    if (pulled.phase == SyncPhase.idle) {
+      await ref
+          .read(settingsServiceProvider)
+          .saveLocalJson(_restoreKey(account.uid), {});
+    }
+    return pulled;
+  }
+
+  SyncAccount _requireAccount() =>
+      state.valueOrNull?.account ??
+      (throw const AccountSyncException('invalid_account'));
+
+  WebDavSyncBackend _requireBackend() =>
+      ref.read(webDavSyncBackendProvider) ?? (throw _notConfigured);
+
+  SyncStatus _failedStatus(SyncStatus current, Object error) =>
+      current.copyWith(
+        phase: isAccountNetworkError(error)
+            ? SyncPhase.offline
+            : SyncPhase.error,
+        message: switch (error) {
+          AccountSyncException(:final code) => code,
+          WebDavException(:final code) => code.name,
+          _ => 'webdav_sync_failed',
+        },
+      );
 }
