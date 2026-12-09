@@ -211,7 +211,9 @@ void main() {
           tester.element(find.byType(SessionSearchPage)),
         )!;
         expect(search.animation!.isAnimating, isTrue);
-        expect(await _pixelAt(tester, capture, sample), [220, 30, 80, 255]);
+        // The covered page fades over the whole shared-axis transition.
+        final late = (await _pixelAt(tester, capture, sample))!;
+        expect(late[1], inExclusiveRange(30, middle[1]));
         expect(tester.element(find.byKey(marker)), same(previous));
         await tester.pumpAndSettle();
         expect(await _pixelAt(tester, capture, sample), [220, 30, 80, 255]);

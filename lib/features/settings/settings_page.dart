@@ -111,13 +111,10 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
             itemCount: 4,
             keepOutgoingTickers: true,
             keyPrefix: 'settings-category-layer',
-            fluid:
-                ref.watch(launchSettingsProvider).onPageSwitch &&
-                ref.watch(launchSettingsProvider).pageEnabled[3] &&
-                ref.watch(launchAnimationsEnabledProvider),
             duration:
                 ref.watch(launchSettingsProvider).onPageSwitch &&
-                    ref.watch(launchSettingsProvider).pageEnabled[3]
+                    ref.watch(launchSettingsProvider).pageEnabled[3] &&
+                    ref.watch(launchAnimationsEnabledProvider)
                 ? ref.watch(launchSettingsProvider).transitionDuration
                 : const Duration(milliseconds: 260),
             builder: (context, category, transition) => CategoryEntranceHost(

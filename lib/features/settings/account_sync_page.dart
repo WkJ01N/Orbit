@@ -389,15 +389,24 @@ class _AutoSyncSection extends ConsumerWidget {
             child: PageModule(
               child: DropdownButtonFormField<SyncNetworkPolicy>(
                 initialValue: value.networkPolicy,
+                isExpanded: true,
                 decoration: InputDecoration(labelText: text.syncNetwork),
                 items: [
                   DropdownMenuItem(
                     value: SyncNetworkPolicy.any,
-                    child: Text(text.syncNetworkAny),
+                    child: Text(
+                      text.syncNetworkAny,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   DropdownMenuItem(
                     value: SyncNetworkPolicy.unmetered,
-                    child: Text(text.syncNetworkUnmetered),
+                    child: Text(
+                      text.syncNetworkUnmetered,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
                 onChanged: value.enabled

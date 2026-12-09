@@ -185,8 +185,8 @@ class _BackgroundRouteThemeState extends State<_BackgroundRouteTheme> {
                   active: true,
                   startup: false,
                   secondary: true,
+                  animateNavigationModules: false,
                   route: widget.route,
-                  navigation: widget.route.animation,
                   child: widget.child,
                 ),
               ),
@@ -196,8 +196,8 @@ class _BackgroundRouteThemeState extends State<_BackgroundRouteTheme> {
   }
 }
 
-/// Keep Flutter's native motion and predictive back. Its default transition
-/// surfaces would otherwise cover the media plane outside Navigator.
+/// Applies shared-axis motion to one composited page layer and leaves the
+/// wallpaper plane beneath Navigator visible throughout the transition.
 class BackgroundPageTransitionsBuilder extends PageTransitionsBuilder {
   const BackgroundPageTransitionsBuilder({
     required this.platform,
@@ -208,39 +208,13 @@ class BackgroundPageTransitionsBuilder extends PageTransitionsBuilder {
   final Duration? Function()? fluidDuration;
   final bool Function()? suppressed;
 
-  PageTransitionsBuilder _delegate(BuildContext context) {
-    final transparent =
-        BackgroundRouteBinding.maybeOf(context)?.hasPaintedBackground ?? false;
-    return platform == TargetPlatform.android
-        ? PredictiveBackPageTransitionsBuilder(
-            fallbackColor: transparent ? Colors.transparent : null,
-          )
-        : _BackgroundZoomTransitionsBuilder(showScrim: !transparent);
-  }
-
   @override
   Duration get transitionDuration => suppressed?.call() == true
       ? Duration.zero
-      : fluidDuration?.call() ??
-            (platform == TargetPlatform.android
-                ? const PredictiveBackPageTransitionsBuilder()
-                      .transitionDuration
-                : const ZoomPageTransitionsBuilder().transitionDuration);
-  @override
-  Duration get reverseTransitionDuration => transitionDuration;
+      : fluidDuration?.call() ?? const Duration(milliseconds: 240);
 
   @override
-  DelegatedTransitionBuilder? get delegatedTransition =>
-      fluidDuration?.call() != null
-      ? null
-      : (context, animation, secondaryAnimation, allowSnapshotting, child) =>
-            _delegate(context).delegatedTransition?.call(
-              context,
-              animation,
-              secondaryAnimation,
-              allowSnapshotting,
-              child,
-            );
+  Duration get reverseTransitionDuration => transitionDuration;
 
   @override
   Widget buildTransitions<T>(
@@ -260,8 +234,6 @@ class BackgroundPageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-/// Preferences select the next navigation session. Editing them on a settled
-/// route never changes its transition tree or recreates its entrance host.
 class _BackgroundRouteMotion extends StatefulWidget {
   const _BackgroundRouteMotion({
     required this.route,
@@ -270,291 +242,100 @@ class _BackgroundRouteMotion extends StatefulWidget {
     required this.configuration,
     required this.child,
   });
+
   final PageRoute<dynamic> route;
   final Animation<double> animation, secondaryAnimation;
   final BackgroundPageTransitionsBuilder configuration;
   final Widget child;
+
   @override
   State<_BackgroundRouteMotion> createState() => _BackgroundRouteMotionState();
 }
 
 class _BackgroundRouteMotionState extends State<_BackgroundRouteMotion> {
   final _contentKey = GlobalKey();
-  late bool _fluid, _suppressed;
-  double _exitFrom = 1;
-  double _exitOpacity = 1;
-  bool _exiting = false;
-  bool _interactive = false;
+  late CurvedAnimation _primary = _curve(widget.animation);
+  late CurvedAnimation _secondary = _curve(widget.secondaryAnimation);
 
-  void _capture() {
-    _fluid = widget.configuration.fluidDuration?.call() != null;
-    _suppressed = widget.configuration.suppressed?.call() == true;
-  }
+  CurvedAnimation _curve(Animation<double> parent) => CurvedAnimation(
+    parent: parent,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
 
   @override
-  void initState() {
-    super.initState();
-    _capture();
-    _status(widget.animation.status);
-    widget.animation.addStatusListener(_status);
-    widget.secondaryAnimation.addStatusListener(_secondaryStatus);
-  }
-
-  void _status(AnimationStatus status) {
-    if (status == AnimationStatus.reverse) {
-      _interactive = widget.route.navigator?.userGestureInProgress ?? false;
-      if (!_interactive) _capture();
-      final opacity = _opacity;
-      _exitFrom = widget.animation.value;
-      _exitOpacity = opacity;
-      _exiting = true;
-    } else if (status == AnimationStatus.completed) {
-      _exiting = false;
-      _interactive = false;
+  void didUpdateWidget(_BackgroundRouteMotion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animation != oldWidget.animation) {
+      _primary.dispose();
+      _primary = _curve(widget.animation);
     }
-  }
-
-  void _secondaryStatus(AnimationStatus status) {
-    if (status == AnimationStatus.forward) _capture();
-  }
-
-  double get _opacity {
-    if (_exiting) {
-      final elapsed = _exitFrom <= 0
-          ? 1.0
-          : (1 - widget.animation.value / _exitFrom).clamp(0.0, 1.0);
-      return _exitOpacity * (1 - Curves.easeOutCubic.transform(elapsed));
+    if (widget.secondaryAnimation != oldWidget.secondaryAnimation) {
+      _secondary.dispose();
+      _secondary = _curve(widget.secondaryAnimation);
     }
-    // A revealed route is already being restored by its modules. Do not apply
-    // another whole-page fade to it during the return.
-    return widget.secondaryAnimation.status == AnimationStatus.reverse
-        ? 1
-        : 1 - Curves.easeOutCubic.transform(widget.secondaryAnimation.value);
   }
 
   @override
   Widget build(BuildContext context) {
-    _interactive |= widget.route.navigator?.userGestureInProgress ?? false;
-    final themed = KeyedSubtree(
-      key: _contentKey,
-      child: _BackgroundRouteTheme(route: widget.route, child: widget.child),
-    );
-    if (_suppressed ||
-        widget.configuration.suppressed?.call() == true ||
-        MediaQuery.disableAnimationsOf(context)) {
-      return themed;
-    }
-    if (_fluid) {
-      return AnimatedBuilder(
-        animation: Listenable.merge([
-          widget.animation,
-          widget.secondaryAnimation,
-          if (widget.route.navigator != null)
-            widget.route.navigator!.userGestureInProgressNotifier,
-        ]),
-        child: themed,
-        builder: (context, child) {
-          _interactive |=
-              widget.route.navigator?.userGestureInProgress ?? false;
-          final content = Opacity(
-            opacity: _interactive ? 1 : _opacity,
-            child: child,
-          );
-          if (widget.configuration.platform != TargetPlatform.android) {
-            return content;
-          }
-          // Keep Flutter's predictive-back detector mounted even while modules
-          // own normal navigation. Completed clocks neutralize its fallback
-          // transition, so it adds no second fade or translation.
-          return widget.configuration
-              ._delegate(context)
-              .buildTransitions(
-                widget.route,
-                context,
-                _interactive ? widget.animation : kAlwaysCompleteAnimation,
-                _interactive
-                    ? widget.secondaryAnimation
-                    : kAlwaysDismissedAnimation,
-                content,
-              );
-        },
-      );
-    }
-    return widget.configuration
-        ._delegate(context)
-        .buildTransitions(
+    final reduced =
+        MediaQuery.disableAnimationsOf(context) ||
+        widget.configuration.suppressed?.call() == true;
+    final direction = Directionality.of(context) == TextDirection.ltr ? 1 : -1;
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        _primary,
+        _secondary,
+        if (widget.route.navigator case final navigator?)
+          navigator.userGestureInProgressNotifier,
+      ]),
+      child: KeyedSubtree(
+        key: _contentKey,
+        child: _BackgroundRouteTheme(route: widget.route, child: widget.child),
+      ),
+      builder: (context, child) {
+        final interactive = !reduced && widget.route.popGestureInProgress;
+        final entering = _primary.value;
+        final covering = _secondary.value;
+        final hidden =
+            widget.secondaryAnimation.status == AnimationStatus.forward ||
+            widget.secondaryAnimation.isCompleted ||
+            widget.animation.status == AnimationStatus.reverse;
+        final opacity = reduced
+            ? (hidden ? 0.0 : 1.0)
+            : interactive
+            ? 1.0
+            : entering * (1 - covering);
+        final shift = reduced || interactive
+            ? 0.0
+            : direction * (12 * (1 - entering) - 6 * covering);
+        final content = FadeTransition(
+          opacity: AlwaysStoppedAnimation(opacity),
+          child: Transform.translate(offset: Offset(shift, 0), child: child),
+        );
+        if (reduced ||
+            widget.configuration.platform != TargetPlatform.android) {
+          return content;
+        }
+        // Keep the system gesture detector mounted. The fallback receives
+        // settled clocks so it contributes no extra motion during a normal pop.
+        return const PredictiveBackPageTransitionsBuilder(
+          fallbackColor: Colors.transparent,
+        ).buildTransitions(
           widget.route,
           context,
-          widget.animation,
-          widget.secondaryAnimation,
-          themed,
+          interactive ? widget.animation : kAlwaysCompleteAnimation,
+          interactive ? widget.secondaryAnimation : kAlwaysDismissedAnimation,
+          content,
         );
+      },
+    );
   }
 
   @override
   void dispose() {
-    widget.animation.removeStatusListener(_status);
-    widget.secondaryAnimation.removeStatusListener(_secondaryStatus);
+    _primary.dispose();
+    _secondary.dispose();
     super.dispose();
-  }
-}
-
-// Zoom motion adapted from Flutter's material/page_transitions_theme.dart.
-// Copyright 2014 The Flutter Authors. All rights reserved.
-//
-// Redistribution and use in source and binary forms, with or without modification,
-// are permitted provided that the following conditions are met:
-//
-//     * Redistributions of source code must retain the above copyright
-//       notice, this list of conditions and the following disclaimer.
-//     * Redistributions in binary form must reproduce the above
-//       copyright notice, this list of conditions and the following
-//       disclaimer in the documentation and/or other materials provided
-//       with the distribution.
-//     * Neither the name of Google Inc. nor the names of its
-//       contributors may be used to endorse or promote products derived
-//       from this software without specific prior written permission.
-//
-// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-// ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-// WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-// DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-// ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-// (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-// LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-// ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-// SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-/// Flutter's zoom painter replaces the color's alpha when painting its scrim,
-/// so even Colors.transparent becomes an opaque black overlay. Keep its motion
-/// but omit that paint entirely for wallpaper routes. RepaintBoundary in the
-/// route child lets these compositor animations reuse the page's display list.
-class _BackgroundZoomTransitionsBuilder extends PageTransitionsBuilder {
-  const _BackgroundZoomTransitionsBuilder({required this.showScrim});
-  final bool showScrim;
-
-  Widget _behind(
-    BuildContext context,
-    Animation<double> secondaryAnimation,
-    Widget? child,
-  ) => DualTransitionBuilder(
-    animation: ReverseAnimation(secondaryAnimation),
-    forwardBuilder: (context, animation, child) => _ZoomMotion(
-      animation: animation,
-      entering: true,
-      reverse: true,
-      fadeCoveredPage: !showScrim,
-      child: child,
-    ),
-    reverseBuilder: (context, animation, child) => _ZoomMotion(
-      animation: animation,
-      entering: false,
-      fadeCoveredPage: !showScrim,
-      child: child,
-    ),
-    child: child,
-  );
-
-  @override
-  DelegatedTransitionBuilder get delegatedTransition =>
-      (context, animation, secondaryAnimation, allowSnapshotting, child) =>
-          _behind(context, secondaryAnimation, child);
-
-  @override
-  Widget buildTransitions<T>(
-    PageRoute<T> route,
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) => DualTransitionBuilder(
-    animation: animation,
-    forwardBuilder: (context, animation, child) => _ZoomMotion(
-      animation: animation,
-      entering: true,
-      showScrim: showScrim,
-      child: child,
-    ),
-    reverseBuilder: (context, animation, child) => _ZoomMotion(
-      animation: animation,
-      entering: false,
-      reverse: true,
-      child: child,
-    ),
-    child: _behind(context, secondaryAnimation, child),
-  );
-}
-
-class _ZoomMotion extends StatelessWidget {
-  const _ZoomMotion({
-    required this.animation,
-    required this.entering,
-    this.reverse = false,
-    this.showScrim = false,
-    this.fadeCoveredPage = false,
-    this.child,
-  });
-  final Animation<double> animation;
-  final bool entering, reverse, showScrim, fadeCoveredPage;
-  final Widget? child;
-
-  // Match ZoomPageTransitionsBuilder's two-stage scale and fade intervals.
-  static final _curve = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween(
-        begin: 0.0,
-        end: .4,
-      ).chain(CurveTween(curve: const Cubic(.05, 0, .133333, .06))),
-      weight: .166666,
-    ),
-    TweenSequenceItem(
-      tween: Tween(
-        begin: .4,
-        end: 1.0,
-      ).chain(CurveTween(curve: const Cubic(.208333, .82, .25, 1))),
-      weight: 1 - .166666,
-    ),
-  ]);
-
-  @override
-  Widget build(BuildContext context) {
-    final scale = Tween<double>(
-      begin: entering ? (reverse ? 1.1 : .85) : 1,
-      end: entering ? 1 : (reverse ? .9 : 1.05),
-    ).chain(_curve).animate(animation);
-    // An opaque incoming page normally hides the route underneath. Wallpaper
-    // pages are transparent, so that route also needs an explicit cross-fade.
-    final fade = entering && (!reverse || fadeCoveredPage)
-        ? Tween(begin: 0.0, end: 1.0)
-              .chain(CurveTween(curve: const Interval(.125, .25)))
-              .animate(animation)
-        : !entering && (reverse || fadeCoveredPage)
-        ? Tween(begin: 1.0, end: 0.0)
-              .chain(CurveTween(curve: const Interval(.0825, .2075)))
-              .animate(animation)
-        : kAlwaysCompleteAnimation;
-    final color = Theme.of(context).colorScheme.surface;
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, child) => ColoredBox(
-        color: showScrim && !animation.isCompleted
-            ? color.withValues(
-                alpha:
-                    const Interval(.2075, .4175).transform(animation.value) *
-                    .6,
-              )
-            : Colors.transparent,
-        child: child,
-      ),
-      child: FadeTransition(
-        opacity: fade,
-        child: ScaleTransition(
-          scale: scale,
-          filterQuality: FilterQuality.medium,
-          child: child,
-        ),
-      ),
-    );
   }
 }

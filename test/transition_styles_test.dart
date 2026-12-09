@@ -249,13 +249,25 @@ void main() {
     },
   );
 
-  testWidgets(
-    'fluid secondary routes share navigation progress and preserve quick reversal',
-    (tester) async {
+  for (final variant in [
+    (platform: TargetPlatform.android, duration: null, reduced: false),
+    (
+      platform: TargetPlatform.android,
+      duration: const Duration(milliseconds: 360),
+      reduced: false,
+    ),
+    (platform: TargetPlatform.windows, duration: null, reduced: false),
+    (platform: TargetPlatform.android, duration: null, reduced: true),
+  ]) {
+    final (:platform, :duration, :reduced) = variant;
+    final expectedDuration = duration ?? const Duration(milliseconds: 240);
+    testWidgets('$platform secondary routes use one page layer '
+        '(duration=$expectedDuration, reduced=$reduced)', (tester) async {
       final navigator = GlobalKey<NavigatorState>();
       final routes = BackgroundRouteObserver();
       routes.mainPage = () => BackgroundPage.upcoming;
       routes.settingsSnapshot = () => const BackgroundSettings();
+      addTearDown(routes.dispose);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [launchSettingsProvider.overrideWith(_Fluid.new)],
@@ -263,21 +275,25 @@ void main() {
             navigatorKey: navigator,
             navigatorObservers: [routes, pageEntranceRoutes],
             theme: ThemeData(
+              platform: platform,
               pageTransitionsTheme: PageTransitionsTheme(
                 builders: {
-                  TargetPlatform.android: BackgroundPageTransitionsBuilder(
-                    platform: TargetPlatform.android,
-                    fluidDuration: () => const Duration(milliseconds: 360),
+                  platform: BackgroundPageTransitionsBuilder(
+                    platform: platform,
+                    fluidDuration: () => duration,
                   ),
                 },
               ),
             ),
-            builder: (_, child) =>
-                BackgroundRouteBinding(routes: routes, child: child!),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+              child: BackgroundRouteBinding(routes: routes, child: child!),
+            ),
             home: const PageEntranceHost(
               index: 1,
               active: true,
               startup: false,
+              animateNavigationModules: false,
               child: Scaffold(
                 body: PageModule(
                   child: SizedBox(key: Key('origin'), width: 100, height: 50),
@@ -288,40 +304,60 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final origin = tester.getTopLeft(find.byKey(const Key('origin')));
+
       PageRoute<void> details() => MaterialPageRoute<void>(
         builder: (_) => const Scaffold(
-          body: PageModule(
-            child: SizedBox(key: Key('details'), width: 100, height: 50),
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PageModule(
+                child: SizedBox(key: Key('row-1'), width: 100, height: 50),
+              ),
+              PageModule(
+                child: SizedBox(key: Key('row-2'), width: 100, height: 50),
+              ),
+            ],
           ),
         ),
       );
+
+      double x(String key) =>
+          tester.getTopLeft(find.byKey(Key(key), skipOffstage: false)).dx;
       final route = details();
       navigator.currentState!.push(route);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 60));
-      expect(route.transitionDuration.inMilliseconds, 360);
-      expect(
-        tester.getTopLeft(find.byKey(const Key('details'))).dx,
-        inExclusiveRange(0, 12),
-      );
+      expect(route.transitionDuration, expectedDuration);
+
+      await tester.pump(expectedDuration ~/ 4);
+      final covered = x('origin');
+      final entering = x('row-1');
+      if (reduced) {
+        expect(covered, 0);
+        expect(entering, 0);
+      } else {
+        expect(covered, inExclusiveRange(-6, 0));
+        expect(entering, inExclusiveRange(0, 12));
+      }
+      expect(x('row-2'), entering);
       navigator.currentState!.pop();
       await tester.pump();
-      expect(tester.getTopLeft(find.byKey(const Key('origin'))), origin);
+      // A partial reversal preserves both painted positions on its first frame.
+      expect(x('origin'), closeTo(covered, .01));
+      expect(x('row-1'), closeTo(entering, .01));
       await tester.pumpAndSettle();
+      expect(x('origin'), 0);
+
       navigator.currentState!.push(details());
       await tester.pumpAndSettle();
       navigator.currentState!.pop();
       await tester.pump();
-      expect(
-        tester.getTopLeft(find.byKey(const Key('origin'))).dx,
-        closeTo(origin.dx - 12, .001),
-      );
-      await tester.pump(const Duration(milliseconds: 360));
-      await tester.pump();
-      expect(tester.getTopLeft(find.byKey(const Key('origin'))), origin);
+      await tester.pump(expectedDuration ~/ 4);
+      expect(x('origin'), reduced ? 0 : inExclusiveRange(-6, 0));
+      await tester.pumpAndSettle();
+      expect(x('origin'), 0);
+      expect(find.byKey(const Key('row-1')), findsNothing);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
-      routes.dispose();
-    },
-  );
+    });
+  }
 }

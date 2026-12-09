@@ -136,7 +136,7 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
         _layers[index] = _PageLayer(
           _continuing ? state!.opacity : (_fluid ? 1 : 0),
           1,
-          _continuing ? state!.x : (_fluid ? 0 : _direction * 14.0),
+          _continuing ? state!.x : (_fluid ? 0 : _direction * 12.0),
           0,
         );
       } else {
@@ -228,7 +228,10 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
                   _reduced ? 0 : _layers[index]!.x(_clock.value),
                   0,
                 ),
-                child: _DeferredPageLayout(frozen: hidden, child: child),
+                child: _DeferredPageLayout(
+                  frozen: hidden,
+                  child: RepaintBoundary(child: child),
+                ),
               ),
             ),
           ),

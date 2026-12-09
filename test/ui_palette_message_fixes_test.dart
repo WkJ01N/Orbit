@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:material_color_utilities/hct/hct.dart';
+import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/settings_choice_tile.dart';
@@ -12,6 +13,7 @@ import 'package:orbit/features/settings/theme_scheme_page.dart';
 import 'package:orbit/features/settings/strong_reminder_page.dart';
 import 'package:orbit/features/settings/custom_reminders_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/models/custom_reminder_rule.dart';
 import 'package:orbit/providers/app_providers.dart';
@@ -34,6 +36,122 @@ double contrast(Color a, Color b) {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('Material 3 components use tonal surfaces in light and dark themes', () {
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      final colors = theme.colorScheme;
+      final isLight = theme.brightness == Brightness.light;
+      expect(
+        theme.scaffoldBackgroundColor,
+        isLight ? colors.surfaceContainerLowest : colors.surface,
+      );
+      final card = theme.cardTheme;
+      final cardShape = card.shape as RoundedRectangleBorder;
+      expect(card.color, colors.surfaceContainerLow);
+      expect(card.elevation, 0);
+      expect(cardShape.borderRadius, BorderRadius.circular(16));
+      expect(
+        cardShape.side.color,
+        colors.outlineVariant.withValues(alpha: isLight ? 0.45 : 0.35),
+      );
+      expect(theme.dialogTheme.backgroundColor, colors.surfaceContainerHigh);
+      expect(
+        (theme.dialogTheme.shape as RoundedRectangleBorder).borderRadius,
+        BorderRadius.circular(24),
+      );
+      expect(
+        theme.bottomSheetTheme.backgroundColor,
+        colors.surfaceContainerLow,
+      );
+      expect(
+        (theme.bottomSheetTheme.shape as RoundedRectangleBorder).borderRadius,
+        const BorderRadius.vertical(top: Radius.circular(24)),
+      );
+      expect(theme.bottomSheetTheme.dragHandleSize, const Size(36, 4));
+      expect(
+        (theme.inputDecorationTheme.border as OutlineInputBorder).borderRadius,
+        BorderRadius.circular(12),
+      );
+      expect(theme.navigationBarTheme.backgroundColor, colors.surfaceContainer);
+      expect(theme.navigationBarTheme.height, 68);
+      expect(theme.navigationBarTheme.indicatorShape, const StadiumBorder());
+    }
+  });
+
+  testWidgets('button variants keep their roles over a wallpaper card', (
+    tester,
+  ) async {
+    const cardKey = Key('wallpaper-card');
+    const primaryKey = Key('primary-action');
+    const tonalKey = Key('tonal-action');
+    const settings = BackgroundSettings(
+      enabled: true,
+      assets: {
+        'wallpaper': BackgroundAsset(
+          id: 'wallpaper',
+          name: 'wallpaper.png',
+          kind: BackgroundMediaKind.image,
+          width: 4,
+          height: 4,
+        ),
+      },
+      pages: {
+        BackgroundPage.grid: PageBackgroundSettings(
+          assetId: 'wallpaper',
+          surfaceOpacity: 0.55,
+        ),
+      },
+    );
+    Material surface(Key key) => tester.widget<Material>(
+      find
+          .descendant(of: find.byKey(key), matching: find.byType(Material))
+          .first,
+    );
+    Color? textColor(String label) =>
+        DefaultTextStyle.of(tester.element(find.text(label))).style.color;
+    for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: BackgroundPageTheme(
+            settings: settings,
+            owner: BackgroundPage.grid,
+            child: Scaffold(
+              body: Card(
+                key: cardKey,
+                child: Wrap(
+                  children: [
+                    FilledButton(
+                      key: primaryKey,
+                      onPressed: () {},
+                      child: const Text('Primary'),
+                    ),
+                    FilledButton.tonal(
+                      key: tonalKey,
+                      onPressed: () {},
+                      child: const Text('Tonal'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final colors = theme.colorScheme;
+      expect(
+        surface(cardKey).color,
+        colors.surfaceContainerLow.withValues(alpha: 0.55),
+      );
+      expect(surface(primaryKey).color, colors.primary);
+      expect(textColor('Primary'), colors.onPrimary);
+      expect(surface(tonalKey).color, colors.secondaryContainer);
+      expect(textColor('Tonal'), colors.onSecondaryContainer);
+      expect(surface(primaryKey).shape, surface(tonalKey).shape);
+    }
+  });
+
   test(
     'every colorful preset generates distinct accessible roles from several seeds',
     () {

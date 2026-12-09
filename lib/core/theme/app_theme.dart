@@ -105,9 +105,24 @@ class AppTheme {
     String? fontFamily,
     List<String>? fontFallback,
   }) {
+    final isLight = colorScheme.brightness == Brightness.light;
+    const actionButtonStyle = ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(Size(64, 40)),
+      padding: WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      ),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(14)),
+        ),
+      ),
+    );
     return ThemeData(
       colorScheme: colorScheme,
       useMaterial3: true,
+      scaffoldBackgroundColor: isLight
+          ? colorScheme.surfaceContainerLowest
+          : colorScheme.surface,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
           TargetPlatform.android: BackgroundPageTransitionsBuilder(
@@ -131,17 +146,40 @@ class AppTheme {
         scrolledUnderElevation: 0.5,
       ),
       cardTheme: CardThemeData(
+        color: colorScheme.surfaceContainerLow,
         elevation: 0,
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: colorScheme.outlineVariant),
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: colorScheme.outlineVariant.withValues(
+              alpha: isLight ? 0.45 : 0.35,
+            ),
+          ),
         ),
       ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: colorScheme.surfaceContainerLow,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        dragHandleSize: const Size(36, 4),
+      ),
+      inputDecorationTheme: InputDecorationThemeData(
+        filled: true,
+        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
       navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: colorScheme.surfaceContainer,
         indicatorColor: colorScheme.primaryContainer,
+        indicatorShape: const StadiumBorder(),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        height: 64,
+        height: 68,
       ),
       navigationRailTheme: NavigationRailThemeData(
         indicatorColor: colorScheme.primaryContainer,
@@ -196,14 +234,8 @@ class AppTheme {
         elevation: 3,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
-      filledButtonTheme: colorScheme.brightness == Brightness.light
-          ? FilledButtonThemeData(
-              style: FilledButton.styleFrom(
-                backgroundColor: colorScheme.primaryContainer,
-                foregroundColor: colorScheme.onPrimaryContainer,
-              ),
-            )
-          : null,
+      filledButtonTheme: FilledButtonThemeData(style: actionButtonStyle),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: actionButtonStyle),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: colorScheme.primaryContainer,
         foregroundColor: colorScheme.onPrimaryContainer,

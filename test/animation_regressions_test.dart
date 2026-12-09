@@ -391,15 +391,16 @@ void main() {
         await tester.pump(
           Duration(milliseconds: (speed.milliseconds * .25).round()),
         );
-        final routeOpacity = tester
-            .widgetList<Opacity>(
+        final movingFades = tester
+            .widgetList<FadeTransition>(
               find.ancestor(
                 of: find.byType(LaunchSettingsPage),
-                matching: find.byType(Opacity),
+                matching: find.byType(FadeTransition),
               ),
             )
-            .last;
-        expect(routeOpacity.opacity, lessThan(.6));
+            .map((fade) => fade.opacity.value)
+            .where((opacity) => opacity < 1);
+        expect(movingFades, [inExclusiveRange(0, .6)]);
         await tester.pumpAndSettle();
         expect(find.byType(LaunchSettingsPage), findsNothing);
         expect(tester.takeException(), isNull);

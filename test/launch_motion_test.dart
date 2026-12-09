@@ -197,6 +197,13 @@ void main() {
       final finalAdd = tester.getTopLeft(
         find.byKey(const Key('grid-add-session')),
       );
+      final card = find
+          .descendant(
+            of: find.byKey(const Key('adjacent-page-current')),
+            matching: find.byType(GridSessionChip),
+          )
+          .first;
+      final finalCard = tester.getTopLeft(card);
       container.read(appNavIndexProvider.notifier).state = 1;
       await tester.pumpAndSettle();
       container.read(appNavIndexProvider.notifier).state = 0;
@@ -216,26 +223,18 @@ void main() {
           .first;
       final motion = tester.widget<LaunchMotionScope>(launchScope).motion;
       expect(modules.pending, isFalse);
-      expect(motion.fluid, isTrue);
-      final transitionStart = tester.getTopLeft(
-        find.byKey(const Key('grid-add-session')),
-      );
-      expect(transitionStart.dx, closeTo(finalAdd.dx - 12, .01));
+      expect(motion.canClaimGrid, isFalse);
       await tester.pump(const Duration(milliseconds: 80));
+      final chromeShift =
+          tester.getTopLeft(find.byKey(const Key('grid-add-session'))).dx -
+          finalAdd.dx;
+      expect(chromeShift, inExclusiveRange(-12, 0));
       expect(
-        tester.getTopLeft(find.byKey(const Key('grid-add-session'))).dx,
-        inExclusiveRange(finalAdd.dx - 26, finalAdd.dx),
+        tester.getTopLeft(card).dx - finalCard.dx,
+        closeTo(chromeShift, .01),
       );
-      final cards = tester
-          .widgetList<LaunchCard>(
-            find.descendant(
-              of: find.byKey(const Key('adjacent-page-current')),
-              matching: find.byType(LaunchCard),
-            ),
-          )
-          .toList();
-      expect(cards, isNotEmpty);
-      expect(cards.every((card) => card.spec == null), isTrue);
+      expect(tester.getTopLeft(card).dy, finalCard.dy);
+      expect(motion.finished, isTrue);
       await tester.pump(const Duration(milliseconds: 280));
       await tester.pump();
       expect(
@@ -778,23 +777,22 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1200));
       expect(find.byKey(const Key('orbit-launch-brand')), findsNothing);
       expect(find.byType(GridSessionChip), findsNothing);
-      container.read(appNavIndexProvider.notifier).state = 1;
-      await tester.pumpAndSettle();
-      container.read(appNavIndexProvider.notifier).state = 0;
-      await tester.pump();
       final empty = find.descendant(
         of: find.byKey(const ValueKey('app-destination-0')),
         matching: find.byType(EmptyState),
       );
+      final settled = tester.getTopLeft(empty);
+      container.read(appNavIndexProvider.notifier).state = 1;
+      await tester.pumpAndSettle();
+      container.read(appNavIndexProvider.notifier).state = 0;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
       expect(
-        tester
-            .widgetList<PageModule>(
-              find.ancestor(of: empty, matching: find.byType(PageModule)),
-            )
-            .any((module) => module.enabled),
-        isTrue,
+        tester.getTopLeft(empty).dx - settled.dx,
+        inExclusiveRange(-12, 0),
       );
       await tester.pumpAndSettle();
+      expect(tester.getTopLeft(empty), settled);
       await tester.pumpWidget(const SizedBox());
     },
   );

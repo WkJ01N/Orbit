@@ -1,6 +1,7 @@
-import 'package:orbit/models/course_operation.dart';
 import 'package:flutter/material.dart';
+import 'package:material_color_utilities/hct/hct.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/models/course_operation.dart';
 import 'package:orbit/models/course_session.dart';
 
 /// Stable key for per-course color overrides (code preferred, name fallback).
@@ -18,18 +19,21 @@ int legacyAutomaticColorId(CourseSession session) =>
     _stableCourseHash(courseColorKey(session)) % 8;
 
 Color contrastForegroundFor(Color background) {
-  return background.computeLuminance() > 0.179 ? Colors.black : Colors.white;
+  final luminance = background.computeLuminance() + .05;
+  final blackContrast = luminance / .05;
+  final whiteContrast = 1.05 / luminance;
+  return blackContrast > whiteContrast ? Colors.black : Colors.white;
 }
 
 const _colorfulLightPalette = <Color>[
-  Color(0xFF00796B),
-  Color(0xFF1565C0),
-  Color(0xFF6A1B9A),
-  Color(0xFFC62828),
-  Color(0xFFEF6C00),
-  Color(0xFF2E7D32),
-  Color(0xFF00838F),
-  Color(0xFFAD1457),
+  Color(0xFF009E89),
+  Color(0xFF3985EC),
+  Color(0xFF9A6BF4),
+  Color(0xFFEF5350),
+  Color(0xFFCA7B00),
+  Color(0xFF39A44C),
+  Color(0xFF089BBC),
+  Color(0xFFDF4E9B),
 ];
 
 const _colorfulDarkPalette = <Color>[
@@ -87,9 +91,19 @@ Color courseCardSurface({
   required bool isPast,
 }) {
   if (themeStyle == AppThemeStyle.colorful) {
-    final opacity = colorScheme.brightness == Brightness.dark ? 0.18 : 0.09;
+    if (colorScheme.brightness == Brightness.light) {
+      final base = isPast
+          ? Color.lerp(Colors.white, colorScheme.surfaceContainerLow, .32)!
+          : Colors.white;
+      final opacity = isPast
+          ? .05
+          : highlighted
+          ? .17
+          : .11;
+      return Color.alphaBlend(accent.withValues(alpha: opacity), base);
+    }
     return Color.alphaBlend(
-      accent.withValues(alpha: isPast ? opacity * 0.5 : opacity),
+      accent.withValues(alpha: isPast ? .09 : .18),
       colorScheme.surfaceContainerLow,
     );
   }
@@ -114,6 +128,20 @@ Color automaticColorForId(
 }) {
   for (final entry in palette) {
     if (entry.id == id) {
+      if (brightness == Brightness.light) {
+        final defaults = const MulticolorSettings().palette;
+        if (id >= 0 &&
+            id < defaults.length &&
+            colorsMatchTheme(entry.color, defaults[id].color)) {
+          return _colorfulLightPalette[id];
+        }
+        final seed = Hct.fromInt(entry.color.toARGB32());
+        // Keep custom accents close in tone while retaining their relative
+        // lightness and hue.
+        return Color(
+          Hct.from(seed.hue, seed.chroma, 55 + seed.tone * .14).toInt(),
+        );
+      }
       return ColorScheme.fromSeed(
         seedColor: entry.color,
         brightness: brightness,
@@ -144,11 +172,20 @@ Color automaticColorForId(
     );
   }
   final band = (id - 8) ~/ 360;
+  final hue = ((id - 8) * 137.507764 + 15) % 360;
+  if (brightness == Brightness.light) {
+    return HSLColor.fromAHSL(
+      1,
+      hue,
+      .72 + (band % 17) * .005,
+      .48 + (band ~/ 17 % 9) * .005,
+    ).toColor();
+  }
   return HSLColor.fromAHSL(
     1,
-    ((id - 8) * 137.507764 + 15) % 360,
-    (brightness == Brightness.dark ? .65 : .62) + (band % 7) * .03,
-    (brightness == Brightness.dark ? .72 : .38) + (band ~/ 7 % 5) * .012,
+    hue,
+    .65 + (band % 7) * .03,
+    .72 + (band ~/ 7 % 5) * .012,
   ).toColor();
 }
 

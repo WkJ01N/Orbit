@@ -49,7 +49,7 @@ class PageEntranceRouteObserver extends RouteObserver<PageRoute<dynamic>> {
 
 final pageEntranceRoutes = PageEntranceRouteObserver();
 
-/// Cold startup keeps its phase; page transitions follow navigation directly.
+/// Coordinates startup and resume effects independently of route painting.
 class PageEntranceHost extends ConsumerStatefulWidget {
   const PageEntranceHost({
     super.key,
@@ -64,6 +64,7 @@ class PageEntranceHost extends ConsumerStatefulWidget {
     this.continuing = false,
     this.transition,
     this.route,
+    this.animateNavigationModules = true,
   });
   final int index;
   final bool active, startup, secondary;
@@ -73,6 +74,7 @@ class PageEntranceHost extends ConsumerStatefulWidget {
   final bool continuing;
   final PageTransitionData? transition;
   final PageRoute<dynamic>? route;
+  final bool animateNavigationModules;
   @override
   ConsumerState<PageEntranceHost> createState() => _PageEntranceHostState();
 }
@@ -135,7 +137,10 @@ class _PageEntranceHostState extends ConsumerState<PageEntranceHost>
       if (widget.active && widget.startup && !_grid && settings.onStartup) {
         final startup = LaunchMotionScope.maybeOf(context);
         _arm(startup?.timeline, startup: startup != null);
-      } else if (widget.active && !widget.startup && settings.onPageSwitch) {
+      } else if (widget.animateNavigationModules &&
+          widget.active &&
+          !widget.startup &&
+          settings.onPageSwitch) {
         _arm(widget.navigation ?? _route?.animation);
       }
     } else if (widget.active && !_allowed) {
@@ -257,7 +262,8 @@ class _PageEntranceHostState extends ConsumerState<PageEntranceHost>
         _detachWait();
         _modules.pause();
         _gridMotion?.pause();
-      } else if (ref.read(launchSettingsProvider).onPageSwitch) {
+      } else if (widget.animateNavigationModules &&
+          ref.read(launchSettingsProvider).onPageSwitch) {
         _arm(
           widget.navigation ?? _route?.animation,
           continuing: widget.continuing,
@@ -265,7 +271,9 @@ class _PageEntranceHostState extends ConsumerState<PageEntranceHost>
       } else {
         _finish();
       }
-    } else if (widget.active && old.navigationEpoch != widget.navigationEpoch) {
+    } else if (widget.animateNavigationModules &&
+        widget.active &&
+        old.navigationEpoch != widget.navigationEpoch) {
       if (ref.read(launchSettingsProvider).onPageSwitch && !widget.continuing) {
         _arm(widget.navigation ?? _route?.animation);
       }
@@ -282,6 +290,10 @@ class _PageEntranceHostState extends ConsumerState<PageEntranceHost>
 
   @override
   void didPopNext() {
+    if (!widget.animateNavigationModules) {
+      _finish();
+      return;
+    }
     if (ref.read(launchSettingsProvider).onPageSwitch) {
       final returning = pageEntranceRoutes.returningAnimation;
       if (pageEntranceRoutes.returningWasInteractive) {

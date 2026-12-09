@@ -642,13 +642,12 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
                                       region: BackgroundRegionId.navigation,
                                       child: NavigationBar(
                                         backgroundColor:
-                                            BackgroundPageScope.color(
+                                            BackgroundPageScope.enabled(
                                               context,
                                               BackgroundRegionId.navigation,
-                                              Theme.of(
-                                                context,
-                                              ).colorScheme.surface,
-                                            ),
+                                            )
+                                            ? Colors.transparent
+                                            : null,
                                         surfaceTintColor: Colors.transparent,
                                         selectedIndex: _page.index,
                                         onDestinationSelected: (_) {},

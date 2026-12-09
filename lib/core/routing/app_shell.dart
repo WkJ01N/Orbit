@@ -108,7 +108,7 @@ class AppShell extends ConsumerWidget {
     final revealNavigation =
         backgrounds.asset(backgroundPage) != null &&
         backgrounds
-            .page(backgroundPage)
+            .resolved(backgroundPage)
             .regions
             .contains(BackgroundRegionId.navigation);
     Widget wrapNavigation(Widget child) => BackgroundPageTheme(
@@ -316,35 +316,28 @@ class _AnimatedIndexedStackState extends ConsumerState<_AnimatedIndexedStack> {
       index: widget.index,
       itemCount: widget.children.length,
       keyPrefix: 'app-destination',
-      fluid: fluid,
       duration: fluid
           ? settings.transitionDuration
           : const Duration(milliseconds: 260),
       builder: (context, index, _) => _destinations.putIfAbsent(
         index,
-        () => RepaintBoundary(
-          child: Consumer(
-            builder: (context, ref, _) => BackgroundPageTheme(
-              settings:
-                  ref.watch(backgroundSettingsProvider).valueOrNull ??
-                  const BackgroundSettings(),
-              owner: BackgroundPage.values[index],
-              child: Builder(
-                builder: (context) {
-                  final transition = PageTransitionScope.of(context);
-                  return PageEntranceHost(
-                    index: index,
-                    navigation: transition.animation,
-                    navigationEpoch: transition.epoch,
-                    direction: transition.direction,
-                    continuing: transition.continuing,
-                    active: transition.active,
-                    startup: transition.epoch == 0,
-                    transition: transition,
-                    child: widget.children[index],
-                  );
-                },
-              ),
+        () => Consumer(
+          builder: (context, ref, _) => BackgroundPageTheme(
+            settings:
+                ref.watch(backgroundSettingsProvider).valueOrNull ??
+                const BackgroundSettings(),
+            owner: BackgroundPage.values[index],
+            child: Builder(
+              builder: (context) {
+                final transition = PageTransitionScope.of(context);
+                return PageEntranceHost(
+                  index: index,
+                  active: transition.active,
+                  startup: transition.epoch == 0,
+                  animateNavigationModules: false,
+                  child: widget.children[index],
+                );
+              },
             ),
           ),
         ),
