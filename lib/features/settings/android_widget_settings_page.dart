@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/background/background_scope.dart';
@@ -6,11 +8,13 @@ import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/settings_choice_tile.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/widgets/settings_subpanel.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/android_widget_settings.dart';
 import 'package:orbit/models/android_widget_text.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/providers/widget_providers.dart';
 import 'package:orbit/services/android_widget_service.dart';
+import 'package:uuid/uuid.dart';
 
 class AndroidWidgetSettingsPage extends ConsumerStatefulWidget {
   const AndroidWidgetSettingsPage({super.key});
@@ -21,32 +25,156 @@ class AndroidWidgetSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _AndroidWidgetSettingsPageState
-    extends ConsumerState<AndroidWidgetSettingsPage> {
+    extends ConsumerState<AndroidWidgetSettingsPage>
+    with WidgetsBindingObserver {
   AndroidWidgetStatus? _status;
+  AndroidWidgetKind? _pinning;
+  ({AndroidWidgetKind kind, String id, int previousCount})? _pendingPin;
+  Timer? _pinTimer;
 
   @override
   void initState() {
     super.initState();
-    _loadStatus();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadStatus());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _pinTimer?.cancel();
+      _pinTimer = null;
+    } else if (_pendingPin != null) {
+      _schedulePinCheck(const Duration(milliseconds: 700));
+    } else if (_pinning == null) {
+      unawaited(_loadStatus());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pinTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadStatus() async {
     final status = await ref.read(androidWidgetServiceProvider).getStatus();
-    if (mounted) {
+    if (mounted && _pinning == null) {
       setState(() => _status = status);
     }
   }
 
   Future<void> _pin(AndroidWidgetKind kind) async {
-    final text = AndroidWidgetText.of(context);
-    final accepted = await ref
-        .read(androidWidgetServiceProvider)
-        .requestPin(kind);
+    if (_pinning != null) return;
+    setState(() => _pinning = kind);
+    final service = ref.read(androidWidgetServiceProvider);
+    final before = await service.getStatus();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showAppSnackBar(
-      SnackBar(content: Text(accepted ? text.pinAccepted : text.pinManualHint)),
+    final id = const Uuid().v4();
+    final accepted =
+        before.canPin && await service.requestPin(kind, requestId: id);
+    if (!mounted) return;
+    if (!accepted) {
+      _finishPin(before, confirmed: false);
+      return;
+    }
+
+    _pendingPin = (kind: kind, id: id, previousCount: before.countFor(kind));
+    _schedulePinCheck(const Duration(milliseconds: 2800));
+  }
+
+  void _schedulePinCheck(Duration delay) {
+    _pinTimer?.cancel();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final request = _pendingPin;
+    if (request == null ||
+        (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
+      return;
+    }
+    late final Timer timer;
+    _pinTimer = timer = Timer(delay, () async {
+      final status = await ref
+          .read(androidWidgetServiceProvider)
+          .getStatus(kind: request.kind, requestId: request.id);
+      if (!mounted || _pinTimer != timer) return;
+      _finishPin(
+        status,
+        confirmed:
+            status.pinConfirmed ||
+            (status.supported &&
+                status.countFor(request.kind) > request.previousCount),
+      );
+    });
+  }
+
+  void _finishPin(AndroidWidgetStatus status, {required bool confirmed}) {
+    _pinTimer?.cancel();
+    _pinTimer = null;
+    _pendingPin = null;
+    setState(() {
+      _pinning = null;
+      if (status.supported || _status == null) _status = status;
+    });
+    if (ModalRoute.isCurrentOf(context) == false) return;
+    if (confirmed) {
+      ScaffoldMessenger.of(context).showAppSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.widgetPinAdded)),
+      );
+    } else {
+      unawaited(_showPinGuide());
+    }
+  }
+
+  Future<void> _showPinGuide() async {
+    final l = AppLocalizations.of(context)!;
+    final openDetails = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(l.widgetPinGuideTitle),
+        content: Text(
+          '${l.widgetPinGuideInstructions}\n\n${l.widgetPinPermissionsHint}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+          ),
+          FilledButton.tonal(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(l.widgetPinOpenAppInfo),
+          ),
+        ],
+      ),
     );
-    await _loadStatus();
+    if (!mounted || openDetails != true) return;
+    final opened = await ref
+        .read(androidWidgetServiceProvider)
+        .openAppDetails();
+    if (!mounted || opened) return;
+    ScaffoldMessenger.of(context).showAppSnackBar(
+      SnackBar(content: Text(l.widgetPinAppInfoUnavailable)),
+      isError: true,
+    );
+  }
+
+  Widget? _pinButton(AndroidWidgetKind kind, String label) {
+    if (_status == null) return null;
+    final busy = _pinning == kind;
+    return FilledButton.tonal(
+      onPressed: _pinning == null ? () => _pin(kind) : null,
+      child: busy
+          ? SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                value: MediaQuery.disableAnimationsOf(context) ? .5 : null,
+                semanticsLabel: AppLocalizations.of(context)!.widgetPinChecking,
+              ),
+            )
+          : Text(label),
+    );
   }
 
   Future<void> _refreshNow() async {
@@ -91,12 +219,10 @@ class _AndroidWidgetSettingsPageState
                           : '${text.nextClassSubtitle}\n${text.addedCount(status.nextClassCount)}',
                     ),
                     isThreeLine: status != null,
-                    trailing: status?.canPin == true
-                        ? FilledButton.tonal(
-                            onPressed: () => _pin(AndroidWidgetKind.nextClass),
-                            child: Text(text.addAction),
-                          )
-                        : null,
+                    trailing: _pinButton(
+                      AndroidWidgetKind.nextClass,
+                      text.addAction,
+                    ),
                   ),
                 ),
                 PageModule(
@@ -110,25 +236,12 @@ class _AndroidWidgetSettingsPageState
                           : '${text.todayScheduleSubtitle}\n${text.addedCount(status.todayScheduleCount)}',
                     ),
                     isThreeLine: status != null,
-                    trailing: status?.canPin == true
-                        ? FilledButton.tonal(
-                            onPressed: () =>
-                                _pin(AndroidWidgetKind.todaySchedule),
-                            child: Text(text.addAction),
-                          )
-                        : null,
-                  ),
-                ),
-                if (status != null && !status.canPin)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                    child: Text(
-                      text.pinManualHint,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
+                    trailing: _pinButton(
+                      AndroidWidgetKind.todaySchedule,
+                      text.addAction,
                     ),
                   ),
+                ),
               ],
             ),
             SettingsGroup(
@@ -178,10 +291,13 @@ class _AndroidWidgetSettingsPageState
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            text.opacityTitle,
-                            style: Theme.of(context).textTheme.titleMedium,
+                          Expanded(
+                            child: Text(
+                              text.opacityTitle,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           Text(
                             text.opacitySubtitle(settings.backgroundOpacity),
                             style: Theme.of(context).textTheme.bodyMedium
@@ -234,131 +350,281 @@ class _WidgetPreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final opacity = settings.backgroundOpacity / 100.0;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final styles = theme.textTheme;
+    final l10n = AppLocalizations.of(context)!;
+    final course = text.previewSampleCourse;
+    final secondary = styles.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
+    final timeStyle = secondary?.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final rowTitle = styles.titleSmall?.copyWith(fontWeight: FontWeight.w700);
+    final refresh = Icon(
+      Icons.refresh_rounded,
+      size: 18,
+      color: colors.onSurfaceVariant,
+    );
+    final nextClass = _frame(
+      key: const Key('widget-preview-next-class'),
+      colors: colors,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  Text(
+                    'Orbit',
+                    style: styles.labelSmall?.copyWith(
+                      color: colors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  _pill(context, text.previewNextClassBadge),
+                  _pill(context, text.previewNextClassCountdown, accent: true),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            refresh,
+          ],
+        ),
+        Row(
+          spacing: 8,
+          children: [
+            _accent(colors.primary),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    course,
+                    style: styles.titleMedium?.copyWith(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(text.previewSampleSubtitle, style: timeStyle),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final summary = settings.showDeadlines
+        ? '${l10n.widgetPreviewRemaining} · ${l10n.widgetPreviewDeadlineCount}'
+        : l10n.widgetPreviewRemaining;
+    final date = MaterialLocalizations.of(
+      context,
+    ).formatMediumDate(DateTime.now());
+    final todaySchedule = _frame(
+      key: const Key('widget-preview-today-schedule'),
+      colors: colors,
+      children: [
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    date,
+                    style: styles.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(summary, style: secondary),
+                ],
+              ),
+            ),
+            refresh,
+          ],
+        ),
+        _scheduleRow(
+          colors: colors,
+          title: Text(
+            course,
+            style: rowTitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          description: Text('A204', style: secondary),
+          trailing: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '14:00',
+                style: timeStyle?.copyWith(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text('15:30', style: timeStyle),
+            ],
+          ),
+        ),
+        if (settings.showDeadlines)
+          _scheduleRow(
+            key: const Key('widget-preview-deadline'),
+            colors: colors,
+            title: Text(l10n.widgetPreviewDeadlineName, style: rowTitle),
+            description: Text(
+              course,
+              style: secondary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              spacing: 2,
+              children: [
+                _pill(context, 'DDL', accent: true),
+                Text(
+                  '${l10n.groupToday} 23:59',
+                  style: timeStyle?.copyWith(color: colors.primary),
+                  textAlign: TextAlign.end,
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+
     return Padding(
-      padding: const EdgeInsets.all(14),
-      child: Container(
+      padding: const EdgeInsets.all(12),
+      child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(16),
           gradient: LinearGradient(
             colors: [
-              scheme.primaryContainer.withValues(alpha: 0.45),
-              scheme.tertiaryContainer.withValues(alpha: 0.45),
+              colors.primaryContainer.withValues(alpha: .5),
+              colors.tertiaryContainer.withValues(alpha: .45),
             ],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
         ),
-        padding: const EdgeInsets.all(14),
-        child: Container(
-          decoration: BoxDecoration(
-            color: scheme.surface.withValues(alpha: opacity),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: scheme.outlineVariant.withValues(alpha: 0.5),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: LayoutBuilder(
+                builder: (context, constraints) => constraints.maxWidth >= 560
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 12,
+                        children: [
+                          Expanded(child: nextClass),
+                          Expanded(child: todaySchedule),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 12,
+                        children: [nextClass, todaySchedule],
+                      ),
+              ),
             ),
-          ),
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      text.previewNextClassBadge,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.onPrimaryContainer,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      text.previewNextClassCountdown,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    Icons.refresh_rounded,
-                    size: 18,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Container(
-                    width: 4,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: scheme.primary,
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          text.previewSampleCourse,
-                          style: Theme.of(context).textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          text.previewSampleSubtitle,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (settings.showDeadlines) ...[
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLow.withValues(
-                      alpha: (opacity * 0.92).clamp(0.3, 1.0),
-                    ),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    text.previewSampleDdl,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ],
           ),
         ),
       ),
     );
   }
+
+  Widget _frame({
+    required Key key,
+    required ColorScheme colors,
+    required List<Widget> children,
+  }) => DecoratedBox(
+    key: key,
+    decoration: BoxDecoration(
+      color: colors.surface.withValues(alpha: settings.backgroundOpacity / 100),
+      borderRadius: BorderRadius.circular(22),
+      border: Border.all(color: colors.outlineVariant.withValues(alpha: .6)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: children,
+      ),
+    ),
+  );
+
+  Widget _pill(BuildContext context, String label, {bool accent = false}) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: accent ? colors.primaryContainer : colors.surfaceContainerLow,
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        child: Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: accent ? colors.onPrimaryContainer : colors.onSurfaceVariant,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _scheduleRow({
+    Key? key,
+    required ColorScheme colors,
+    required Widget title,
+    required Widget description,
+    required Widget trailing,
+  }) => DecoratedBox(
+    key: key,
+    decoration: BoxDecoration(
+      color: colors.surfaceContainerLow.withValues(
+        alpha: (settings.backgroundOpacity * .009).clamp(.28, 1),
+      ),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          spacing: 8,
+          children: [
+            _accent(colors.primary),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [title, description],
+              ),
+            ),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .42),
+              child: trailing,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _accent(Color color) => SizedBox(
+    width: 3,
+    height: 27,
+    child: DecoratedBox(
+      decoration: ShapeDecoration(color: color, shape: const StadiumBorder()),
+    ),
+  );
 }

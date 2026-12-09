@@ -4975,6 +4975,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Adds soft text shadows when the wallpaper overlay is below 30%.'**
   String get backgroundTextProtectionHint;
+
+  /// No description provided for @widgetPinAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Widget added to your home screen.'**
+  String get widgetPinAdded;
+
+  /// No description provided for @widgetPinChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking widget placement'**
+  String get widgetPinChecking;
+
+  /// No description provided for @widgetPinGuideTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add from the home screen'**
+  String get widgetPinGuideTitle;
+
+  /// No description provided for @widgetPinGuideInstructions.
+  ///
+  /// In en, this message translates to:
+  /// **'Some launchers limit in-app widget placement. Pinch with two fingers or touch and hold an empty area on your home screen, open Widgets, then search for Orbit.'**
+  String get widgetPinGuideInstructions;
+
+  /// No description provided for @widgetPinPermissionsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'In App info, check the home screen shortcuts or widget permission if available.'**
+  String get widgetPinPermissionsHint;
+
+  /// No description provided for @widgetPinOpenAppInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Open app info'**
+  String get widgetPinOpenAppInfo;
+
+  /// No description provided for @widgetPinAppInfoUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t open App info. Go to Settings → Apps → Orbit.'**
+  String get widgetPinAppInfoUnavailable;
+
+  /// No description provided for @widgetPreviewRemaining.
+  ///
+  /// In en, this message translates to:
+  /// **'1/1 left'**
+  String get widgetPreviewRemaining;
+
+  /// No description provided for @widgetPreviewDeadlineCount.
+  ///
+  /// In en, this message translates to:
+  /// **'1 DDL'**
+  String get widgetPreviewDeadlineCount;
+
+  /// No description provided for @widgetPreviewDeadlineName.
+  ///
+  /// In en, this message translates to:
+  /// **'Lab 4 report'**
+  String get widgetPreviewDeadlineName;
 }
 
 class _AppLocalizationsDelegate

@@ -1300,5 +1300,15 @@
   "courseIconStar": "Favorite",
   "backgroundLightFade": "Light mode fade",
   "backgroundDarkDimming": "Dark mode dimming",
-  "backgroundTextProtectionHint": "Adds soft text shadows when the wallpaper overlay is below 30%."
+  "backgroundTextProtectionHint": "Adds soft text shadows when the wallpaper overlay is below 30%.",
+  "widgetPinAdded": "Widget added to your home screen.",
+  "widgetPinChecking": "Checking widget placement",
+  "widgetPinGuideTitle": "Add from the home screen",
+  "widgetPinGuideInstructions": "Some launchers limit in-app widget placement. Pinch with two fingers or touch and hold an empty area on your home screen, open Widgets, then search for Orbit.",
+  "widgetPinPermissionsHint": "In App info, check the home screen shortcuts or widget permission if available.",
+  "widgetPinOpenAppInfo": "Open app info",
+  "widgetPinAppInfoUnavailable": "Couldn’t open App info. Go to Settings → Apps → Orbit.",
+  "widgetPreviewRemaining": "1/1 left",
+  "widgetPreviewDeadlineCount": "1 DDL",
+  "widgetPreviewDeadlineName": "Lab 4 report"
 }

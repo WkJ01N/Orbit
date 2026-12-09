@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Rect
 import android.os.Bundle
 import android.view.View
 import android.widget.FrameLayout
@@ -266,19 +267,42 @@ class OrbitWidgetTest {
     fun updaterBuildsCompactAndSpaciousNextClassViewsAndDdlFallback() {
         insertSession("next", "2026-11-27", "2026-11-27T14:00:00", "2026-11-27T15:30:00", name = "Compiler Design", room = "B301")
         insertDeadline("d1", "Homework 5", "2026-11-27T15:00:00Z", subject = "Compilers")
-        val config = OrbitWidgetStore.load(context)
+        val config = OrbitWidgetStore.load(context).copy(localeTag = "en")
 
         val beforeNext = OrbitWidgetRepository.loadSnapshot(context, config, millis(2026, 11, 27, 13, 45), zone)
         val compactViews = OrbitWidgetUpdater.buildNextClassViews(
             context = context,
             snapshot = beforeNext,
             config = config,
-            options = Bundle().apply { putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 60) },
+            options = Bundle().apply {
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 56)
+                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
+            },
             zoneId = zone,
         )
-        val compactRoot = compactViews.apply(context, FrameLayout(context))
+        val compactRoot = compactViews.apply(context, FrameLayout(context)) as FrameLayout
         assertEquals("Compiler Design", compactRoot.findViewById<TextView>(R.id.widget_title).text.toString())
         assertEquals(View.GONE, compactRoot.findViewById<TextView>(R.id.widget_extra).visibility)
+        assertEquals(
+            "In 15m",
+            compactRoot.findViewById<TextView>(R.id.widget_countdown_text).text.toString(),
+        )
+        val density = context.resources.displayMetrics.density
+        val width = (180 * density).toInt()
+        val height = (56 * density).toInt()
+        compactRoot.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        compactRoot.layout(0, 0, width, height)
+        val subtitle = compactRoot.findViewById<TextView>(R.id.widget_subtitle)
+        assertEquals("14:00 - 15:30 · B301", subtitle.text.toString())
+        val subtitleBounds = Rect().also {
+            subtitle.getDrawingRect(it)
+            compactRoot.offsetDescendantRectToMyCoords(subtitle, it)
+        }
+        assertTrue("Time and room have a visible line at 56dp", subtitleBounds.height() > 0)
+        assertTrue("Time and room fit within the 56dp widget", subtitleBounds.bottom <= height)
 
         val spaciousViews = OrbitWidgetUpdater.buildNextClassViews(
             context = context,
@@ -310,7 +334,8 @@ class OrbitWidgetTest {
         assertEquals(3, factory.viewTypeCount)
         assertNotNull(factory.getViewAt(0).apply(context, FrameLayout(context)))
         assertNotNull(factory.getViewAt(2).apply(context, FrameLayout(context)))
-        assertNotNull(factory.getViewAt(3).apply(context, FrameLayout(context)))
+        val deadlineRow = factory.getViewAt(3).apply(context, FrameLayout(context))
+        assertEquals("DDL", deadlineRow.findViewById<TextView>(R.id.widget_ddl_badge_text).text.toString())
 
         val appWidgetManager = AppWidgetManager.getInstance(context)
         shadowOf(appWidgetManager).createWidget(OrbitNextClassWidgetProvider::class.java, R.layout.widget_next_class)

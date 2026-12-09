@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import java.time.ZoneId
@@ -113,12 +114,44 @@ object OrbitWidgetUpdater {
         val palette = if (isDark) config.paletteDark else config.paletteLight
         val bgAlpha = opacityAlpha(config.backgroundOpacity)
         val minHeightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
-        val spacious = minHeightDp >= 96
+        val minWidthDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
+        val compactHeight = minHeightDp in 1..64
+        val compactWidth = minWidthDp in 1..149
+        val spacious = minHeightDp >= 112
 
-        views.setInt(R.id.widget_bg, "setColorFilter", opaqueColor(palette.surface))
-        views.setInt(R.id.widget_bg, "setImageAlpha", bgAlpha)
-        views.setInt(R.id.widget_refresh_btn, "setColorFilter", opaqueColor(palette.onSurfaceVariant))
-        views.setOnClickPendingIntent(R.id.widget_refresh_btn, manualRefreshPendingIntent(context))
+        styleCard(context, views, palette, bgAlpha)
+        views.setTextColor(R.id.widget_wordmark, palette.primary)
+        views.setViewVisibility(
+            R.id.widget_wordmark,
+            if (minWidthDp >= 240) View.VISIBLE else View.GONE,
+        )
+        views.setTextViewTextSize(
+            R.id.widget_title,
+            TypedValue.COMPLEX_UNIT_SP,
+            when {
+                spacious -> 18f
+                compactHeight -> 15f
+                else -> 16f
+            },
+        )
+        views.setBoolean(R.id.widget_title, "setSingleLine", !spacious)
+        val density = context.resources.displayMetrics.density
+        if (compactHeight) {
+            // Reserve space for the time and room under the single-line title.
+            val titleHeightDp = minHeightDp.coerceAtLeast(56) - 38
+            views.setInt(R.id.widget_title, "setMaxHeight", (titleHeightDp * density).toInt())
+        } else {
+            views.setInt(R.id.widget_title, "setMaxLines", if (spacious) 2 else 1)
+        }
+        val horizontalPadding = ((if (compactWidth) 8 else 12) * density).toInt()
+        val verticalPadding = ((if (minHeightDp >= 80) 8 else 1) * density).toInt()
+        views.setViewPadding(
+            R.id.widget_body,
+            horizontalPadding,
+            verticalPadding,
+            horizontalPadding,
+            verticalPadding,
+        )
 
         val ongoing = snapshot.ongoingSession
         val nextToday = snapshot.nextTodaySession
@@ -160,15 +193,14 @@ object OrbitWidgetUpdater {
             views.setInt(R.id.widget_badge_bg, "setColorFilter", opaqueColor(badgeBg))
             views.setTextViewText(R.id.widget_badge_text, badgeLabel)
             views.setTextColor(R.id.widget_badge_text, badgeTextColor)
-            views.setTextViewText(R.id.widget_countdown_text, countdown)
-            views.setTextColor(
-                R.id.widget_countdown_text,
-                if (isOngoing) palette.primary else palette.onSurfaceVariant,
+            views.setViewVisibility(
+                R.id.widget_badge_pill,
+                if (compactWidth) View.GONE else View.VISIBLE,
             )
+            styleCountdown(views, countdown, palette.primaryContainer, palette.onPrimaryContainer)
             views.setInt(R.id.widget_accent_bar, "setColorFilter", opaqueColor(accent))
             views.setTextViewText(R.id.widget_title, focusSession.displayName)
             views.setTextColor(R.id.widget_title, palette.onSurface)
-            views.setInt(R.id.widget_title, "setMaxLines", if (spacious) 2 else 1)
 
             val roomText = focusSession.room.ifBlank { strings.noLocationFallback }
             val timeRange = strings.formatTimeRange(focusSession.startAt, focusSession.endAt)
@@ -221,12 +253,19 @@ object OrbitWidgetUpdater {
                 if (overdue) strings.overdueLabel else strings.upcomingDdlBadge,
             )
             views.setTextColor(R.id.widget_badge_text, badgeText)
-            views.setTextViewText(R.id.widget_countdown_text, dueText)
-            views.setTextColor(R.id.widget_countdown_text, if (overdue) palette.error else palette.primary)
+            views.setViewVisibility(
+                R.id.widget_badge_pill,
+                if (compactWidth) View.GONE else View.VISIBLE,
+            )
+            styleCountdown(
+                views,
+                if (overdue && !compactWidth) "" else dueText,
+                badgeBg,
+                badgeText,
+            )
             views.setInt(R.id.widget_accent_bar, "setColorFilter", opaqueColor(accent))
             views.setTextViewText(R.id.widget_title, urgentDdl.title)
             views.setTextColor(R.id.widget_title, palette.onSurface)
-            views.setInt(R.id.widget_title, "setMaxLines", if (spacious) 2 else 1)
             views.setTextViewText(
                 R.id.widget_subtitle,
                 urgentDdl.subject.ifBlank { strings.pendingDeadlinesSummary(snapshot.upcomingDeadlines.size) },
@@ -254,10 +293,11 @@ object OrbitWidgetUpdater {
         }
 
         // Empty or finished day state
+        views.setViewVisibility(R.id.widget_badge_pill, View.VISIBLE)
         views.setInt(R.id.widget_badge_bg, "setColorFilter", opaqueColor(palette.surfaceContainer))
         views.setTextViewText(R.id.widget_badge_text, strings.headerDate(snapshot.today))
         views.setTextColor(R.id.widget_badge_text, palette.onSurfaceVariant)
-        views.setTextViewText(R.id.widget_countdown_text, "")
+        views.setViewVisibility(R.id.widget_countdown_pill, View.GONE)
         views.setInt(R.id.widget_accent_bar, "setColorFilter", opaqueColor(palette.outlineVariant))
 
         val emptyTitle = if (snapshot.todaySessions.isNotEmpty()) {
@@ -297,10 +337,7 @@ object OrbitWidgetUpdater {
         val palette = OrbitWidgetStore.paletteFor(context, config)
         val bgAlpha = opacityAlpha(config.backgroundOpacity)
 
-        views.setInt(R.id.widget_bg, "setColorFilter", opaqueColor(palette.surface))
-        views.setInt(R.id.widget_bg, "setImageAlpha", bgAlpha)
-        views.setInt(R.id.widget_refresh_btn, "setColorFilter", opaqueColor(palette.onSurfaceVariant))
-        views.setOnClickPendingIntent(R.id.widget_refresh_btn, manualRefreshPendingIntent(context))
+        styleCard(context, views, palette, bgAlpha)
 
         val remainingCount = snapshot.todaySessions.count { !it.isEnded(snapshot.nowMillis) }
         views.setTextViewText(R.id.widget_header_date, strings.headerDate(snapshot.today))
@@ -351,6 +388,27 @@ object OrbitWidgetUpdater {
             listTemplatePendingIntent(context),
         )
         return views
+    }
+
+    private fun styleCard(
+        context: Context,
+        views: RemoteViews,
+        palette: OrbitWidgetPalette,
+        alpha: Int,
+    ) {
+        views.setInt(R.id.widget_bg, "setColorFilter", opaqueColor(palette.surface))
+        views.setInt(R.id.widget_bg, "setImageAlpha", alpha)
+        views.setInt(R.id.widget_outline, "setColorFilter", opaqueColor(palette.outlineVariant))
+        views.setInt(R.id.widget_outline, "setImageAlpha", alpha * 70 / 100)
+        views.setInt(R.id.widget_refresh_btn, "setColorFilter", opaqueColor(palette.onSurfaceVariant))
+        views.setOnClickPendingIntent(R.id.widget_refresh_btn, manualRefreshPendingIntent(context))
+    }
+
+    private fun styleCountdown(views: RemoteViews, text: String, background: Int, foreground: Int) {
+        views.setViewVisibility(R.id.widget_countdown_pill, if (text.isEmpty()) View.GONE else View.VISIBLE)
+        views.setInt(R.id.widget_countdown_bg, "setColorFilter", opaqueColor(background))
+        views.setTextViewText(R.id.widget_countdown_text, text)
+        views.setTextColor(R.id.widget_countdown_text, foreground)
     }
 
     internal fun scheduleNextBoundaryAlarm(context: Context, triggerAtMillis: Long) {
@@ -456,7 +514,4 @@ object OrbitWidgetUpdater {
         (opacityPercent.coerceIn(35, 100) * 255) / 100
 
     internal fun opaqueColor(argb: Int): Int = argb or 0xFF000000.toInt()
-
-    internal fun withAlpha(argb: Int, alpha: Int): Int =
-        ((alpha.coerceIn(0, 255)) shl 24) or (argb and 0x00FFFFFF)
 }

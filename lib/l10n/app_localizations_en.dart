@@ -2777,4 +2777,37 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get backgroundTextProtectionHint =>
       'Adds soft text shadows when the wallpaper overlay is below 30%.';
+
+  @override
+  String get widgetPinAdded => 'Widget added to your home screen.';
+
+  @override
+  String get widgetPinChecking => 'Checking widget placement';
+
+  @override
+  String get widgetPinGuideTitle => 'Add from the home screen';
+
+  @override
+  String get widgetPinGuideInstructions =>
+      'Some launchers limit in-app widget placement. Pinch with two fingers or touch and hold an empty area on your home screen, open Widgets, then search for Orbit.';
+
+  @override
+  String get widgetPinPermissionsHint =>
+      'In App info, check the home screen shortcuts or widget permission if available.';
+
+  @override
+  String get widgetPinOpenAppInfo => 'Open app info';
+
+  @override
+  String get widgetPinAppInfoUnavailable =>
+      'Couldn’t open App info. Go to Settings → Apps → Orbit.';
+
+  @override
+  String get widgetPreviewRemaining => '1/1 left';
+
+  @override
+  String get widgetPreviewDeadlineCount => '1 DDL';
+
+  @override
+  String get widgetPreviewDeadlineName => 'Lab 4 report';
 }

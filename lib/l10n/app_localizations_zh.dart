@@ -2646,6 +2646,38 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get backgroundTextProtectionHint => '背景遮罩低於 30% 時，加入柔和文字陰影。';
+
+  @override
+  String get widgetPinAdded => '已將小工具加入主畫面。';
+
+  @override
+  String get widgetPinChecking => '正在確認是否已加入';
+
+  @override
+  String get widgetPinGuideTitle => '從主畫面加入';
+
+  @override
+  String get widgetPinGuideInstructions =>
+      '部分系統主畫面會限制從應用程式內加入小工具。在主畫面雙指捏合或長按空白處，開啟「小工具」，搜尋 Orbit。';
+
+  @override
+  String get widgetPinPermissionsHint => '如需授權，可在應用程式資訊中檢查「主畫面捷徑」或「加入小工具」權限。';
+
+  @override
+  String get widgetPinOpenAppInfo => '開啟應用程式資訊';
+
+  @override
+  String get widgetPinAppInfoUnavailable =>
+      '無法開啟應用程式資訊。請前往系統設定 → 應用程式 → Orbit。';
+
+  @override
+  String get widgetPreviewRemaining => '剩餘 1/1 節';
+
+  @override
+  String get widgetPreviewDeadlineCount => '1 項 DDL';
+
+  @override
+  String get widgetPreviewDeadlineName => '實驗報告';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -5290,6 +5322,37 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get backgroundTextProtectionHint => '背景遮罩低于 30% 时，添加柔和文字阴影。';
+
+  @override
+  String get widgetPinAdded => '已将小组件添加到桌面。';
+
+  @override
+  String get widgetPinChecking => '正在确认是否已添加';
+
+  @override
+  String get widgetPinGuideTitle => '从手机桌面添加';
+
+  @override
+  String get widgetPinGuideInstructions =>
+      '部分系统桌面会限制应用内添加。在手机桌面双指捏合或长按空白处，打开「桌面组件」，搜索 Orbit。';
+
+  @override
+  String get widgetPinPermissionsHint => '如需授权，可在应用信息中检查「桌面快捷方式」或「添加桌面组件」权限。';
+
+  @override
+  String get widgetPinOpenAppInfo => '打开应用信息';
+
+  @override
+  String get widgetPinAppInfoUnavailable => '无法打开应用信息。请前往系统设置 → 应用 → Orbit。';
+
+  @override
+  String get widgetPreviewRemaining => '剩余 1/1 节';
+
+  @override
+  String get widgetPreviewDeadlineCount => '1 项 DDL';
+
+  @override
+  String get widgetPreviewDeadlineName => '实验报告';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -7934,4 +7997,36 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get backgroundTextProtectionHint => '背景遮罩低於 30% 時，加入柔和文字陰影。';
+
+  @override
+  String get widgetPinAdded => '已將小工具加入主畫面。';
+
+  @override
+  String get widgetPinChecking => '正在確認是否已加入';
+
+  @override
+  String get widgetPinGuideTitle => '從主畫面加入';
+
+  @override
+  String get widgetPinGuideInstructions =>
+      '部分系統主畫面會限制從應用程式內加入小工具。在主畫面雙指捏合或長按空白處，開啟「小工具」，搜尋 Orbit。';
+
+  @override
+  String get widgetPinPermissionsHint => '如需授權，可在應用程式資訊中檢查「主畫面捷徑」或「加入小工具」權限。';
+
+  @override
+  String get widgetPinOpenAppInfo => '開啟應用程式資訊';
+
+  @override
+  String get widgetPinAppInfoUnavailable =>
+      '無法開啟應用程式資訊。請前往系統設定 → 應用程式 → Orbit。';
+
+  @override
+  String get widgetPreviewRemaining => '剩餘 1/1 節';
+
+  @override
+  String get widgetPreviewDeadlineCount => '1 項 DDL';
+
+  @override
+  String get widgetPreviewDeadlineName => '實驗報告';
 }

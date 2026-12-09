@@ -28,11 +28,6 @@ class AndroidWidgetText {
     '14:00 - 15:30 · A204',
     '14:00 - 15:30 · A204',
   );
-  String get previewSampleDdl => pick(
-    'Lab 4 report · Today 23:59',
-    '待完成 DDL：实验报告 · 今天 23:59',
-    '待完成 DDL：實驗報告 · 今天 23:59',
-  );
 
   String get addSection => pick('Add to home screen', '添加到桌面', '新增至桌面');
   String get nextClassTitle =>
@@ -57,16 +52,6 @@ class AndroidWidgetText {
         )
       : pick('Not added yet', '尚未添加', '尚未新增');
   String get addAction => pick('Add', '添加', '新增');
-  String get pinAccepted => pick(
-    'Follow the system prompt to place the widget on your home screen.',
-    '请在系统弹窗中确认将微件添加到桌面。',
-    '請在系統彈窗中確認將微件新增至桌面。',
-  );
-  String get pinManualHint => pick(
-    'Your launcher does not support one-tap pinning. Long-press an empty space on your home screen and choose Widgets → Orbit.',
-    '当前桌面启动器不支持一键添加，请长按手机桌面空白处，在「微件 / 小组件」中选择 Orbit 添加。',
-    '目前桌面啟動器不支援一鍵新增，請長按手機桌面空白處，在「微件 / 小工具」中選擇 Orbit 新增。',
-  );
 
   String get displaySection => pick('Display & content', '显示与内容', '顯示與內容');
   String get showDeadlinesTitle =>

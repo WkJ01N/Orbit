@@ -957,5 +957,15 @@
   "courseIconStar": "收藏",
   "backgroundLightFade": "淺色背景淡化",
   "backgroundDarkDimming": "深色背景壓暗",
-  "backgroundTextProtectionHint": "背景遮罩低於 30% 時，加入柔和文字陰影。"
+  "backgroundTextProtectionHint": "背景遮罩低於 30% 時，加入柔和文字陰影。",
+  "widgetPinAdded": "已將小工具加入主畫面。",
+  "widgetPinChecking": "正在確認是否已加入",
+  "widgetPinGuideTitle": "從主畫面加入",
+  "widgetPinGuideInstructions": "部分系統主畫面會限制從應用程式內加入小工具。在主畫面雙指捏合或長按空白處，開啟「小工具」，搜尋 Orbit。",
+  "widgetPinPermissionsHint": "如需授權，可在應用程式資訊中檢查「主畫面捷徑」或「加入小工具」權限。",
+  "widgetPinOpenAppInfo": "開啟應用程式資訊",
+  "widgetPinAppInfoUnavailable": "無法開啟應用程式資訊。請前往系統設定 → 應用程式 → Orbit。",
+  "widgetPreviewRemaining": "剩餘 1/1 節",
+  "widgetPreviewDeadlineCount": "1 項 DDL",
+  "widgetPreviewDeadlineName": "實驗報告"
 }

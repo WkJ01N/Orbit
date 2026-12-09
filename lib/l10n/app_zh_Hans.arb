@@ -957,5 +957,15 @@
   "courseIconStar": "收藏",
   "backgroundLightFade": "浅色背景淡化",
   "backgroundDarkDimming": "深色背景压暗",
-  "backgroundTextProtectionHint": "背景遮罩低于 30% 时，添加柔和文字阴影。"
+  "backgroundTextProtectionHint": "背景遮罩低于 30% 时，添加柔和文字阴影。",
+  "widgetPinAdded": "已将小组件添加到桌面。",
+  "widgetPinChecking": "正在确认是否已添加",
+  "widgetPinGuideTitle": "从手机桌面添加",
+  "widgetPinGuideInstructions": "部分系统桌面会限制应用内添加。在手机桌面双指捏合或长按空白处，打开「桌面组件」，搜索 Orbit。",
+  "widgetPinPermissionsHint": "如需授权，可在应用信息中检查「桌面快捷方式」或「添加桌面组件」权限。",
+  "widgetPinOpenAppInfo": "打开应用信息",
+  "widgetPinAppInfoUnavailable": "无法打开应用信息。请前往系统设置 → 应用 → Orbit。",
+  "widgetPreviewRemaining": "剩余 1/1 节",
+  "widgetPreviewDeadlineCount": "1 项 DDL",
+  "widgetPreviewDeadlineName": "实验报告"
 }

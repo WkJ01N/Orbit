@@ -127,14 +127,12 @@ internal class OrbitTodayScheduleFactory(
         val titleColor = if (ongoing) {
             palette.onPrimaryContainer
         } else if (ended) {
-            OrbitWidgetUpdater.withAlpha(palette.onSurface, 145)
+            palette.onSurfaceVariant
         } else {
             palette.onSurface
         }
         val metaColor = if (ongoing) {
             palette.onPrimaryContainer
-        } else if (ended) {
-            OrbitWidgetUpdater.withAlpha(palette.onSurfaceVariant, 130)
         } else {
             palette.onSurfaceVariant
         }
@@ -156,22 +154,10 @@ internal class OrbitTodayScheduleFactory(
         views.setTextColor(R.id.widget_row_meta, metaColor)
 
         when {
-            ongoing -> {
-                views.setViewVisibility(R.id.widget_row_status, View.VISIBLE)
-                views.setTextViewText(R.id.widget_row_status, strings.ongoingBadge)
-                views.setTextColor(R.id.widget_row_status, palette.primary)
-            }
-            ended -> {
-                views.setViewVisibility(R.id.widget_row_status, View.VISIBLE)
-                views.setTextViewText(R.id.widget_row_status, strings.endedLabel)
-                views.setTextColor(R.id.widget_row_status, metaColor)
-            }
-            session.isExam -> {
-                views.setViewVisibility(R.id.widget_row_status, View.VISIBLE)
-                views.setTextViewText(R.id.widget_row_status, strings.examBadge)
-                views.setTextColor(R.id.widget_row_status, palette.error)
-            }
-            else -> views.setViewVisibility(R.id.widget_row_status, View.GONE)
+            ongoing -> bindSessionBadge(views, strings.ongoingBadge, palette.surface, palette.primary)
+            ended -> bindSessionBadge(views, strings.endedLabel, palette.surface, palette.onSurfaceVariant)
+            session.isExam -> bindSessionBadge(views, strings.examBadge, palette.errorContainer, palette.onErrorContainer)
+            else -> views.setViewVisibility(R.id.widget_row_status_pill, View.GONE)
         }
 
         views.setOnClickFillInIntent(
@@ -179,6 +165,13 @@ internal class OrbitTodayScheduleFactory(
             Intent().putExtra(OrbitReminderManager.payloadExtra, session.id),
         )
         return views
+    }
+
+    private fun bindSessionBadge(views: RemoteViews, text: String, background: Int, foreground: Int) {
+        views.setViewVisibility(R.id.widget_row_status_pill, View.VISIBLE)
+        views.setInt(R.id.widget_row_status_bg, "setColorFilter", OrbitWidgetUpdater.opaqueColor(background))
+        views.setTextViewText(R.id.widget_row_status, text)
+        views.setTextColor(R.id.widget_row_status, foreground)
     }
 
     private fun buildDeadlineRow(
@@ -211,8 +204,13 @@ internal class OrbitTodayScheduleFactory(
         views.setTextColor(R.id.widget_ddl_title, titleColor)
         views.setTextViewText(R.id.widget_ddl_subject, deadline.subject)
         views.setTextColor(R.id.widget_ddl_subject, subColor)
+        val badgeBg = if (overdue) palette.error else palette.primaryContainer
+        val badgeText = if (overdue) palette.surface else palette.onPrimaryContainer
+        views.setInt(R.id.widget_ddl_badge_bg, "setColorFilter", OrbitWidgetUpdater.opaqueColor(badgeBg))
+        views.setTextViewText(R.id.widget_ddl_badge_text, strings.upcomingDdlBadge)
+        views.setTextColor(R.id.widget_ddl_badge_text, badgeText)
         views.setTextViewText(R.id.widget_ddl_due, dueText)
-        views.setTextColor(R.id.widget_ddl_due, accent)
+        views.setTextColor(R.id.widget_ddl_due, subColor)
 
         views.setOnClickFillInIntent(
             R.id.widget_ddl_root,

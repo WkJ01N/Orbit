@@ -17,12 +17,19 @@ class AndroidWidgetStatus {
     this.canPin = false,
     this.nextClassCount = 0,
     this.todayScheduleCount = 0,
+    this.pinConfirmed = false,
   });
 
   final bool supported;
   final bool canPin;
   final int nextClassCount;
   final int todayScheduleCount;
+  final bool pinConfirmed;
+
+  int countFor(AndroidWidgetKind kind) => switch (kind) {
+    AndroidWidgetKind.nextClass => nextClassCount,
+    AndroidWidgetKind.todaySchedule => todayScheduleCount,
+  };
 }
 
 Map<String, int> _extractWidgetPalette(ColorScheme scheme) => {
@@ -162,11 +169,17 @@ class AndroidWidgetService {
     }
   }
 
-  Future<AndroidWidgetStatus> getStatus() async {
+  Future<AndroidWidgetStatus> getStatus({
+    AndroidWidgetKind? kind,
+    String? requestId,
+  }) async {
     if (!_isAndroid) return const AndroidWidgetStatus();
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         'widgetStatus',
+        kind == null || requestId == null
+            ? null
+            : {'kind': kind.name, 'requestId': requestId},
       );
       if (raw == null) return const AndroidWidgetStatus(supported: true);
       return AndroidWidgetStatus(
@@ -174,6 +187,7 @@ class AndroidWidgetService {
         canPin: raw['canPin'] == true,
         nextClassCount: (raw['nextClassCount'] as num?)?.toInt() ?? 0,
         todayScheduleCount: (raw['todayScheduleCount'] as num?)?.toInt() ?? 0,
+        pinConfirmed: raw['pinConfirmed'] == true,
       );
     } on MissingPluginException {
       return const AndroidWidgetStatus();
@@ -183,17 +197,30 @@ class AndroidWidgetService {
     }
   }
 
-  Future<bool> requestPin(AndroidWidgetKind kind) async {
+  Future<bool> requestPin(AndroidWidgetKind kind, {String? requestId}) async {
     if (!_isAndroid) return false;
     try {
       return await _channel.invokeMethod<bool>('requestPinWidget', {
             'kind': kind.name,
+            'requestId': ?requestId,
           }) ??
           false;
     } on MissingPluginException {
       return false;
     } on PlatformException catch (error) {
       debugPrint('Android widget pin failed: $error');
+      return false;
+    }
+  }
+
+  Future<bool> openAppDetails() async {
+    if (!_isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openAppDetails') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (error) {
+      debugPrint('Android widget app information failed: $error');
       return false;
     }
   }

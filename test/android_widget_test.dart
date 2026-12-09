@@ -18,21 +18,39 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _RecordingAndroidWidgetService extends AndroidWidgetService {
   _RecordingAndroidWidgetService() : super(isAndroidOverride: true);
 
-  final AndroidWidgetStatus status = const AndroidWidgetStatus(
+  AndroidWidgetStatus status = const AndroidWidgetStatus(
     supported: true,
     canPin: true,
     nextClassCount: 1,
     todayScheduleCount: 0,
   );
+  bool acceptsPin = true;
   int refreshCalls = 0;
-  final List<AndroidWidgetKind> pinCalls = [];
+  int appInfoCalls = 0;
+  final pinCalls = <(AndroidWidgetKind, String?)>[];
+  (AndroidWidgetKind, String?)? confirmation;
 
   @override
-  Future<AndroidWidgetStatus> getStatus() async => status;
+  Future<AndroidWidgetStatus> getStatus({
+    AndroidWidgetKind? kind,
+    String? requestId,
+  }) async => AndroidWidgetStatus(
+    supported: status.supported,
+    canPin: status.canPin,
+    nextClassCount: status.nextClassCount,
+    todayScheduleCount: status.todayScheduleCount,
+    pinConfirmed: confirmation != null && confirmation == (kind, requestId),
+  );
 
   @override
-  Future<bool> requestPin(AndroidWidgetKind kind) async {
-    pinCalls.add(kind);
+  Future<bool> requestPin(AndroidWidgetKind kind, {String? requestId}) async {
+    pinCalls.add((kind, requestId));
+    return acceptsPin;
+  }
+
+  @override
+  Future<bool> openAppDetails() async {
+    appInfoCalls++;
     return true;
   }
 
@@ -40,6 +58,66 @@ class _RecordingAndroidWidgetService extends AndroidWidgetService {
   Future<void> refreshWidgets() async {
     refreshCalls++;
   }
+}
+
+Future<void> _openWidgetSettings(
+  WidgetTester tester,
+  _RecordingAndroidWidgetService service, {
+  bool compact = false,
+}) async {
+  if (compact) {
+    await tester.binding.setSurfaceSize(const Size(320, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+  }
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [androidWidgetServiceProvider.overrideWithValue(service)],
+      child: MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: compact
+            ? (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: const TextScaler.linear(1.6)),
+                child: child!,
+              )
+            : null,
+        home: const AndroidWidgetSettingsPage(),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Finder _pinButton(AndroidWidgetKind kind) => find.descendant(
+  of: find.byKey(
+    Key(switch (kind) {
+      AndroidWidgetKind.nextClass => 'pin-next-class-widget',
+      AndroidWidgetKind.todaySchedule => 'pin-today-schedule-widget',
+    }),
+  ),
+  matching: find.byType(FilledButton),
+);
+
+Future<void> _reveal(
+  WidgetTester tester,
+  Finder finder, {
+  double delta = 160,
+}) async {
+  await tester.scrollUntilVisible(finder, delta);
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  expect(finder.hitTestable(), findsOneWidget);
+}
+
+Future<void> _tapPin(WidgetTester tester, AndroidWidgetKind kind) async {
+  final button = _pinButton(kind);
+  await _reveal(tester, button);
+  await tester.tap(button);
+  await tester.pump();
 }
 
 void main() {
@@ -155,13 +233,16 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
           recorded.add(call);
           if (call.method == 'widgetStatus') {
+            final arguments = call.arguments as Map<Object?, Object?>?;
             return {
               'canPin': true,
               'nextClassCount': 2,
               'todayScheduleCount': 1,
+              'pinConfirmed': arguments?['requestId'] == 'pin-id',
             };
           }
-          if (call.method == 'requestPinWidget') {
+          if (call.method == 'requestPinWidget' ||
+              call.method == 'openAppDetails') {
             return true;
           }
           return null;
@@ -178,20 +259,128 @@ void main() {
     await service.syncConfig({'themeMode': 'light'});
     await service.refreshWidgets();
     final status = await service.getStatus();
-    final pinned = await service.requestPin(AndroidWidgetKind.todaySchedule);
+    final accepted = await service.requestPin(
+      AndroidWidgetKind.todaySchedule,
+      requestId: 'pin-id',
+    );
+    final confirmed = await service.getStatus(
+      kind: AndroidWidgetKind.todaySchedule,
+      requestId: 'pin-id',
+    );
+    final opened = await service.openAppDetails();
 
     expect(recorded.map((c) => c.method), [
       'syncConfig',
       'refreshWidgets',
       'widgetStatus',
       'requestPinWidget',
+      'widgetStatus',
+      'openAppDetails',
     ]);
     expect(status.canPin, isTrue);
     expect(status.nextClassCount, 2);
     expect(status.todayScheduleCount, 1);
-    expect(pinned, isTrue);
-    expect(recorded.last.arguments, {'kind': 'todaySchedule'});
+    expect(status.pinConfirmed, isFalse);
+    expect(accepted, isTrue);
+    expect(confirmed.pinConfirmed, isTrue);
+    expect(opened, isTrue);
+    for (final call in recorded.skip(3).take(2)) {
+      expect(call.arguments, {'kind': 'todaySchedule', 'requestId': 'pin-id'});
+    }
   });
+
+  final l = lookupAppLocalizations(const Locale('en'));
+  const next = AndroidWidgetKind.nextClass;
+  const today = AndroidWidgetKind.todaySchedule;
+
+  testWidgets(
+    'native pin receipt confirms placement and prevents repeat taps',
+    (tester) async {
+      final service = _RecordingAndroidWidgetService();
+      await _openWidgetSettings(tester, service);
+      await _tapPin(tester, next);
+      expect(service.pinCalls.single.$1, next);
+      expect(service.pinCalls.single.$2, isNotEmpty);
+      expect(tester.widget<FilledButton>(_pinButton(next)).onPressed, isNull);
+      expect(find.text(l.widgetPinAdded), findsNothing);
+      service.confirmation = service.pinCalls.single;
+
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text(l.widgetPinAdded), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        tester.widget<FilledButton>(_pinButton(next)).onPressed,
+        isNotNull,
+      );
+    },
+  );
+
+  testWidgets('widget count is rechecked when returning from the launcher', (
+    tester,
+  ) async {
+    final service = _RecordingAndroidWidgetService();
+    await _openWidgetSettings(tester, service);
+    await _tapPin(tester, today);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text(l.widgetPinAdded), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+
+    service.status = const AndroidWidgetStatus(
+      supported: true,
+      canPin: true,
+      nextClassCount: 1,
+      todayScheduleCount: 1,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+    expect(find.text(l.widgetPinAdded), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('silent launcher opens the manual guide and app info action', (
+    tester,
+  ) async {
+    final service = _RecordingAndroidWidgetService();
+    await _openWidgetSettings(tester, service, compact: true);
+    await _tapPin(tester, next);
+    service.status = const AndroidWidgetStatus(
+      supported: true,
+      canPin: true,
+      nextClassCount: 1,
+      todayScheduleCount: 1,
+    );
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text(l.widgetPinAdded), findsNothing);
+    expect(find.text(l.widgetPinGuideTitle), findsOneWidget);
+    expect(find.textContaining(l.widgetPinGuideInstructions), findsOneWidget);
+    expect(find.textContaining(l.widgetPinPermissionsHint), findsOneWidget);
+
+    await tester.tap(find.text(l.widgetPinOpenAppInfo));
+    await tester.pumpAndSettle();
+    expect(service.appInfoCalls, 1);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final canPin in [false, true]) {
+    testWidgets('unsupported or refused pin opens the guide (canPin=$canPin)', (
+      tester,
+    ) async {
+      final service = _RecordingAndroidWidgetService()
+        ..status = AndroidWidgetStatus(supported: true, canPin: canPin)
+        ..acceptsPin = false;
+      await _openWidgetSettings(tester, service);
+      await _tapPin(tester, next);
+      await tester.pumpAndSettle();
+      expect(service.pinCalls, hasLength(canPin ? 1 : 0));
+      expect(find.text(l.widgetPinGuideTitle), findsOneWidget);
+    });
+  }
 
   testWidgets(
     'AndroidWidgetSettingsPage persists toggles, lookahead window, opacity, and refresh',
@@ -228,31 +417,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining(text.addedCount(1)), findsOneWidget);
-      expect(find.text(text.previewSampleDdl), findsOneWidget);
+      const ddlPreview = Key('widget-preview-deadline');
+      expect(find.byKey(ddlPreview), findsOneWidget);
 
-      final pinButton = find.descendant(
-        of: find.byKey(const Key('pin-next-class-widget')),
-        matching: find.text(text.addAction),
-      );
-      await tester.ensureVisible(pinButton);
-      await tester.tap(pinButton);
-      await tester.pumpAndSettle();
-      expect(service.pinCalls, [AndroidWidgetKind.nextClass]);
-      expect(find.text(text.pinAccepted), findsOneWidget);
-      await tester.pump(const Duration(seconds: 4));
-      await tester.pumpAndSettle();
-
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('widget-show-deadlines-switch')),
-        200,
-      );
-      await tester.tap(find.byKey(const Key('widget-show-deadlines-switch')));
+      final toggle = find.byKey(const Key('widget-show-deadlines-switch'));
+      await _reveal(tester, toggle);
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(
         container.read(androidWidgetSettingsProvider).showDeadlines,
         isFalse,
       );
-      expect(find.text(text.previewSampleDdl), findsNothing);
       expect(
         tester
             .widget<DropdownButton<int>>(
@@ -262,18 +437,21 @@ void main() {
         isNull,
       );
 
-      await tester.tap(find.byKey(const Key('widget-show-deadlines-switch')));
+      final schedule = find.byKey(const Key('widget-preview-today-schedule'));
+      await _reveal(tester, schedule, delta: -160);
+      expect(find.byKey(ddlPreview), findsNothing);
+
+      await _reveal(tester, toggle);
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(
         container.read(androidWidgetSettingsProvider).showDeadlines,
         isTrue,
       );
 
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('widget-lookahead-dropdown')),
-        200,
-      );
-      await tester.tap(find.byKey(const Key('widget-lookahead-dropdown')));
+      final lookahead = find.byKey(const Key('widget-lookahead-dropdown'));
+      await _reveal(tester, lookahead);
+      await tester.tap(lookahead);
       await tester.pumpAndSettle();
       await tester.tap(find.text(text.lookaheadDaysLabel(7)).last);
       await tester.pumpAndSettle();
@@ -283,9 +461,7 @@ void main() {
       );
 
       final refresh = find.byKey(const Key('widget-refresh-now'));
-      await tester.scrollUntilVisible(refresh, 200);
-      await tester.pumpAndSettle();
-      expect(refresh.hitTestable(), findsOneWidget);
+      await _reveal(tester, refresh);
       await tester.tap(refresh);
       await tester.pumpAndSettle();
       expect(service.refreshCalls, 1);

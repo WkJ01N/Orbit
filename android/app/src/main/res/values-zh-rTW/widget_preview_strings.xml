@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_sample_next">下一節</string>
+    <string name="widget_sample_starts">15 分鐘後</string>
+    <string name="widget_sample_course">軟體工程導論</string>
+    <string name="widget_sample_deadline">實驗四報告</string>
+    <string name="widget_sample_due">今天 23:59</string>
+    <string name="widget_sample_section">近期 DDL</string>
+    <string name="widget_sample_date">11月30日 週一</string>
+    <string name="widget_sample_summary">剩餘 1/1 節 · 1 項 DDL</string>
+</resources>
