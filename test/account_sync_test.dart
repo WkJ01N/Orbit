@@ -104,6 +104,59 @@ void main() {
   });
 
   test(
+    'outbox count matches upload scope and cleanup preserves other types',
+    () async {
+      await database.setActiveSyncAccount(
+        const SyncAccount(uid: 'user-1', email: 'one@example.com'),
+      );
+      for (final (type, id) in [
+        (SyncEntityType.statistic, 'display'),
+        (SyncEntityType.settingGroup, 'appearance'),
+        (SyncEntityType.settingGroup, 'display'),
+        (SyncEntityType.settingGroup, 'strong'),
+      ]) {
+        await database.enqueueSyncEntity(
+          SyncEntity(type: type, id: id, payload: {}),
+        );
+      }
+
+      const groups = ['appearance'];
+      final types = [SyncEntityType.statistic.name];
+      final allowed = await database.pendingSyncMutations(
+        entityTypes: types,
+        settingGroups: groups,
+      );
+      expect(
+        allowed.map((mutation) => mutation.entity.id),
+        unorderedEquals(['appearance', 'display']),
+      );
+      expect(
+        await database.pendingSyncMutationCount(
+          entityTypes: types,
+          settingGroups: groups,
+        ),
+        allowed.length,
+      );
+      expect(await database.pendingSyncMutationCount(entityTypes: types), 1);
+      expect(await database.pendingSyncMutationCount(settingGroups: groups), 1);
+      expect(await database.pendingSyncMutationCount(settingGroups: []), 0);
+      expect(await database.pendingSyncMutations(entityTypes: []), isEmpty);
+      expect(await database.pendingSyncMutationCount(), 4);
+
+      await database.clearDisabledSettingGroupMutations([]);
+      expect(await database.pendingSyncMutationCount(), 4);
+      await database.clearDisabledSettingGroupMutations(['display', 'strong']);
+      expect(await database.pendingSyncMutationCount(), allowed.length);
+      expect(
+        (await database.pendingSyncMutations()).map(
+          (mutation) => mutation.mutationId,
+        ),
+        unorderedEquals(allowed.map((mutation) => mutation.mutationId)),
+      );
+    },
+  );
+
+  test(
     'remote changes do not echo and next edit uses cloud revision',
     () async {
       await database.setActiveSyncAccount(

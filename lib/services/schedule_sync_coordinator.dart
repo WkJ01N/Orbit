@@ -48,19 +48,61 @@ class ScheduleSyncCoordinator {
   final Future<void> Function() _onCoursesChanged;
   final SettingsService? _settings;
   final SyncScopeService? _scope;
-  SyncSelection _selection = SyncSelection.defaults;
-  bool _allows(SyncEntity e) => _scope == null || _selection.allows(e);
+  static const _deferredColorBackfillKey = '_deferredColorBackfill';
   Future<SyncStatus>? _running;
+
+  Future<SyncSelection?> _loadSelection(
+    String uid, {
+    bool refresh = false,
+  }) async {
+    final scope = _scope;
+    if (scope == null) return null;
+    scope.accountUid = uid;
+    if (refresh) await scope.refresh();
+    return scope.safeSelection();
+  }
+
+  static bool _isSettingGroup(SyncCategory category) =>
+      category.index >= 5 && category != SyncCategory.statistics;
+
+  static bool _allows(SyncSelection? selection, SyncEntity entity) {
+    if (selection == null) return true;
+    final category = SyncSelection.categoryFor(entity);
+    return category != null &&
+        selection.enabled.contains(category) &&
+        (entity.type != SyncEntityType.settingGroup ||
+            _isSettingGroup(category));
+  }
+
+  static ({List<String>? entityTypes, List<String>? settingGroups})
+  _outboxFilter(SyncSelection? selection) => (
+    entityTypes: selection == null
+        ? null
+        : [
+            for (final type in SyncEntityType.values)
+              if (type != SyncEntityType.settingGroup &&
+                  selection.allows(SyncEntity(type: type, id: '', payload: {})))
+                type.name,
+          ],
+    settingGroups: selection?.enabled
+        .where(_isSettingGroup)
+        .map((c) => c.name)
+        .toList(),
+  );
 
   Future<SyncStatus> status() async {
     final account = await _database.activeSyncAccount();
     if (account == null) {
       return const SyncStatus(phase: SyncPhase.disabled);
     }
+    final filter = _outboxFilter(await _loadSelection(account.uid));
     return SyncStatus(
       phase: SyncPhase.idle,
       account: account,
-      pendingCount: await _database.pendingSyncMutationCount(),
+      pendingCount: await _database.pendingSyncMutationCount(
+        entityTypes: filter.entityTypes,
+        settingGroups: filter.settingGroups,
+      ),
       conflictCount: await _database.syncConflictCount(),
       lastSyncedAt: await _database.lastSyncAt(account.uid),
     );
@@ -71,18 +113,16 @@ class ScheduleSyncCoordinator {
       throw const AccountSyncException('webdav_not_configured');
     }
     final sameAccount = await _database.boundSyncAccountUid() == account.uid;
-    if (sameAccount) await captureSettingsChanges(account.uid);
-    if (_scope != null) {
-      _scope.accountUid = account.uid;
-      await _scope.refresh();
-      _selection = await _scope.selection();
-    }
+    final selection = await _loadSelection(account.uid, refresh: true);
+    if (sameAccount) await _captureSettingsChanges(account.uid, selection);
     await _database.refreshStatistics();
     final local = (await _localEntities(
       includeLinkedChanges: sameAccount,
       allStatisticsOwners: true,
-    )).where(_allows).toList();
-    final remote = (await _backend.snapshot()).where(_allows).toList();
+    )).where((entity) => _allows(selection, entity)).toList();
+    final remote = (await _backend.snapshot())
+        .where((entity) => _allows(selection, entity))
+        .toList();
     final localByKey = {for (final item in local) _key(item): item};
     final remoteByKey = {for (final item in remote) _key(item): item};
     final localOnly = <SyncEntity>[];
@@ -203,13 +243,10 @@ class ScheduleSyncCoordinator {
       );
     }
     try {
-      if (_scope != null) {
-        _scope.accountUid = account.uid;
-        await _scope.refresh();
-        _selection = await _scope.safeSelection();
-      }
-      var coursesChanged = await _backfillCourseIcons(account.uid);
-      await captureSettingsChanges(account.uid);
+      final selection = await _loadSelection(account.uid, refresh: true);
+      final filter = _outboxFilter(selection);
+      var coursesChanged = await _backfillCourseIcons(account.uid, selection);
+      await _captureSettingsChanges(account.uid, selection);
       var cursor = await _database.syncCursor(account.uid);
       var receivedPull = false;
       var hasMore = true;
@@ -218,7 +255,10 @@ class ScheduleSyncCoordinator {
       if (batchConflicts && _backend is OptimizedSyncBackend) {
         // WebDAV writes the whole document per exchange. Send all the queued
         // decisions together, including settings changes captured above.
-        final queued = await _database.pendingSyncMutationCount();
+        final queued = await _database.pendingSyncMutationCount(
+          entityTypes: filter.entityTypes,
+          settingGroups: filter.settingGroups,
+        );
         if (queued > batchSize) batchSize = queued;
       }
 
@@ -228,7 +268,9 @@ class ScheduleSyncCoordinator {
             _key(conflict.remote),
         };
         for (final entity in pulled.entities) {
-          if (!_allows(entity) || conflicts.contains(_key(entity))) continue;
+          if (!_allows(selection, entity) || conflicts.contains(_key(entity))) {
+            continue;
+          }
           coursesChanged |= await _applyRemote(entity, accountUid: account.uid);
         }
         cursor = pulled.cursor;
@@ -280,22 +322,8 @@ class ScheduleSyncCoordinator {
       while (true) {
         final pending = await _database.pendingSyncMutations(
           limit: batchSize,
-          entityTypes: _scope == null
-              ? null
-              : [
-                  for (final t in SyncEntityType.values)
-                    if (t != SyncEntityType.settingGroup &&
-                        _selection.allows(
-                          SyncEntity(type: t, id: '', payload: {}),
-                        ))
-                      t.name,
-                ],
-          settingGroups: _scope == null
-              ? null
-              : _selection.enabled
-                    .where((c) => c.index >= 5)
-                    .map((c) => c.name)
-                    .toList(),
+          entityTypes: filter.entityTypes,
+          settingGroups: filter.settingGroups,
         );
         if (pending.isEmpty) break;
         await pushBatch(pending);
@@ -309,11 +337,11 @@ class ScheduleSyncCoordinator {
       // The applied set tracks which categories this device has reconciled.
       // Refresh it after a clean cycle, otherwise a category enabled by another
       // device in shared mode would stay 'pending' forever.
-      if (_scope != null) {
+      if (_scope != null && selection != null) {
         final applied = await _scope.appliedSelection();
-        if (applied.enabled.length != _selection.enabled.length ||
-            !applied.enabled.containsAll(_selection.enabled)) {
-          await _scope.markApplied(_selection);
+        if (applied.enabled.length != selection.enabled.length ||
+            !applied.enabled.containsAll(selection.enabled)) {
+          await _scope.markApplied(selection);
         }
       }
       await _database.setSyncCursor(account.uid, cursor);
@@ -323,7 +351,10 @@ class ScheduleSyncCoordinator {
       return SyncStatus(
         phase: SyncPhase.idle,
         account: account,
-        pendingCount: await _database.pendingSyncMutationCount(),
+        pendingCount: await _database.pendingSyncMutationCount(
+          entityTypes: filter.entityTypes,
+          settingGroups: filter.settingGroups,
+        ),
         conflictCount: await _database.syncConflictCount(),
         lastSyncedAt: now,
       );
@@ -337,22 +368,20 @@ class ScheduleSyncCoordinator {
     final account = await _database.activeSyncAccount();
     if (account == null) throw const AccountSyncException('invalid_account');
     try {
-      if (_scope != null) {
-        _scope.accountUid = account.uid;
-        await _scope.refresh();
-        _selection = await _scope.selection();
-      }
+      final selection = await _loadSelection(account.uid, refresh: true);
       var cursor = await _database.syncCursor(account.uid);
       bool hasMore;
       do {
         final page = await _backend.pull(cursor);
-        for (final entity in page.entities.where(_allows)) {
+        for (final entity in page.entities.where(
+          (e) => _allows(selection, e),
+        )) {
           await _applyRemote(entity, accountUid: account.uid, restored: true);
         }
         cursor = page.cursor;
         hasMore = page.hasMore;
       } while (hasMore);
-      await _scope?.markApplied(_selection);
+      if (selection != null) await _scope?.markApplied(selection);
       await _database.setSyncCursor(account.uid, cursor);
       await _database.setLastSyncAt(account.uid, DateTime.now());
       await _onCoursesChanged();
@@ -584,6 +613,10 @@ class ScheduleSyncCoordinator {
       hashes[entity.id] = canonicalSyncPayload(
         SettingsSyncCodec.groups(value)[entity.id] ?? {},
       );
+      if (entity.id == 'colors' &&
+          entity.payload['courseIconOverrides'] is Map) {
+        hashes.remove(_deferredColorBackfillKey);
+      }
       await settings.saveLocalJson('sync_settings_$uid', hashes);
     }
   }
@@ -620,30 +653,67 @@ class ScheduleSyncCoordinator {
     }
   }
 
-  Future<void> captureSettingsChanges(String uid) async {
-    if (_settings == null) return;
-    final saved = await _settings.loadLocalJson('sync_settings_$uid');
+  Future<void> captureSettingsChanges(String uid) async =>
+      _captureSettingsChanges(uid, await _loadSelection(uid));
+
+  Future<void> _captureSettingsChanges(
+    String uid,
+    SyncSelection? selection,
+  ) async {
+    final disabledGroups = [
+      if (selection != null)
+        for (final category in SyncCategory.values)
+          if (_isSettingGroup(category) &&
+              !selection.enabled.contains(category))
+            category.name,
+    ];
+    final settings = _settings;
+    if (settings == null) {
+      await _database.clearDisabledSettingGroupMutations(disabledGroups);
+      return;
+    }
+    final key = 'sync_settings_$uid';
+    final saved = await settings.loadLocalJson(key);
+    var hashesChanged = false;
+    final disabledWithHashes = disabledGroups.where(saved.containsKey).toList();
+    if (disabledWithHashes.isNotEmpty) {
+      // Older clients recorded a hash as soon as they queued a setting. Clear
+      // it before dropping the unsent mutation so re-enabling can capture it.
+      final stale = await _database.pendingSyncMutations(
+        settingGroups: disabledWithHashes,
+      );
+      for (final mutation in stale) {
+        final id = mutation.entity.id;
+        final hash = saved.remove(id);
+        if (id == 'colors' && _legacyColorsPayload(hash) != null) {
+          saved[_deferredColorBackfillKey] = true;
+        }
+        hashesChanged = true;
+      }
+    }
     for (final e in SettingsSyncCodec.groups(
-      await _settings.exportPortableSettings(),
+      await settings.exportPortableSettings(),
     ).entries) {
       final payload = {...e.value};
+      final entity = SyncEntity(
+        type: SyncEntityType.settingGroup,
+        id: e.key,
+        payload: payload,
+      );
+      if (!_allows(selection, entity)) continue;
       if (e.key == 'colors' && _legacyColorsPayload(saved[e.key]) != null) {
         // Preserve legacy outbox groups until cloud icon choices are backfilled.
         payload.remove('courseIconOverrides');
       }
       final hash = canonicalSyncPayload(payload);
       if (saved[e.key] != hash) {
-        await _database.enqueueSyncEntity(
-          SyncEntity(
-            type: SyncEntityType.settingGroup,
-            id: e.key,
-            payload: payload,
-          ),
-        );
+        await _database.enqueueSyncEntity(entity);
         saved[e.key] = hash;
+        hashesChanged = true;
       }
     }
-    await _settings.saveLocalJson('sync_settings_$uid', saved);
+    if (hashesChanged) await settings.saveLocalJson(key, saved);
+    await _database.clearDisabledSettingGroupMutations(disabledGroups);
   }
 
   static Map<String, dynamic>? _legacyColorsPayload(Object? hash) {
@@ -659,15 +729,20 @@ class ScheduleSyncCoordinator {
     }
   }
 
-  Future<bool> _backfillCourseIcons(String uid) async {
+  Future<bool> _backfillCourseIcons(
+    String uid,
+    SyncSelection? selection,
+  ) async {
     if (_settings == null ||
-        (_scope != null && !_selection.enabled.contains(SyncCategory.colors))) {
+        (selection != null &&
+            !selection.enabled.contains(SyncCategory.colors))) {
       return false;
     }
     final key = 'sync_settings_$uid';
     final hashes = await _settings.loadLocalJson(key);
     final legacy = _legacyColorsPayload(hashes['colors']);
-    if (legacy == null) return false;
+    final deferred = hashes[_deferredColorBackfillKey] == true;
+    if (legacy == null && !deferred) return false;
 
     // A device can already be past the cloud colors revision on its cursor.
     // Read that group's icon map once without replaying unrelated settings.
@@ -687,12 +762,15 @@ class ScheduleSyncCoordinator {
       limit: 1,
       settingGroups: ['colors'],
     )).firstOrNull;
-    if (pending?.entity.payload.containsKey('courseIconOverrides') == false) {
-      // Force capture to replace a queued pre-upgrade payload.
-      hashes.remove('colors');
+    if (deferred ||
+        pending?.entity.payload.containsKey('courseIconOverrides') == false) {
+      // Rebuild an outgoing colors mutation after migrating the icon map.
+      hashes
+        ..remove('colors')
+        ..remove(_deferredColorBackfillKey);
     } else {
       hashes['colors'] = canonicalSyncPayload({
-        ...legacy,
+        ...?legacy,
         'courseIconOverrides': incoming,
       });
     }

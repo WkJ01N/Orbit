@@ -62,6 +62,31 @@ SyncMutation _mutationFromRow(Map<String, Object?> row) {
   );
 }
 
+({String? where, List<Object?>? args}) _pendingSyncMutationFilter(
+  List<String>? entityTypes,
+  List<String>? settingGroups,
+) {
+  if (entityTypes == null && settingGroups == null) {
+    return (where: null, args: null);
+  }
+  final clauses = <String>[];
+  final args = <Object?>[];
+  if (entityTypes != null && entityTypes.isNotEmpty) {
+    final placeholders = List.filled(entityTypes.length, '?').join(',');
+    clauses.add('entity_type IN ($placeholders)');
+    args.addAll(entityTypes);
+  }
+  if (settingGroups != null && settingGroups.isNotEmpty) {
+    final placeholders = List.filled(settingGroups.length, '?').join(',');
+    clauses.add('(entity_type = ? AND entity_id IN ($placeholders))');
+    args.addAll([SyncEntityType.settingGroup.name, ...settingGroups]);
+  }
+  return (
+    where: clauses.isEmpty ? '0 = 1' : clauses.join(' OR '),
+    args: args.isEmpty ? null : args,
+  );
+}
+
 SyncConflict _conflictFromRow(Map<String, Object?> row) => SyncConflict(
   id: row['id'] as String,
   local: SyncMutation.fromJson(
@@ -295,39 +320,44 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
     List<String>? entityTypes,
     List<String>? settingGroups,
   }) async {
-    final clauses = <String>[];
-    final args = <Object?>[];
-    if (entityTypes != null || settingGroups != null) {
-      if (entityTypes?.isNotEmpty == true) {
-        clauses.add(
-          'entity_type IN (${List.filled(entityTypes!.length, "?").join(",")})',
-        );
-        args.addAll(entityTypes);
-      }
-      if (settingGroups?.isNotEmpty == true) {
-        clauses.add(
-          '(entity_type=? AND entity_id IN (${List.filled(settingGroups!.length, "?").join(",")}))',
-        );
-        args.add(SyncEntityType.settingGroup.name);
-        args.addAll(settingGroups);
-      }
-      if (clauses.isEmpty) return [];
-    }
+    final filter = _pendingSyncMutationFilter(entityTypes, settingGroups);
     final rows = await _db.query(
       'sync_outbox',
-      where: clauses.isEmpty ? null : clauses.join(' OR '),
-      whereArgs: args.isEmpty ? null : args,
+      where: filter.where,
+      whereArgs: filter.args,
       orderBy: 'created_at ASC',
       limit: limit,
     );
     return rows.map(_mutationFromRow).toList();
   }
 
-  Future<int> pendingSyncMutationCount() async =>
-      Sqflite.firstIntValue(
-        await _db.rawQuery('SELECT COUNT(*) FROM sync_outbox'),
-      ) ??
-      0;
+  Future<int> pendingSyncMutationCount({
+    List<String>? entityTypes,
+    List<String>? settingGroups,
+  }) async {
+    final filter = _pendingSyncMutationFilter(entityTypes, settingGroups);
+    return Sqflite.firstIntValue(
+          await _db.query(
+            'sync_outbox',
+            columns: ['COUNT(*)'],
+            where: filter.where,
+            whereArgs: filter.args,
+          ),
+        ) ??
+        0;
+  }
+
+  Future<void> clearDisabledSettingGroupMutations(
+    Iterable<String> disabledGroups,
+  ) async {
+    if (disabledGroups.isEmpty) return;
+    final filter = _pendingSyncMutationFilter(null, disabledGroups.toList());
+    await _db.delete(
+      'sync_outbox',
+      where: filter.where,
+      whereArgs: filter.args,
+    );
+  }
 
   Future<int> syncConflictCount() async =>
       Sqflite.firstIntValue(

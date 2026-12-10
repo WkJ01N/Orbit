@@ -76,73 +76,90 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
-  test(
-    'upgrade backfills cloud icons before sending queued legacy colors',
-    () async {
-      final directory = await Directory.systemTemp.createTemp(
-        'orbit_icon_sync_',
-      );
-      final db = await AppDatabase.open(directory.path);
-      addTearDown(() async {
-        await db.close();
-        await directory.delete(recursive: true);
-      });
-      const account = SyncAccount(uid: 'u', email: 'u@test');
-      await db.setActiveSyncAccount(account);
-      await db.setSyncCursor(account.uid, 10);
+  for (final initiallyDisabled in [false, true]) {
+    test(
+      initiallyDisabled
+          ? 're-enabled legacy colors still backfill cloud icons before upload'
+          : 'upgrade backfills cloud icons before sending queued legacy colors',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'orbit_icon_sync_',
+        );
+        final db = await AppDatabase.open(directory.path);
+        addTearDown(() async {
+          await db.close();
+          await directory.delete(recursive: true);
+        });
+        const account = SyncAccount(uid: 'u', email: 'u@test');
+        await db.setActiveSyncAccount(account);
+        await db.setSyncCursor(account.uid, 10);
 
-      final settings = SettingsService();
-      await settings.saveCourseIconOverrides({'LOCAL': 'palette'});
-      final legacy = SettingsSyncCodec.groups(
-        await settings.exportPortableSettings(),
-      )['colors']!..remove('courseIconOverrides');
-      await settings.saveLocalJson('sync_settings_u', {
-        'colors': canonicalSyncPayload(legacy),
-      });
-      await db.enqueueSyncEntity(
-        SyncEntity(
-          type: SyncEntityType.settingGroup,
-          id: 'colors',
-          payload: legacy,
-        ),
-      );
-
-      final backend = _Backend()
-        ..snapshotEntities = [
-          const SyncEntity(
+        final settings = SettingsService();
+        await settings.saveCourseIconOverrides({'LOCAL': 'palette'});
+        final legacy = SettingsSyncCodec.groups(
+          await settings.exportPortableSettings(),
+        )['colors']!..remove('courseIconOverrides');
+        await settings.saveLocalJson('sync_settings_u', {
+          'colors': canonicalSyncPayload(legacy),
+        });
+        await db.enqueueSyncEntity(
+          SyncEntity(
             type: SyncEntityType.settingGroup,
             id: 'colors',
-            revision: 3,
-            payload: {
-              'courseIconOverrides': {'CLOUD': 'science'},
-            },
+            payload: legacy,
           ),
-        ];
-      final coordinator = ScheduleSyncCoordinator(
-        database: db,
-        backend: backend,
-        settings: settings,
-        loadConfiguration: () async => const ImportConfiguration(),
-        saveConfiguration: (_) async {},
-        onCoursesChanged: () async {},
-      );
+        );
 
-      expect((await coordinator.synchronize()).phase, SyncPhase.idle);
-      expect(await settings.loadCourseIconOverrides(), {
-        'LOCAL': 'palette',
-        'CLOUD': 'science',
-      });
-      final sentColors = backend.sent.singleWhere(
-        (m) => m.entity.id == 'colors',
-      );
-      expect(sentColors.entity.payload['courseIconOverrides'], {
-        'LOCAL': 'palette',
-        'CLOUD': 'science',
-      });
-      await coordinator.synchronize();
-      expect(backend.snapshots, 1);
-    },
-  );
+        final backend = _Backend()
+          ..snapshotEntities = [
+            const SyncEntity(
+              type: SyncEntityType.settingGroup,
+              id: 'colors',
+              revision: 3,
+              payload: {
+                'courseIconOverrides': {'CLOUD': 'science'},
+              },
+            ),
+          ];
+        final scope = initiallyDisabled ? _PolicyStore().scope(settings) : null;
+        final coordinator = ScheduleSyncCoordinator(
+          database: db,
+          backend: backend,
+          settings: settings,
+          scope: scope,
+          loadConfiguration: () async => const ImportConfiguration(),
+          saveConfiguration: (_) async {},
+          onCoursesChanged: () async {},
+        );
+
+        if (scope != null) {
+          expect((await coordinator.synchronize()).pendingCount, 0);
+          expect(await db.pendingSyncMutations(), isEmpty);
+          expect(backend.snapshots, 0);
+          expect(await settings.loadCourseIconOverrides(), {
+            'LOCAL': 'palette',
+          });
+          await scope.saveSelection(
+            SyncSelection.defaults.toggle(SyncCategory.colors, true),
+          );
+        }
+        expect((await coordinator.synchronize()).phase, SyncPhase.idle);
+        expect(await settings.loadCourseIconOverrides(), {
+          'LOCAL': 'palette',
+          'CLOUD': 'science',
+        });
+        final sentColors = backend.sent.singleWhere(
+          (m) => m.entity.id == 'colors',
+        );
+        expect(sentColors.entity.payload['courseIconOverrides'], {
+          'LOCAL': 'palette',
+          'CLOUD': 'science',
+        });
+        await coordinator.synchronize();
+        expect(backend.snapshots, 1);
+      },
+    );
+  }
 
   test(
     'default categories keep strong reminders local and mode changes require an online save',
@@ -272,6 +289,82 @@ void main() {
       expect(merged.reminders.strong.toJson(), local.reminders.strong.toJson());
       expect(merged.reminders.customRules.single.strongOverride, isNotNull);
       expect(jsonEncode(groups), isNot(contains('autoSyncSettings')));
+    },
+  );
+  test(
+    'default scope clears legacy setting mutations and captures settings when enabled',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('orbit_scope_outbox_');
+      final db = await AppDatabase.open(dir.path);
+      addTearDown(() async {
+        await db.close();
+        await dir.delete(recursive: true);
+      });
+      const account = SyncAccount(uid: 'u', email: 'u@test');
+      await db.setActiveSyncAccount(account);
+      final settings = SettingsService();
+      final scope = _PolicyStore().scope(settings);
+      final backend = _Backend();
+      final coordinator = ScheduleSyncCoordinator(
+        database: db,
+        backend: backend,
+        settings: settings,
+        scope: scope,
+        loadConfiguration: () async => const ImportConfiguration(),
+        saveConfiguration: (_) async {},
+        onCoursesChanged: () async {},
+      );
+      final hashKey = 'sync_settings_${account.uid}';
+
+      final initial = await coordinator.synchronize();
+      expect(initial.phase, SyncPhase.idle);
+      expect(initial.pendingCount, 0);
+      expect(await db.pendingSyncMutations(), isEmpty);
+      expect(await settings.loadLocalJson(hashKey), isEmpty);
+      expect(backend.sent, isEmpty);
+
+      // The earlier capture path recorded a hash even when the scope blocked
+      // the mutation from ever reaching the server.
+      final legacyGroups = SettingsSyncCodec.groups(
+        await settings.exportPortableSettings(),
+      );
+      expect(legacyGroups, hasLength(6));
+      for (final group in legacyGroups.entries) {
+        await db.enqueueSyncEntity(
+          SyncEntity(
+            type: SyncEntityType.settingGroup,
+            id: group.key,
+            payload: group.value,
+          ),
+        );
+      }
+      await settings.saveLocalJson(hashKey, {
+        for (final group in legacyGroups.entries)
+          group.key: canonicalSyncPayload(group.value),
+      });
+      expect(await db.pendingSyncMutationCount(), 6);
+      expect((await coordinator.status()).pendingCount, 0);
+
+      final repaired = await coordinator.synchronize();
+      expect(repaired.phase, SyncPhase.idle);
+      expect(repaired.pendingCount, 0);
+      expect(await db.pendingSyncMutations(), isEmpty);
+      expect(backend.sent, isEmpty);
+
+      await scope.saveSelection(
+        SyncSelection.defaults.toggle(SyncCategory.appearance, true),
+      );
+      final enabled = await coordinator.synchronize();
+      expect(enabled.phase, SyncPhase.idle);
+      expect(enabled.pendingCount, 0);
+      expect(await db.pendingSyncMutations(), isEmpty);
+      final uploaded = backend.sent.single.entity;
+      expect(uploaded.type, SyncEntityType.settingGroup);
+      expect(uploaded.id, 'appearance');
+      expect(uploaded.payload, legacyGroups['appearance']);
+      expect(await settings.loadLocalJson(hashKey), {
+        'appearance': canonicalSyncPayload(uploaded.payload),
+      });
     },
   );
   test(
