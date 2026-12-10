@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:intl/intl.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/orbit_detail_card.dart';
 import 'package:orbit/data/database/app_database.dart';
@@ -79,6 +80,13 @@ void main() {
       final handle = find.byType(OrbitBottomSheetHandle);
       if (narrow) {
         expect(handle, findsOneWidget);
+        expect(find.text(deadline.subject), findsOneWidget);
+        expect(
+          find.text(DateFormat.yMd('en').add_Hm().format(deadline.dueAt)),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.school_outlined), findsOneWidget);
+        expect(find.byIcon(Icons.schedule_outlined), findsOneWidget);
         await tester.tap(find.byKey(Key('deadline-${deadline.id}')));
         await tester.pumpAndSettle();
       }
@@ -95,7 +103,7 @@ void main() {
       expect(find.byType(OrbitDetailCard), findsOneWidget);
       expect(find.byType(OrbitDetailRow), findsNWidgets(4));
       expect(find.text('1 hour left'), findsOneWidget);
-      expect(find.text('1d · 1h'), findsOneWidget);
+      expect(find.text('1d, 1h'), findsOneWidget);
       expect(
         find.text('Open Orbit to stop this strong reminder.'),
         findsOneWidget,

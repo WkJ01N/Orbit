@@ -1461,8 +1461,18 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
           for (final candidate in candidates)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, candidate.session),
-              child: Text(
-                '${candidate.session.displayName} · ${_time(candidate.session.startAt)}',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 2,
+                children: [
+                  Text(candidate.session.displayName),
+                  Text(
+                    _time(candidate.session.startAt),
+                    style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
             ),
         ],

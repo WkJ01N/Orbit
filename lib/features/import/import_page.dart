@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:orbit/core/background/background_scope.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/routing/app_tab.dart';
@@ -560,15 +561,11 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                             ),
                           if (_result case final result?) ...[
                             const Divider(height: 1),
-                            Text(
-                              '${l.importValid}: ${result.sessions.length} · ${l.importDuplicates}: ${result.duplicates} · ${l.importErrors}: ${result.diagnostics.length}',
-                            ),
+                            ImportResultCounts(result: result),
                             for (final d in result.diagnostics.where(
                               (d) => d.code == 'idConflict',
                             ))
-                              Text(
-                                '${d.location}: ${importErrorMessage(l, d.code)} · ${d.detail}',
-                              ),
+                              Text(importDiagnosticText(l, d)),
                             if (result.diagnostics.isNotEmpty &&
                                 !result.hasFatal)
                               CheckboxListTile(
@@ -606,6 +603,10 @@ class _ImportPageState extends ConsumerState<ImportPage> {
 
   Widget _sheetCard(_SelectedSheet s, ImportConfiguration config) {
     final l = importL10n(context);
+    final subtitleLines = [
+      if (s.sheet.file.isNotEmpty && s.sheet.name != s.sheet.file) s.sheet.name,
+      if (s.encoding.isNotEmpty) s.encoding,
+    ].where((line) => line.isNotEmpty);
     final options = <String, ScheduleImportTemplate>{
       for (final t in [
         ...builtinImportTemplates,
@@ -626,8 +627,10 @@ class _ImportPageState extends ConsumerState<ImportPage> {
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: s.selected,
-                title: Text('${s.sheet.file} · ${s.sheet.name}'),
-                subtitle: s.encoding.isEmpty ? null : Text(s.encoding),
+                title: Text(s.sheet.file.isEmpty ? s.sheet.name : s.sheet.file),
+                subtitle: subtitleLines.isEmpty
+                    ? null
+                    : Text(subtitleLines.join('\n')),
                 onChanged: _busy
                     ? null
                     : (v) {
@@ -643,12 +646,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                 isExpanded: true,
                 decoration: InputDecoration(labelText: l.importTemplates),
                 items: [
-                  DropdownMenuItem(
-                    value: '',
-                    child: Text(
-                      '${l.importAuto}${s.analysis.recommended == null ? '' : ' · ${templateLabel(l, s.analysis.recommended!.template)} · ${(s.analysis.recommended!.confidence * 100).round()}%'}',
-                    ),
-                  ),
+                  DropdownMenuItem(value: '', child: Text(l.importAuto)),
                   ...options.values.map(
                     (t) => DropdownMenuItem(
                       value: t.id,
@@ -678,10 +676,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
                 ),
               if (s.template == null && s.analysis.candidates.isNotEmpty)
                 for (final candidate in s.analysis.candidates.take(3))
-                  Text(
-                    '${templateLabel(l, candidate.template)} · ${(candidate.confidence * 100).round()}%\n${candidate.evidence.map((e) => recognitionEvidenceLabel(l, e)).join(' · ')}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  _CandidateSummary(candidate: candidate),
               TextButton.icon(
                 onPressed: _busy ? null : () => _edit(s, config),
                 icon: const Icon(Icons.edit_outlined),
@@ -697,6 +692,70 @@ class _ImportPageState extends ConsumerState<ImportPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _CandidateSummary extends StatelessWidget {
+  const _CandidateSummary({required this.candidate});
+
+  final RecognitionCandidate candidate;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = importL10n(context);
+    final locale = Localizations.localeOf(context);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                templateLabel(l, candidate.template),
+                style: theme.textTheme.bodySmall,
+              ),
+              DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: BackgroundPageScope.surface(
+                    context,
+                    colors.secondaryContainer,
+                  ),
+                  shape: const StadiumBorder(),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    '${(candidate.confidence * 100).round()}%',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (candidate.evidence.isNotEmpty)
+            Text(
+              candidate.evidence
+                  .map((e) => recognitionEvidenceLabel(l, e))
+                  .join(localeListSeparator(locale)),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+        ],
       ),
     );
   }

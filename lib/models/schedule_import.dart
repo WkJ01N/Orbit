@@ -600,11 +600,15 @@ class ImportDiagnostic {
   final String code, detail, file, sheet;
   final int? row, column;
   final bool fatal;
-  String get location => [
-    file,
-    sheet,
-    if (row != null) '${column == null ? '' : columnLabel(column!)}${row! + 1}',
-  ].where((s) => s.isNotEmpty).join(' · ');
+  String get location {
+    final reference = [
+      if (sheet.isNotEmpty) sheet,
+      if (row case final row?)
+        '${column == null ? '' : columnLabel(column!)}${row + 1}',
+    ].join('!');
+    if (file.isEmpty) return reference;
+    return reference.isEmpty ? file : '$file ($reference)';
+  }
 }
 
 class ScheduleParseResult {

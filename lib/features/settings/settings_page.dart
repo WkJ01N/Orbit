@@ -1297,7 +1297,7 @@ class _AndroidBackgroundSectionState
           ? l10n.androidExactAlarmsEnabled
           : l10n.androidExactAlarmsDisabled,
     ];
-    return parts.join(' · ');
+    return parts.join(localeListSeparator(Localizations.localeOf(context)));
   }
 
   Future<void> _onBatteryOptimizationChanged(bool enabled) async {

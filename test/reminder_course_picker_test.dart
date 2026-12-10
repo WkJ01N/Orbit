@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/formatters/date_time_formatters.dart';
 import 'package:orbit/features/settings/reminder_course_picker.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
@@ -63,6 +64,15 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
       final first = find.byKey(Key('reminder-course-${today.day}-0'));
+      final dateTime = find.descendant(
+        of: first,
+        matching: find.text('${formatIsoDate(today)} 08:00–09:00'),
+      );
+      final room = find.descendant(of: first, matching: find.text('A101'));
+      expect(
+        tester.getTopLeft(room).dy,
+        greaterThan(tester.getBottomLeft(dateTime).dy),
+      );
       await tester.tap(first);
       await tester.pump();
       await tester.tap(find.byTooltip('Next day'));
@@ -87,4 +97,47 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final width in [320.0, 1100.0]) {
+    testWidgets(
+      'class metadata wraps at ${width.toInt()}dp and enlarged text',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 760);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        final date = DateUtils.dateOnly(
+          DateTime.now().add(const Duration(days: 1)),
+        );
+        final session = course(date, 0);
+        await tester.pumpWidget(
+          MaterialApp(
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(1.8)),
+              child: child!,
+            ),
+            home: ReminderCoursePicker(sessions: [session], selected: const []),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final row = find.byKey(Key('reminder-course-${session.id}'));
+        final dateTime = find.text('${formatIsoDate(date)} 08:00–09:00');
+        final room = find.text('A101');
+        expect(
+          tester.getRect(row).contains(tester.getCenter(dateTime)),
+          isTrue,
+        );
+        expect(tester.getRect(row).contains(tester.getCenter(room)), isTrue);
+        expect(
+          tester.getTopLeft(room).dy,
+          greaterThan(tester.getBottomLeft(dateTime).dy),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

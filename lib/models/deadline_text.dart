@@ -77,11 +77,13 @@ class DeadlineText {
       pick('Delete this DDL?', '删除这条 DDL？', '刪除這條 DDL？');
   String get none => pick('No DDL yet', '暂无 DDL', '暫無 DDL');
   String get due => pick('Due', '截止', '截止');
-  String reminderTitle(String subject, String task) => pick(
-    'DDL: $subject · $task',
-    '赶 DDL：$subject · $task',
-    '趕 DDL：$subject · $task',
-  );
+  String reminderTitle(String subject, String task) => subject.trim().isEmpty
+      ? pick('DDL: $task', '赶 DDL：$task', '趕 DDL：$task')
+      : pick(
+          'DDL: $task ($subject)',
+          '赶 DDL：$task（$subject）',
+          '趕 DDL：$task（$subject）',
+        );
   String reminderBody(String due) => pick('Due $due', '截止时间：$due', '截止時間：$due');
   String leadLabel(int minutes) {
     if (minutes % 1440 == 0) {

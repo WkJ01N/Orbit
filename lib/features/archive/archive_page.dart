@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
+import 'package:orbit/features/session/session_metadata.dart';
 import 'package:orbit/models/archive_settings.dart';
 import 'package:orbit/models/course_operation.dart';
 import 'package:orbit/models/course_session.dart';
@@ -25,6 +27,8 @@ class ArchiveEntry {
   final String key, name;
   final List<CourseSession> sessions;
   final List<Deadline> deadlines;
+  String? get _deadlineSubject => deadlines.firstOrNull?.subject.trim();
+  String get _sortName => [?_deadlineSubject, name].join('\n').toLowerCase();
   DateTime get archivedAt => [
     ...sessions.map((s) => s.archivedAt!),
     ...deadlines.map((d) => d.archivedAt!),
@@ -51,11 +55,8 @@ List<ArchiveEntry> buildArchiveEntries(
       deadlines
           .where((d) => d.archived)
           .map(
-            (d) => ArchiveEntry(
-              key: 'ddl:${d.id}',
-              name: '${d.subject} · ${d.title}',
-              deadlines: [d],
-            ),
+            (d) =>
+                ArchiveEntry(key: 'ddl:${d.id}', name: d.title, deadlines: [d]),
           ),
     );
   } else if (!settings.groupCourses) {
@@ -111,9 +112,7 @@ List<ArchiveEntry> buildArchiveEntries(
       result = switch (sort) {
         ArchiveSort.archivedAt => a.archivedAt.compareTo(b.archivedAt),
         ArchiveSort.eventTime => a.eventTime.compareTo(b.eventTime),
-        ArchiveSort.name => a.name.toLowerCase().compareTo(
-          b.name.toLowerCase(),
-        ),
+        ArchiveSort.name => a._sortName.compareTo(b._sortName),
         ArchiveSort.manual => 0,
       };
       if (descending) result = -result;
@@ -219,7 +218,7 @@ class _ArchivePageState extends ConsumerState<ArchivePage> {
     final filtered = entries
         .where(
           (e) =>
-              '${e.name} ${e.sessions.map((s) => '${s.courseCode} ${s.section} ${s.semester}').join(' ')}'
+              '${e._deadlineSubject ?? ''} ${e.name} ${e.sessions.map((s) => '${s.courseCode} ${s.section} ${s.semester}').join(' ')}'
                   .toLowerCase()
                   .contains(_query.toLowerCase().trim()),
         )
@@ -233,9 +232,19 @@ class _ArchivePageState extends ConsumerState<ArchivePage> {
 
     Widget row(ArchiveEntry entry, int index) {
       final sample = entry.sessions.firstOrNull;
-      final date = DateFormat.yMd(
-        Localizations.localeOf(context).toString(),
-      ).add_Hm().format(entry.eventTime);
+      final subject = entry._deadlineSubject;
+      final locale = Localizations.localeOf(context);
+      final date = sample != null && entry.sessions.length == 1
+          ? sessionScheduleLabel(sample)
+          : DateFormat.yMd(locale.toString()).add_Hm().format(entry.eventTime);
+      final metadata = sample == null
+          ? subject
+          : sessionCourseMetadata(sample, locale);
+      final hidden = localeLabelValue(
+        locale,
+        text.pick('Hidden', '已隐藏', '已隱藏'),
+        '${entry.hiddenCount}/${entry.count}',
+      );
       return PageModule(
         key: ValueKey(entry.key),
         child: ListTile(
@@ -253,9 +262,19 @@ class _ArchivePageState extends ConsumerState<ArchivePage> {
                   }),
           ),
           title: Text(entry.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            '${sample == null ? '' : '${sample.courseCode} · ${sample.section} · ${sample.semester}\n'}'
-            '$date · ${text.count(entry.count)} · ${text.hide} ${entry.hiddenCount}/${entry.count}',
+          subtitle: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 2,
+            children: [
+              Text(date),
+              if (metadata != null && metadata.isNotEmpty) Text(metadata),
+              Wrap(
+                spacing: 12,
+                runSpacing: 2,
+                children: [Text(text.count(entry.count)), Text(hidden)],
+              ),
+            ],
           ),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,

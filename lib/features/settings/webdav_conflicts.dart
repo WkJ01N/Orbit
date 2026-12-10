@@ -11,6 +11,8 @@ import 'package:orbit/features/settings/webdav_scroll_view.dart';
 import 'package:orbit/features/settings/webdav_snapshots_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/account_sync.dart';
+import 'package:orbit/models/sync_content.dart';
+import 'package:orbit/models/sync_update_text.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
 import 'package:orbit/providers/database_providers.dart';
 
@@ -368,6 +370,8 @@ class _ConflictHistoryPageState extends ConsumerState<_ConflictHistoryPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final categories = SyncUpdateText.of(context);
     return BackgroundScaffold(
       constrainBody: false,
       appBar: AppBar(
@@ -395,6 +399,19 @@ class _ConflictHistoryPageState extends ConsumerState<_ConflictHistoryPage> {
                 itemCount: rows.length,
                 itemBuilder: (context, index) {
                   final row = rows[index];
+                  final id = row['entity_id'] as String;
+                  final typeName = row['entity_type'] as String;
+                  final type = SyncEntityType.values.asNameMap()[typeName];
+                  final category = type == null
+                      ? null
+                      : SyncSelection.categoryFor(
+                          SyncEntity(type: type, id: id, payload: const {}),
+                        );
+                  final typeLabel = category != null
+                      ? categories.category(category)
+                      : type == SyncEntityType.settingGroup
+                      ? l10n.settingsTitle
+                      : typeName;
                   final resolved = row['resolved_at'] != null;
                   final time = formatWebDavTime(
                     context,
@@ -408,10 +425,37 @@ class _ConflictHistoryPageState extends ConsumerState<_ConflictHistoryPage> {
                       leading: Icon(
                         resolved ? Icons.check_circle_outline : Icons.schedule,
                       ),
-                      title: Text(
-                        '${row['entity_type']} · ${row['entity_id']}',
+                      title: Text(id),
+                      subtitle: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          DecoratedBox(
+                            decoration: ShapeDecoration(
+                              color: BackgroundPageScope.surface(
+                                context,
+                                theme.colorScheme.secondaryContainer,
+                              ),
+                              shape: const StadiumBorder(),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                typeLabel,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Text(time),
+                          Text(status),
+                        ],
                       ),
-                      subtitle: Text('$time · $status'),
                     ),
                   );
                 },

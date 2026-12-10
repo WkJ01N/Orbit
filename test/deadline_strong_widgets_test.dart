@@ -411,8 +411,9 @@ void main() {
       );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
-      expect(find.text('Math · Project a'), findsOneWidget);
-      expect(find.text('Math · Project b'), findsNothing);
+      expect(find.text('Project a'), findsOneWidget);
+      expect(find.text('Math'), findsOneWidget);
+      expect(find.text('Project b'), findsNothing);
       final slot = find.byKey(const Key('future-reminder-a-60'));
       await tester.tap(slot);
       await tester.pump();

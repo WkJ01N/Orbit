@@ -227,9 +227,12 @@ String windowsReminderXml(ReminderAlarmSpec spec) {
     'rule': spec.ruleId,
     'session': spec.sessionId,
   });
+  final body = strong
+      ? [if (spec.body.trim().isNotEmpty) spec.body, guide].join('\n')
+      : spec.body;
   return '<toast launch="${escape(strong && !deadline ? open : spec.payload)}" ${strong ? 'scenario="alarm" duration="long"' : ''}>'
       '<visual><binding template="ToastGeneric"><text>${escape(spec.title)}</text>'
-      '<text>${escape(strong ? "${spec.body} · $guide" : spec.body)}</text></binding></visual>'
+      '<text>${escape(body)}</text></binding></visual>'
       '${strong ? '<audio silent="true"/>' : ''}'
       '<actions>${!strong && spec.ruleId != null && spec.acknowledgeLabel.isNotEmpty ? '<action content="${escape(spec.acknowledgeLabel)}" '
                 'arguments="${escape(ack)}" activationType="foreground"/>' : ''}'

@@ -1,5 +1,6 @@
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/background/background_scope.dart';
+import 'package:orbit/core/formatters/date_time_formatters.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,7 +45,8 @@ class ImportPlansPage extends ConsumerWidget {
                     child: ListTile(
                       title: Text(p.name),
                       subtitle: Text(
-                        '${p.firstWeekMonday.toIso8601String().split('T').first} · ${p.totalWeeks}',
+                        '${formatIsoDate(p.firstWeekMonday)}\n'
+                        '${l.importSemesterWeekCount(p.totalWeeks)}',
                       ),
                       onTap: () => _editSemester(context, ref, p),
                       trailing: IconButton(

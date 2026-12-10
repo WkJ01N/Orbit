@@ -18,7 +18,7 @@ class TypographyText {
   String get system => t('System default', '系统默认', '系統預設');
   String name(String id, [String? imported]) => switch (id) {
     'system' => system,
-    'nunito' => t('Original wordmark · Nunito', '原字标 · Nunito', '原字標 · Nunito'),
+    'nunito' => t('Original wordmark (Nunito)', '原字标（Nunito）', '原字標（Nunito）'),
     'rounded' => t('Resource Han Rounded', '资源圆体', '資源圓體'),
     'huninn' => t('jf open huninn', 'jf open 粉圆', 'jf open 粉圓'),
     'maiyuan' => t('Kingnam Maiyuan', '荆南麦圆', '荊南麥圓'),

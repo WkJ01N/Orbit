@@ -1,4 +1,5 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/services/course_catalog.dart';
 import 'package:orbit/features/session/course_history_list.dart';
 import 'package:orbit/data/database/app_database.dart';
@@ -244,7 +245,15 @@ class _SemesterManagementPageState
               )
               .toList();
           return AlertDialog(
-            title: PageModule(child: Text('${t.assign} · ${semester.name}')),
+            title: PageModule(
+              child: Text(
+                localeParenthetical(
+                  Localizations.localeOf(context),
+                  t.assign,
+                  semester.name,
+                ),
+              ),
+            ),
             content: SizedBox(
               width: 520,
               height: MediaQuery.sizeOf(context).height * .55,
@@ -269,7 +278,10 @@ class _SemesterManagementPageState
                             value: selected.contains(s.id),
                             title: Text(s.displayName),
                             subtitle: Text(
-                              '${s.date.toIso8601String().split('T').first} · ${s.semester}',
+                              [
+                                s.date.toIso8601String().split('T').first,
+                                if (s.semester.isNotEmpty) s.semester,
+                              ].join('\n'),
                             ),
                             onChanged: (v) => update(() {
                               if (v == true) {

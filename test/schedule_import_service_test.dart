@@ -279,7 +279,7 @@ void main() {
       context: weeklyContext(),
     );
     expect(result.diagnostics.single.code, 'horizontalMerge');
-    expect(result.diagnostics.single.location, contains('B2'));
+    expect(result.diagnostics.single.location, 'g.xlsx (Grid!B2)');
   });
   test('all worksheets and native Excel time/date cells preserved', () {
     final book = Excel.createExcel();

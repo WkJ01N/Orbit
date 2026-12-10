@@ -30,7 +30,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importTemplateName => 'Template name';
 
   @override
-  String get importBuiltIn => 'Built-in · copy to edit';
+  String get importBuiltIn => 'Built-in (copy to edit)';
 
   @override
   String get importCopy => 'Copy';
@@ -217,6 +217,17 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get importTotalWeeks => 'Total weeks (1–30)';
+
+  @override
+  String importSemesterWeekCount(int weeks) {
+    String _temp0 = intl.Intl.pluralLogic(
+      weeks,
+      locale: localeName,
+      other: '$weeks weeks',
+      one: '1 week',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get importPeriodPlanName => 'Period time plan name';
@@ -695,7 +706,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String wemustChanges(int added, int updated, int removed) {
-    return 'Updated · $added added · $updated changed · $removed removed';
+    return 'Updated: $added added, $updated changed, $removed removed';
   }
 
   @override
@@ -706,7 +717,7 @@ class AppLocalizationsEn extends AppLocalizations {
       other: '$total classes',
       one: '1 class',
     );
-    return 'Term $term · $_temp0 · $changes';
+    return 'Term $term ($_temp0)\n$changes';
   }
 
   @override
@@ -746,7 +757,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String wemustAutoUpdateDescription(String interval, String network) {
-    return '$interval · $network';
+    return '$interval ($network)';
   }
 
   @override
@@ -770,7 +781,7 @@ class AppLocalizationsEn extends AppLocalizations {
       other: '$total deadlines',
       one: '1 deadline',
     );
-    return 'Moodle · $_temp0 · $added added · $updated updated · $completed completed';
+    return 'Moodle: $_temp0\n$added added, $updated updated, $completed completed';
   }
 
   @override
@@ -1223,7 +1234,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String countdownSoon(String countdown) {
-    return 'Soon · $countdown';
+    return 'Starts in $countdown';
   }
 
   @override
@@ -1590,7 +1601,7 @@ class AppLocalizationsEn extends AppLocalizations {
     String time,
     String room,
   ) {
-    return '$course\n$date $time · $room';
+    return '$course\n$date $time$room';
   }
 
   @override
@@ -2070,12 +2081,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String restorePreviewSummary(
-    Object count,
-    Object end,
-    Object start,
-    Object version,
+    int version,
+    int count,
+    String start,
+    String end,
   ) {
-    return 'Backup v$version · $count class(es) · $start to $end';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count classes',
+      one: '1 class',
+    );
+    return 'Backup v$version ($_temp0)\n$start to $end';
   }
 
   @override
@@ -2961,7 +2978,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String webdavLastSync(String time) {
-    return 'Last sync · $time';
+    return 'Last sync: $time';
   }
 
   @override
@@ -3148,12 +3165,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String webdavConflictLocalValue(String value) {
-    return 'Local · $value';
+    return 'Local: $value';
   }
 
   @override
   String webdavConflictRemoteValue(String value) {
-    return 'Cloud · $value';
+    return 'Cloud: $value';
   }
 
   @override
@@ -3237,7 +3254,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get webdavJianguoyunGuideFaq =>
-      '401 · Use the app password. 403 · Check write access and use /Orbit under the WebDAV root. 429 · Wait and try again.';
+      '401: Use the app password.\n403: Check write access and use /Orbit under the WebDAV root.\n429: Wait and try again.';
 
   @override
   String get webdavJianguoyunGuideOpenSite => 'Open Jianguoyun website';

@@ -1,4 +1,5 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/features/settings/wemust_debug_page.dart';
 import 'package:orbit/services/wemust_launcher.dart';
 import 'package:orbit/core/background/background_scope.dart';
@@ -215,15 +216,24 @@ class _DebugPageState extends ConsumerState<DebugPage> {
                   separatorBuilder: (_, _) => const Divider(height: 16),
                   itemBuilder: (context, index) {
                     final event = status.events[index];
-                    final alarm = event.alarmId == null
-                        ? ''
-                        : ' · #${event.alarmId}';
-                    final reason = event.reason == null
-                        ? ''
-                        : ' · ${event.reason}';
+                    final alarm = event.alarmId;
+                    final reason = event.reason;
                     return PageModule(
-                      child: Text(
-                        '${event.timestamp.toLocal()} · ${event.stage}$alarm$reason',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            alarm == null
+                                ? event.stage
+                                : localeParenthetical(
+                                    Localizations.localeOf(context),
+                                    event.stage,
+                                    '#$alarm',
+                                  ),
+                          ),
+                          Text('${event.timestamp.toLocal()}'),
+                          if (reason != null && reason.isNotEmpty) Text(reason),
+                        ],
                       ),
                     );
                   },
@@ -280,8 +290,22 @@ class _DebugPageState extends ConsumerState<DebugPage> {
                             : Icons.error_outline,
                       ),
                       title: Text(text.stage('${event['stage']}')),
-                      subtitle: Text(
-                        '${event['ok'] == true ? text.ok : text.failed} · ${event['hr']}\n${DateTime.fromMillisecondsSinceEpoch((event['at'] as num).toInt())}',
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            event['hr'] == null
+                                ? (event['ok'] == true ? text.ok : text.failed)
+                                : localeParenthetical(
+                                    Localizations.localeOf(context),
+                                    event['ok'] == true ? text.ok : text.failed,
+                                    '${event['hr']}',
+                                  ),
+                          ),
+                          Text(
+                            '${DateTime.fromMillisecondsSinceEpoch((event['at'] as num).toInt())}',
+                          ),
+                        ],
                       ),
                     ),
                   ),

@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/formatters/date_time_formatters.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/features/grid/grid_delete_confirmation.dart';
 import 'package:orbit/features/grid/grid_delete_targets.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
+import 'package:orbit/features/session/session_metadata.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/grid_action_text.dart';
@@ -320,13 +322,23 @@ class _GridBatchDeleteFormState extends ConsumerState<_GridBatchDeleteForm> {
                           final archived = entry.value
                               .where((s) => s.archived)
                               .length;
+                          final identity = sessionCourseMetadata(
+                            session,
+                            text.locale,
+                          );
                           return CheckboxListTile(
                             key: ValueKey('delete-course-${entry.key}'),
                             contentPadding: EdgeInsets.zero,
                             title: Text(session.courseName),
                             subtitle: Text(
-                              '${session.courseCode} · ${session.section} · ${session.semester}\n'
-                              '${text.classCount(entry.value.length)}${archived > 0 ? ' · ${text.archivedCount(archived)}' : ''}',
+                              [
+                                if (identity.isNotEmpty) identity,
+                                [
+                                  text.classCount(entry.value.length),
+                                  if (archived > 0)
+                                    text.archivedCount(archived),
+                                ].join(localeListSeparator(text.locale)),
+                              ].join('\n'),
                             ),
                             value: _courseKeys.contains(entry.key),
                             onChanged: (_) => setState(() {

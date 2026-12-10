@@ -304,6 +304,10 @@ class _DeadlineReminderManagementState
   @override
   Widget build(BuildContext context) {
     final t = DeadlineStrongText.of(context), dt = DeadlineText.of(context);
+    final theme = Theme.of(context);
+    final dateTime = DateFormat.yMd(
+      Localizations.localeOf(context).toString(),
+    ).add_Hm();
     final hasSelection = _selected.values.any((v) => v.isNotEmpty);
     return AlertDialog(
       scrollable: true,
@@ -321,9 +325,18 @@ class _DeadlineReminderManagementState
               for (final d in _deadlines ?? const <Deadline>[]) ...[
                 Padding(
                   padding: const EdgeInsets.only(top: 12, bottom: 4),
-                  child: Text(
-                    '${d.subject} · ${d.title}',
-                    style: Theme.of(context).textTheme.titleSmall,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(d.title, style: theme.textTheme.titleSmall),
+                      if (d.subject.trim().isNotEmpty)
+                        Text(
+                          d.subject,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 for (final m
@@ -333,8 +346,21 @@ class _DeadlineReminderManagementState
                     key: ValueKey('future-reminder-${d.id}-$m'),
                     contentPadding: EdgeInsets.zero,
                     title: Text(dt.leadLabel(m)),
-                    subtitle: Text(
-                      '${DateFormat.yMd(Localizations.localeOf(context).toString()).add_Hm().format(d.dueAt.subtract(Duration(minutes: m)))} · ${d.usesStrongReminderAt(m) ? t.strong : t.normal}',
+                    subtitle: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          dateTime.format(
+                            d.dueAt.subtract(Duration(minutes: m)),
+                          ),
+                        ),
+                        Text(
+                          d.usesStrongReminderAt(m) ? t.strong : t.normal,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ],
                     ),
                     value: _selected[d.id]?.contains(m) ?? false,
                     onChanged: _busy

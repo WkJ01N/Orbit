@@ -628,5 +628,6 @@ String _recordDescription(BuildContext context, Map record) {
   final endTime = end == null
       ? ''
       : ' – ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(end))}';
-  return '$date · $time$endTime\n${record['body'] ?? ''}';
+  final body = '${record['body'] ?? ''}';
+  return ['$date $time$endTime', if (body.trim().isNotEmpty) body].join('\n');
 }

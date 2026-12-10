@@ -1,6 +1,7 @@
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/models/navigation_assist_text.dart';
@@ -110,6 +111,12 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
   Widget build(BuildContext context) {
     final service = ref.watch(componentServiceProvider);
     final t = NavigationAssistText.of(context);
+    final locale = Localizations.localeOf(context);
+    final otherArchitecture = t.pick(
+      'Not the current architecture',
+      '非当前架构',
+      '非目前架構',
+    );
     return Scaffold(
       appBar: AppBar(
         title: PageModule(
@@ -202,11 +209,31 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             if (item.platform != 'any')
-                              Text(
-                                '${item.abi ?? ''}${item.id != _video ? ' · ${t.pick('Not the current architecture', '非当前架构', '非目前架構')}' : ''}',
-                              ),
+                              if (item.abi case final abi?)
+                                Text(
+                                  item.id == _video
+                                      ? abi
+                                      : localeParenthetical(
+                                          locale,
+                                          abi,
+                                          otherArchitecture,
+                                        ),
+                                )
+                              else if (item.id != _video)
+                                Text(otherArchitecture),
                             Text(
-                              '${(item.asset.size / 1048576).toStringAsFixed(1)} MiB · ${(item.files.values.fold<int>(0, (sum, file) => sum + (file['size'] as int)) / 1048576).toStringAsFixed(1)} MiB ${t.pick('installed', '安装后', '安裝後')}',
+                              localeLabelValue(
+                                locale,
+                                t.pick('Download size', '下载大小', '下載大小'),
+                                '${(item.asset.size / 1048576).toStringAsFixed(1)} MiB',
+                              ),
+                            ),
+                            Text(
+                              localeLabelValue(
+                                locale,
+                                t.pick('Installed size', '安装后大小', '安裝後大小'),
+                                '${(item.files.values.fold<int>(0, (sum, file) => sum + (file['size'] as int)) / 1048576).toStringAsFixed(1)} MiB',
+                              ),
                             ),
                             if (service.errors[item.id] != null)
                               Text(

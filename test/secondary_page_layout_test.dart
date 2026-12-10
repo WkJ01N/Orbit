@@ -13,6 +13,7 @@ import 'package:orbit/features/statistics/statistics_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/background_settings.dart';
+import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/models/statistics.dart';
 import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
@@ -27,7 +28,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Statistics extends StatisticsSnapshotNotifier {
   @override
   AsyncValue<StatisticsSnapshot> build() {
-    final semesters = SemesterService();
+    final semesters = SemesterService(
+      plans: [
+        SemesterPlan(
+          id: 'fall-2609',
+          name: '2609',
+          firstWeekMonday: DateTime(2026, 9, 7),
+        ),
+      ],
+    );
     return AsyncData(
       StatisticsSnapshot(
         statistics: OrbitStatistics(records: const []),
@@ -198,6 +207,9 @@ void main() {
         final surface = tester.getRect(page.surface());
         expect(surface.left, closeTo(inset, .01));
         expect(surface.right, closeTo(width - inset, .01));
+        if (page.page is StatisticsPage) {
+          expect(find.text('This semester (2609)'), findsOneWidget);
+        }
         expect(tester.takeException(), isNull);
       });
     }

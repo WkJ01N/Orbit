@@ -12,9 +12,9 @@ class LaunchText {
   String get fade => t('Fade', '淡入淡出', '淡入淡出');
   String get noAnimation => t('No animation', '无动画', '無動畫');
   String get speed => t('Transition speed', '过渡速度', '過渡速度');
-  String get fast => t('Fast · 280 ms', '快速 · 280ms', '快速 · 280ms');
-  String get standard => t('Standard · 360 ms', '标准 · 360ms', '標準 · 360ms');
-  String get relaxed => t('Relaxed · 440 ms', '舒缓 · 440ms', '舒緩 · 440ms');
+  String get fast => t('Fast (280 ms)', '快速（280 ms）', '快速（280 ms）');
+  String get standard => t('Standard (360 ms)', '标准（360 ms）', '標準（360 ms）');
+  String get relaxed => t('Relaxed (440 ms)', '舒缓（440 ms）', '舒緩（440 ms）');
   String get icon => t('Startup icon', '启动页图标', '啟動頁圖示');
   String get iconHint => t(
     'Choose a circular image for the startup screen.',

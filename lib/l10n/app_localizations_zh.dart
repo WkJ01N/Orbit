@@ -30,7 +30,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get importTemplateName => '模板名稱';
 
   @override
-  String get importBuiltIn => '內建模板 · 複製後編輯';
+  String get importBuiltIn => '內建模板（複製後編輯）';
 
   @override
   String get importCopy => '複製';
@@ -214,6 +214,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get importTotalWeeks => '總週數（1–30）';
+
+  @override
+  String importSemesterWeekCount(int weeks) {
+    return '共 $weeks 週';
+  }
 
   @override
   String get importPeriodPlanName => '作息方案名稱';
@@ -655,12 +660,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String wemustChanges(int added, int updated, int removed) {
-    return '已更新：新增 $added · 變更 $updated · 移除 $removed';
+    return '已更新：新增 $added、變更 $updated、移除 $removed';
   }
 
   @override
   String wemustSummary(String term, int total, String changes) {
-    return '$term 學期 · 共 $total 節課 · $changes';
+    return '$term 學期（共 $total 節課）\n$changes';
   }
 
   @override
@@ -700,7 +705,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String wemustAutoUpdateDescription(String interval, String network) {
-    return '$interval · $network';
+    return '$interval（$network）';
   }
 
   @override
@@ -717,7 +722,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String moodleSyncSummary(int total, int added, int updated, int completed) {
-    return 'Moodle DDL · 共 $total 項 · 新增 $added · 更新 $updated · 完成 $completed';
+    return 'Moodle DDL 共 $total 項\n新增 $added、更新 $updated、完成 $completed';
   }
 
   @override
@@ -1155,7 +1160,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String countdownSoon(String countdown) {
-    return '即將開始 · $countdown';
+    return '距離開始還有 $countdown';
   }
 
   @override
@@ -1498,7 +1503,7 @@ class AppLocalizationsZh extends AppLocalizations {
     String time,
     String room,
   ) {
-    return '$course\n$date $time · $room';
+    return '$course\n$date $time$room';
   }
 
   @override
@@ -1965,12 +1970,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String restorePreviewSummary(
-    Object count,
-    Object end,
-    Object start,
-    Object version,
+    int version,
+    int count,
+    String start,
+    String end,
   ) {
-    return '備份 v$version · $count 節課程 · $start 至 $end';
+    return '備份 v$version（$count 節課程）\n$start 至 $end';
   }
 
   @override
@@ -2815,7 +2820,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String webdavLastSync(String time) {
-    return '上次同步 · $time';
+    return '上次同步：$time';
   }
 
   @override
@@ -2985,12 +2990,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String webdavConflictLocalValue(String value) {
-    return '本機 · $value';
+    return '本機：$value';
   }
 
   @override
   String webdavConflictRemoteValue(String value) {
-    return '雲端 · $value';
+    return '雲端：$value';
   }
 
   @override
@@ -3062,7 +3067,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get webdavJianguoyunGuideFaq =>
-      '401 · 請填寫應用程式密碼。403 · 確認資料夾可寫入，並使用根目錄下的 /Orbit。429 · 要求過於頻繁，請稍後再試。';
+      '401：請填寫應用程式密碼。\n403：確認資料夾可寫入，並使用根目錄下的 /Orbit。\n429：要求過於頻繁，請稍後再試。';
 
   @override
   String get webdavJianguoyunGuideOpenSite => '開啟堅果雲官網';
@@ -3097,7 +3102,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get importTemplateName => '模板名称';
 
   @override
-  String get importBuiltIn => '内置模板 · 复制后编辑';
+  String get importBuiltIn => '内置模板（复制后编辑）';
 
   @override
   String get importCopy => '复制';
@@ -3281,6 +3286,11 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get importTotalWeeks => '总周数（1–30）';
+
+  @override
+  String importSemesterWeekCount(int weeks) {
+    return '共 $weeks 周';
+  }
 
   @override
   String get importPeriodPlanName => '作息方案名称';
@@ -3722,12 +3732,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String wemustChanges(int added, int updated, int removed) {
-    return '已更新：新增 $added · 变更 $updated · 移除 $removed';
+    return '已更新：新增 $added、变更 $updated、移除 $removed';
   }
 
   @override
   String wemustSummary(String term, int total, String changes) {
-    return '$term 学期 · 共 $total 节课 · $changes';
+    return '$term 学期（共 $total 节课）\n$changes';
   }
 
   @override
@@ -3767,7 +3777,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String wemustAutoUpdateDescription(String interval, String network) {
-    return '$interval · $network';
+    return '$interval（$network）';
   }
 
   @override
@@ -3784,7 +3794,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String moodleSyncSummary(int total, int added, int updated, int completed) {
-    return 'Moodle DDL · 共 $total 项 · 新增 $added · 更新 $updated · 完成 $completed';
+    return 'Moodle DDL 共 $total 项\n新增 $added、更新 $updated、完成 $completed';
   }
 
   @override
@@ -4222,7 +4232,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String countdownSoon(String countdown) {
-    return '即将开始 · $countdown';
+    return '距离开始还有 $countdown';
   }
 
   @override
@@ -4565,7 +4575,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
     String time,
     String room,
   ) {
-    return '$course\n$date $time · $room';
+    return '$course\n$date $time$room';
   }
 
   @override
@@ -5032,12 +5042,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String restorePreviewSummary(
-    Object count,
-    Object end,
-    Object start,
-    Object version,
+    int version,
+    int count,
+    String start,
+    String end,
   ) {
-    return '备份 v$version · $count 节课程 · $start 至 $end';
+    return '备份 v$version（$count 节课程）\n$start 至 $end';
   }
 
   @override
@@ -5881,7 +5891,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String webdavLastSync(String time) {
-    return '上次同步 · $time';
+    return '上次同步：$time';
   }
 
   @override
@@ -6051,12 +6061,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String webdavConflictLocalValue(String value) {
-    return '本机 · $value';
+    return '本机：$value';
   }
 
   @override
   String webdavConflictRemoteValue(String value) {
-    return '云端 · $value';
+    return '云端：$value';
   }
 
   @override
@@ -6127,7 +6137,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get webdavJianguoyunGuideFaq =>
-      '401 · 请填写应用密码。403 · 确认目录可写，并使用根目录下的 /Orbit。429 · 请求过频，请稍后再试。';
+      '401：请填写应用密码。\n403：确认目录可写，并使用根目录下的 /Orbit。\n429：请求过频，请稍后再试。';
 
   @override
   String get webdavJianguoyunGuideOpenSite => '打开坚果云官网';
@@ -6162,7 +6172,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get importTemplateName => '模板名稱';
 
   @override
-  String get importBuiltIn => '內建模板 · 複製後編輯';
+  String get importBuiltIn => '內建模板（複製後編輯）';
 
   @override
   String get importCopy => '複製';
@@ -6346,6 +6356,11 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get importTotalWeeks => '總週數（1–30）';
+
+  @override
+  String importSemesterWeekCount(int weeks) {
+    return '共 $weeks 週';
+  }
 
   @override
   String get importPeriodPlanName => '作息方案名稱';
@@ -6787,12 +6802,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String wemustChanges(int added, int updated, int removed) {
-    return '已更新：新增 $added · 變更 $updated · 移除 $removed';
+    return '已更新：新增 $added、變更 $updated、移除 $removed';
   }
 
   @override
   String wemustSummary(String term, int total, String changes) {
-    return '$term 學期 · 共 $total 節課 · $changes';
+    return '$term 學期（共 $total 節課）\n$changes';
   }
 
   @override
@@ -6832,7 +6847,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String wemustAutoUpdateDescription(String interval, String network) {
-    return '$interval · $network';
+    return '$interval（$network）';
   }
 
   @override
@@ -6849,7 +6864,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String moodleSyncSummary(int total, int added, int updated, int completed) {
-    return 'Moodle DDL · 共 $total 項 · 新增 $added · 更新 $updated · 完成 $completed';
+    return 'Moodle DDL 共 $total 項\n新增 $added、更新 $updated、完成 $completed';
   }
 
   @override
@@ -7287,7 +7302,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String countdownSoon(String countdown) {
-    return '即將開始 · $countdown';
+    return '距離開始還有 $countdown';
   }
 
   @override
@@ -7630,7 +7645,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
     String time,
     String room,
   ) {
-    return '$course\n$date $time · $room';
+    return '$course\n$date $time$room';
   }
 
   @override
@@ -8097,12 +8112,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String restorePreviewSummary(
-    Object count,
-    Object end,
-    Object start,
-    Object version,
+    int version,
+    int count,
+    String start,
+    String end,
   ) {
-    return '備份 v$version · $count 節課程 · $start 至 $end';
+    return '備份 v$version（$count 節課程）\n$start 至 $end';
   }
 
   @override
@@ -8947,7 +8962,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String webdavLastSync(String time) {
-    return '上次同步 · $time';
+    return '上次同步：$time';
   }
 
   @override
@@ -9117,12 +9132,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String webdavConflictLocalValue(String value) {
-    return '本機 · $value';
+    return '本機：$value';
   }
 
   @override
   String webdavConflictRemoteValue(String value) {
-    return '雲端 · $value';
+    return '雲端：$value';
   }
 
   @override
@@ -9194,7 +9209,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get webdavJianguoyunGuideFaq =>
-      '401 · 請填寫應用程式密碼。403 · 確認資料夾可寫入，並使用根目錄下的 /Orbit。429 · 要求過於頻繁，請稍後再試。';
+      '401：請填寫應用程式密碼。\n403：確認資料夾可寫入，並使用根目錄下的 /Orbit。\n429：要求過於頻繁，請稍後再試。';
 
   @override
   String get webdavJianguoyunGuideOpenSite => '開啟堅果雲官網';

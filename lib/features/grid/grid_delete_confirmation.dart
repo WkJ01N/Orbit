@@ -1,11 +1,12 @@
 import 'package:orbit/core/widgets/statistics_deletion_choice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:orbit/core/formatters/date_time_formatters.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/features/grid/grid_delete_targets.dart';
 import 'package:orbit/features/grid/grid_selection.dart';
 import 'package:orbit/features/session/deletion_feedback.dart';
+import 'package:orbit/features/session/session_metadata.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/grid_action_text.dart';
@@ -29,10 +30,18 @@ Future<bool> confirmGridDeletion(
 String gridDeleteSessionDescription(
   CourseSession session,
   GridActionText text,
-) =>
-    '${session.courseCode} · ${session.section} · ${session.semester}\n'
-    '${formatDateTimeMinute(session.startAt)} – ${formatDateTimeMinute(session.endAt)}'
-    '${session.archived ? '\n${text.archive}' : ''}';
+) {
+  final identity = sessionCourseMetadata(session, text.locale);
+  return [
+    sessionScheduleLabel(session),
+    if (session.room.trim().isNotEmpty) session.room,
+    if (identity.isNotEmpty || session.archived)
+      [
+        if (identity.isNotEmpty) identity,
+        if (session.archived) text.archive,
+      ].join(localeListSeparator(text.locale)),
+  ].join('\n');
+}
 
 class _GridDeleteConfirmation extends ConsumerStatefulWidget {
   const _GridDeleteConfirmation({

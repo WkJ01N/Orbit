@@ -421,9 +421,6 @@ class _WidgetPreviewCard extends StatelessWidget {
       ],
     );
 
-    final summary = settings.showDeadlines
-        ? '${l10n.widgetPreviewRemaining} · ${l10n.widgetPreviewDeadlineCount}'
-        : l10n.widgetPreviewRemaining;
     final date = MaterialLocalizations.of(
       context,
     ).formatMediumDate(DateTime.now());
@@ -444,7 +441,15 @@ class _WidgetPreviewCard extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  Text(summary, style: secondary),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    children: [
+                      Text(l10n.widgetPreviewRemaining, style: secondary),
+                      if (settings.showDeadlines)
+                        Text(l10n.widgetPreviewDeadlineCount, style: secondary),
+                    ],
+                  ),
                 ],
               ),
             ),

@@ -1,4 +1,5 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:orbit/features/settings/downgrade_page.dart';
 import 'package:orbit/models/navigation_assist_text.dart';
@@ -269,6 +270,8 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
   Widget build(BuildContext context) {
     final t = SyncUpdateText.of(context);
     final extra = NavigationAssistText.of(context);
+    final locale = Localizations.localeOf(context);
+    final universalApk = extra.pick('Universal APK', '通用 APK', '通用 APK');
     final newer = _release?.newerThan(kAppVersion, kAppBuildNumber) ?? false;
     return BackgroundScaffold(
       appBar: AppBar(title: PageModule(child: Text(t.check))),
@@ -363,6 +366,8 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
                 key: ValueKey('asset-${_release!.version}-${_asset!.name}'),
                 initialValue: _asset!.name,
                 isExpanded: true,
+                isDense: false,
+                itemHeight: null,
                 decoration: InputDecoration(
                   labelText: extra.pick('Package type', '安装包类型', '安裝包類型'),
                 ),
@@ -375,8 +380,16 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
                       enabled:
                           item.abi == null || _supportedAbis.contains(item.abi),
                       child: Text(
-                        '${item.abi ?? (item.platform == 'android' ? 'Universal APK' : 'Windows x64')}${item.abi != null && !_supportedAbis.contains(item.abi) ? ' · ${extra.pick('Incompatible', '不兼容', '不相容')}' : ''}',
-                        overflow: TextOverflow.ellipsis,
+                        item.abi != null && !_supportedAbis.contains(item.abi)
+                            ? localeParenthetical(
+                                locale,
+                                item.abi!,
+                                extra.pick('Incompatible', '不兼容', '不相容'),
+                              )
+                            : item.abi ??
+                                  (item.platform == 'android'
+                                      ? universalApk
+                                      : 'Windows x64'),
                       ),
                     ),
                 ],
@@ -404,8 +417,24 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
                 ),
               ),
             PageModule(
-              child: Text(
-                '${_asset!.name}${_asset!.platform == 'android' && _asset!.abi == null ? ' (Universal APK)' : ''} · ${(_asset!.size / 1024 / 1024).toStringAsFixed(1)} MB',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 2,
+                children: [
+                  Text(
+                    _asset!.platform == 'android' && _asset!.abi == null
+                        ? localeParenthetical(
+                            locale,
+                            _asset!.name,
+                            universalApk,
+                          )
+                        : _asset!.name,
+                  ),
+                  Text(
+                    '${(_asset!.size / 1024 / 1024).toStringAsFixed(1)} MB',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
               ),
             ),
             if (!_asset!.verifiable) ...[

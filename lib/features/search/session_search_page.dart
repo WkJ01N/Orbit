@@ -3,10 +3,10 @@ import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:orbit/core/formatters/date_time_formatters.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
+import 'package:orbit/features/session/session_metadata.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/providers/app_providers.dart';
@@ -149,9 +149,15 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
                       return PageModule(
                         child: ListTile(
                           title: Text(session.displayName),
-                          subtitle: Text(
-                            '${formatIsoDate(session.date)} · '
-                            '${formatTimeHm(session.startAt)} · ${session.room}',
+                          subtitle: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 2,
+                            children: [
+                              Text(sessionScheduleLabel(session)),
+                              if (session.room.trim().isNotEmpty)
+                                Text(session.room),
+                            ],
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => _openSession(session),

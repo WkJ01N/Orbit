@@ -253,6 +253,12 @@ void main() {
         find.widgetWithText(TextField, 'First week Monday (YYYY-MM-DD)'),
         '2026-09-07',
       );
+      final defaultWeeks = find.widgetWithText(
+        TextField,
+        'Weeks when absent from file (e.g. 1-18)',
+      );
+      await tester.ensureVisible(defaultWeeks);
+      await tester.enterText(defaultWeeks, '1,3');
       final confirmed = find.widgetWithText(
         CheckboxListTile,
         'Confirm semester, weeks and period times for this import',
@@ -265,7 +271,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const Key('import-context-summary')),
-          matching: find.text('Fall term'),
+          matching: find.text('Fall term\nWeeks: 1, 3'),
         ),
         findsOneWidget,
       );

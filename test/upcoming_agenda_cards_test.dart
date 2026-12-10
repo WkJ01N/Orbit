@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/data/database/app_database.dart';
@@ -193,6 +194,17 @@ void main() {
     );
     final late = find.byKey(const Key('deadline-late'));
     final theme = Theme.of(tester.element(late));
+    final localDateTime = DateFormat.yMd(
+      'en',
+    ).add_Hm().format(_now.subtract(const Duration(hours: 2)));
+    expect(
+      find.descendant(of: late, matching: find.text('Algorithms')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: late, matching: find.text(localDateTime)),
+      findsOneWidget,
+    );
     Color capsule(String id) =>
         (tester
                     .widget<DecoratedBox>(

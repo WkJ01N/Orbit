@@ -145,7 +145,7 @@ abstract class AppLocalizations {
   /// No description provided for @importBuiltIn.
   ///
   /// In en, this message translates to:
-  /// **'Built-in · copy to edit'**
+  /// **'Built-in (copy to edit)'**
   String get importBuiltIn;
 
   /// No description provided for @importCopy.
@@ -513,6 +513,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Total weeks (1–30)'**
   String get importTotalWeeks;
+
+  /// No description provided for @importSemesterWeekCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{weeks, plural, =1{1 week} other{{weeks} weeks}}'**
+  String importSemesterWeekCount(int weeks);
 
   /// No description provided for @importPeriodPlanName.
   ///
@@ -1369,13 +1375,13 @@ abstract class AppLocalizations {
   /// No description provided for @wemustChanges.
   ///
   /// In en, this message translates to:
-  /// **'Updated · {added} added · {updated} changed · {removed} removed'**
+  /// **'Updated: {added} added, {updated} changed, {removed} removed'**
   String wemustChanges(int added, int updated, int removed);
 
   /// No description provided for @wemustSummary.
   ///
   /// In en, this message translates to:
-  /// **'Term {term} · {total, plural, one{1 class} other{{total} classes}} · {changes}'**
+  /// **'Term {term} ({total, plural, one{1 class} other{{total} classes}})\n{changes}'**
   String wemustSummary(String term, int total, String changes);
 
   /// No description provided for @wemustLastChecked.
@@ -1435,7 +1441,7 @@ abstract class AppLocalizations {
   /// No description provided for @wemustAutoUpdateDescription.
   ///
   /// In en, this message translates to:
-  /// **'{interval} · {network}'**
+  /// **'{interval} ({network})'**
   String wemustAutoUpdateDescription(String interval, String network);
 
   /// No description provided for @wemustWifiOnly.
@@ -1465,7 +1471,7 @@ abstract class AppLocalizations {
   /// No description provided for @moodleSyncSummary.
   ///
   /// In en, this message translates to:
-  /// **'Moodle · {total, plural, one{1 deadline} other{{total} deadlines}} · {added} added · {updated} updated · {completed} completed'**
+  /// **'Moodle: {total, plural, one{1 deadline} other{{total} deadlines}}\n{added} added, {updated} updated, {completed} completed'**
   String moodleSyncSummary(int total, int added, int updated, int completed);
 
   /// No description provided for @moodleSyncLatest.
@@ -2236,7 +2242,7 @@ abstract class AppLocalizations {
   /// No description provided for @countdownSoon.
   ///
   /// In en, this message translates to:
-  /// **'Soon · {countdown}'**
+  /// **'Starts in {countdown}'**
   String countdownSoon(String countdown);
 
   /// No description provided for @countdownSoonLabel.
@@ -2840,7 +2846,7 @@ abstract class AppLocalizations {
   /// No description provided for @deleteSessionConfirmContent.
   ///
   /// In en, this message translates to:
-  /// **'{course}\n{date} {time} · {room}'**
+  /// **'{course}\n{date} {time}{room}'**
   String deleteSessionConfirmContent(
     String course,
     String date,
@@ -3654,12 +3660,12 @@ abstract class AppLocalizations {
   /// No description provided for @restorePreviewSummary.
   ///
   /// In en, this message translates to:
-  /// **'Backup v{version} · {count} class(es) · {start} to {end}'**
+  /// **'Backup v{version} ({count, plural, =1{1 class} other{{count} classes}})\n{start} to {end}'**
   String restorePreviewSummary(
-    Object count,
-    Object end,
-    Object start,
-    Object version,
+    int version,
+    int count,
+    String start,
+    String end,
   );
 
   /// No description provided for @restoreCoursesOption.
@@ -5303,7 +5309,7 @@ abstract class AppLocalizations {
   /// No description provided for @webdavLastSync.
   ///
   /// In en, this message translates to:
-  /// **'Last sync · {time}'**
+  /// **'Last sync: {time}'**
   String webdavLastSync(String time);
 
   /// No description provided for @webdavNeverSynced.
@@ -5615,13 +5621,13 @@ abstract class AppLocalizations {
   /// No description provided for @webdavConflictLocalValue.
   ///
   /// In en, this message translates to:
-  /// **'Local · {value}'**
+  /// **'Local: {value}'**
   String webdavConflictLocalValue(String value);
 
   /// No description provided for @webdavConflictRemoteValue.
   ///
   /// In en, this message translates to:
-  /// **'Cloud · {value}'**
+  /// **'Cloud: {value}'**
   String webdavConflictRemoteValue(String value);
 
   /// No description provided for @webdavConflictDeleted.
@@ -5741,7 +5747,7 @@ abstract class AppLocalizations {
   /// No description provided for @webdavJianguoyunGuideFaq.
   ///
   /// In en, this message translates to:
-  /// **'401 · Use the app password. 403 · Check write access and use /Orbit under the WebDAV root. 429 · Wait and try again.'**
+  /// **'401: Use the app password.\n403: Check write access and use /Orbit under the WebDAV root.\n429: Wait and try again.'**
   String get webdavJianguoyunGuideFaq;
 
   /// No description provided for @webdavJianguoyunGuideOpenSite.

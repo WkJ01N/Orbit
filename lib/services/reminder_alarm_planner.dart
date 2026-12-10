@@ -25,6 +25,9 @@ List<ReminderAlarmSpec> buildReminderAlarmSpecs({
   final specs = <ReminderAlarmSpec>[];
   var classLeadId = classLeadAlarmBase;
   var checkInId = checkInAlarmBase;
+  final locale = copy.deadlineText.locale;
+  final examLabel = V162Text(locale).exam;
+  final labelSeparator = locale.languageCode == 'zh' ? '：' : ': ';
 
   {
     for (final session in upcomingSessions.where(
@@ -53,7 +56,7 @@ List<ReminderAlarmSpec> buildReminderAlarmSpecs({
           alarmId: id,
           notificationId: id,
           title: session.isExam
-              ? "${V162Text(copy.deadlineText.locale).exam} · ${session.courseName}"
+              ? '$examLabel$labelSeparator${session.courseName}'
               : text.title,
           body: text.body,
           courseName: session.courseName,

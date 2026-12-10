@@ -6,7 +6,8 @@ import 'package:orbit/models/orbit_feature_text.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+import 'package:orbit/core/formatters/date_time_formatters.dart';
+import 'package:orbit/features/session/session_metadata.dart';
 import 'package:orbit/features/session/session_edit_sheet.dart';
 import 'package:orbit/features/session/deletion_feedback.dart';
 import 'package:orbit/features/session/course_scope_dialog.dart';
@@ -207,9 +208,9 @@ class SessionActionMenu {
     }
     final targets = await repository.getCourseSeries(session, scope);
     if (!context.mounted) return false;
-    final dateLabel = DateFormat('yyyy-MM-dd').format(session.date);
-    final timeLabel =
-        '${session.startAt.hour.toString().padLeft(2, '0')}:${session.startAt.minute.toString().padLeft(2, '0')}';
+    final dateLabel = formatIsoDate(session.startAt);
+    final timeLabel = sessionTimeRangeLabel(session);
+    final room = session.room.trim();
 
     var deleteStatistics = false;
     final confirmed = await showDialog<bool>(
@@ -223,15 +224,15 @@ class SessionActionMenu {
               targets.length > 1
                   ? l10n.courseOperationSummary(
                       targets.length,
-                      DateFormat('yyyy-MM-dd').format(targets.first.date),
-                      DateFormat('yyyy-MM-dd').format(targets.last.date),
+                      formatIsoDate(targets.first.date),
+                      formatIsoDate(targets.last.date),
                       0,
                     )
                   : l10n.deleteSessionConfirmContent(
                       session.courseName,
                       dateLabel,
                       timeLabel,
-                      session.room,
+                      room.isEmpty ? '' : '\n$room',
                     ),
             ),
             StatisticsDeletionChoice(onChanged: (v) => deleteStatistics = v),

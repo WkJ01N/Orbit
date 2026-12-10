@@ -1,4 +1,5 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/widgets/settings_app_bar.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
@@ -24,6 +25,7 @@ class CustomRemindersPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = AppLocalizations.of(context)!;
+    final locale = Localizations.localeOf(context);
     final rules = ref.watch(reminderSettingsProvider).value?.customRules ?? [];
     Future<void> save(List<CustomReminderRule> value) async {
       await ref.read(reminderSettingsProvider.notifier).setCustomRules(value);
@@ -95,14 +97,31 @@ class CustomRemindersPage extends ConsumerWidget {
                   l.reminderNormal,
                   l.reminderStrong,
                 ][rule.strength.index];
+                final isFixedTime = rule.basis == ReminderTimeBasis.date;
+                final time = [
+                  rule.secondOfDay ~/ 3600,
+                  rule.secondOfDay % 3600 ~/ 60,
+                  rule.secondOfDay % 60,
+                ].map((part) => part.toString().padLeft(2, '0')).join(':');
+                final offset = isFixedTime
+                    ? '${rule.dayOffset} ${l.reminderDays.toLowerCase()}${localeListSeparator(locale)}$time'
+                    : '${rule.offsetSeconds} ${l.reminderSeconds.toLowerCase()}';
                 return PageModule(
                   child: ListTile(
                     title: Text(rule.name),
-                    subtitle: Text(
-                      '$basis · '
-                      '${rule.basis == ReminderTimeBasis.date ? rule.dayOffset : rule.offsetSeconds} '
-                      '${rule.basis == ReminderTimeBasis.date ? '${l.reminderDays} · ${(rule.secondOfDay ~/ 3600).toString().padLeft(2, '0')}:${(rule.secondOfDay % 3600 ~/ 60).toString().padLeft(2, '0')}:${(rule.secondOfDay % 60).toString().padLeft(2, '0')}' : l.reminderSeconds}\n'
-                      '$scope · ${rule.sendCount} × ${rule.intervalSeconds}s · $strength',
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 2,
+                      children: [
+                        Text(localeLabelValue(locale, basis, offset)),
+                        Text(
+                          [
+                            scope,
+                            '${rule.sendCount} × ${rule.intervalSeconds} s',
+                            strength,
+                          ].join(localeListSeparator(locale)),
+                        ),
+                      ],
                     ),
                     onTap: () => edit(rule),
                     leading: Semantics(

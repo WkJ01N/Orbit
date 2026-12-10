@@ -1,4 +1,5 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/features/statistics/semester_management_page.dart';
 import 'package:orbit/models/v162_text.dart';
@@ -80,6 +81,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
   Widget build(BuildContext context) {
     final t = StatisticsText.of(context);
     final v = V162Text.of(context);
+    final locale = Localizations.localeOf(context);
     final snapshot = ref.watch(statisticsSnapshotProvider);
     return BackgroundScaffold(
       appBar: AppBar(
@@ -154,6 +156,8 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                   key: ValueKey(data.selection),
                   initialValue: data.selection,
                   isExpanded: true,
+                  isDense: false,
+                  itemHeight: null,
                   decoration: InputDecoration(
                     labelText: v.semester,
                     prefixIcon: const Icon(Icons.calendar_month_outlined),
@@ -164,15 +168,15 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                     DropdownMenuItem(
                       value: 'current',
                       child: Text(
-                        '${v.currentSemester} · ${data.currentSemester.name}',
-                        overflow: TextOverflow.ellipsis,
+                        localeParenthetical(
+                          locale,
+                          v.currentSemester,
+                          data.currentSemester.name,
+                        ),
                       ),
                     ),
                     for (final item in data.options)
-                      DropdownMenuItem(
-                        value: item.id,
-                        child: Text(item.name, overflow: TextOverflow.ellipsis),
-                      ),
+                      DropdownMenuItem(value: item.id, child: Text(item.name)),
                     DropdownMenuItem(
                       value: 'unknown',
                       child: Text(v.unknownSemester),
@@ -191,7 +195,9 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
               PageModule(
                 child: Card(
                   child: ListTile(
-                    title: Text("${t.firstUsed} · ${v.lifetime}"),
+                    title: Text(
+                      localeParenthetical(locale, t.firstUsed, v.lifetime),
+                    ),
                     subtitle: Text(data.firstUsedDate ?? '—'),
                     trailing: const Icon(Icons.edit_calendar_outlined),
                     onTap: () async {
@@ -222,7 +228,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: PageModule(
                   child: Text(
-                    '${t.learned} · ${learned.length}',
+                    localeParenthetical(locale, t.learned, '${learned.length}'),
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
@@ -290,7 +296,15 @@ class FinishedCoursesPage extends StatelessWidget {
         if (index == 0) {
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: PageModule(child: Text('$scope · ${courses.length}')),
+            child: PageModule(
+              child: Text(
+                localeParenthetical(
+                  Localizations.localeOf(context),
+                  scope,
+                  '${courses.length}',
+                ),
+              ),
+            ),
           );
         }
         final course = courses[index - 1];

@@ -23,12 +23,17 @@ class _LocalImportCard extends StatelessWidget {
     final l = importL10n(context);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final summary = [
+    final locale = Localizations.localeOf(context);
+    final contextLines = [
       if (importContext.semester case final semester?) semester.name,
       if (importContext.periodTimes case final plan?) plan.name,
       if (importContext.defaultWeeks.isNotEmpty)
-        importContext.defaultWeeks.join(', '),
-    ].join(' · ');
+        localeLabelValue(
+          locale,
+          l.importFieldWeeks,
+          importContext.defaultWeeks.join(localeListSeparator(locale)),
+        ),
+    ].where((line) => line.isNotEmpty);
 
     return PageModule(
       child: Card(
@@ -150,7 +155,9 @@ class _LocalImportCard extends StatelessWidget {
                             ),
                             Expanded(
                               child: Text(
-                                summary.isEmpty ? l.importAuto : summary,
+                                contextLines.isEmpty
+                                    ? l.importAuto
+                                    : contextLines.join('\n'),
                                 style: theme.textTheme.bodySmall,
                               ),
                             ),

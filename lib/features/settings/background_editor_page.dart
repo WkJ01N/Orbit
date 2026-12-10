@@ -1,4 +1,5 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/features/settings/components_page.dart';
 import 'package:orbit/services/component_service.dart';
 import 'dart:async';
@@ -754,7 +755,13 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
             child: Text(
               _step == 0
                   ? t.t('Choose a page', '选择编辑页面', '選擇編輯頁面')
-                  : '${t.page(_page)} · ${_step == 1 ? t.t('Layout', '区域与构图', '區域與構圖') : t.t('Effects', '效果调整', '效果調整')}',
+                  : localeLabelValue(
+                      Localizations.localeOf(context),
+                      t.page(_page),
+                      _step == 1
+                          ? t.t('Layout', '区域与构图', '區域與構圖')
+                          : t.t('Effects', '效果调整', '效果調整'),
+                    ),
             ),
           ),
         ),

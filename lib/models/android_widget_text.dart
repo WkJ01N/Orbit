@@ -23,11 +23,8 @@ class AndroidWidgetText {
   String get previewNextClassCountdown => pick('In 15m', '15 分钟后', '15 分鐘後');
   String get previewSampleCourse =>
       pick('Software Engineering', '软件工程导论', '軟體工程導論');
-  String get previewSampleSubtitle => pick(
-    '14:00 - 15:30 · A204',
-    '14:00 - 15:30 · A204',
-    '14:00 - 15:30 · A204',
-  );
+  String get previewSampleSubtitle =>
+      localeParenthetical(locale, '14:00–15:30', 'A204');
 
   String get addSection => pick('Add to home screen', '添加到桌面', '新增至桌面');
   String get nextClassTitle =>

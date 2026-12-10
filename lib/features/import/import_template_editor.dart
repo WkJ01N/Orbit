@@ -2,6 +2,8 @@ import 'package:orbit/core/background/background_scope.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:orbit/core/formatters/date_time_formatters.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/features/import/import_labels.dart';
 import 'package:orbit/features/import/import_plan_editor.dart';
 import 'package:orbit/models/schedule_import.dart';
@@ -352,15 +354,43 @@ class _ImportTemplateEditorState extends State<ImportTemplateEditor> {
   Widget build(BuildContext context) {
     final l = importL10n(context);
     final titles = [l.importLayoutStep, l.importFieldsStep, l.importTestStep];
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return BackgroundScaffold(
       appBar: AppBar(title: Text(l.importTemplates)),
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Text(
-              '${_step + 1}/3 · ${titles[_step]}',
-              style: Theme.of(context).textTheme.titleLarge,
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 6,
+              children: [
+                DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: BackgroundPageScope.surface(
+                      context,
+                      colors.primaryContainer,
+                    ),
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      '${_step + 1}/${titles.length}',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: colors.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                ),
+                Text(titles[_step], style: theme.textTheme.titleLarge),
+              ],
             ),
           ),
           Expanded(
@@ -1169,21 +1199,24 @@ class ImportRawTable extends StatelessWidget {
     return null;
   }
 
-  String _cellLabel(int row, int column) {
+  String _cellLabel(Locale locale, int row, int column) {
     final merge = _mergeAt(row, column);
+    final columnName = columnLabel(column);
     if (merge != null &&
         (merge.firstRow != row || merge.firstColumn != column)) {
-      return '${columnLabel(column)}: ↳';
+      return localeLabelValue(locale, columnName, '↳');
     }
-    final span = merge == null
-        ? ''
-        : ' · ${merge.lastRow - merge.firstRow + 1}×${merge.lastColumn - merge.firstColumn + 1}';
-    return '${columnLabel(column)}: ${sheet.cell(row, column)}$span';
+    final label = localeLabelValue(locale, columnName, sheet.cell(row, column));
+    if (merge == null) return label;
+    final height = merge.lastRow - merge.firstRow + 1;
+    final width = merge.lastColumn - merge.firstColumn + 1;
+    return localeParenthetical(locale, label, '$height×$width');
   }
 
   @override
   Widget build(BuildContext context) {
     final l = importL10n(context);
+    final locale = Localizations.localeOf(context);
     final table = SizedBox(
       height: 300,
       child: SingleChildScrollView(
@@ -1210,7 +1243,7 @@ class ImportRawTable extends StatelessWidget {
                           ),
                         ),
                         child: Text(
-                          _cellLabel(r, c),
+                          _cellLabel(locale, r, c),
                           maxLines: 5,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1246,6 +1279,37 @@ class ImportRawTable extends StatelessWidget {
   }
 }
 
+class ImportResultCounts extends StatelessWidget {
+  const ImportResultCounts({super.key, required this.result});
+
+  final ScheduleParseResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = importL10n(context);
+    final locale = Localizations.localeOf(context);
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      children: [
+        Text(
+          localeLabelValue(locale, l.importValid, '${result.sessions.length}'),
+        ),
+        Text(
+          localeLabelValue(locale, l.importDuplicates, '${result.duplicates}'),
+        ),
+        Text(
+          localeLabelValue(
+            locale,
+            l.importErrors,
+            '${result.diagnostics.length}',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class ImportResultView extends StatelessWidget {
   const ImportResultView({
     super.key,
@@ -1257,20 +1321,19 @@ class ImportResultView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = importL10n(context);
+    final locale = Localizations.localeOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Text(
-            '${l.importValid}: ${result.sessions.length} · ${l.importDuplicates}: ${result.duplicates} · ${l.importErrors}: ${result.diagnostics.length}',
-          ),
+          child: ImportResultCounts(result: result),
         ),
         for (final d in result.diagnostics)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: SelectableText(
-              '${d.location}\n${importErrorMessage(l, d.code)}${d.detail.isEmpty ? '' : ' · ${d.detail}'}',
+              importDiagnosticText(l, d),
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ),
@@ -1278,7 +1341,11 @@ class ImportResultView extends StatelessWidget {
           for (final t in result.traces.take(10))
             ExpansionTile(
               title: Text(
-                '${columnLabel(t.column)}${t.row + 1} · ${l.importExtracted}',
+                localeLabelValue(
+                  locale,
+                  '${columnLabel(t.column)}${t.row + 1}',
+                  l.importExtracted,
+                ),
               ),
               childrenPadding: const EdgeInsets.only(top: 8),
               children: [
@@ -1323,7 +1390,12 @@ class ImportResultView extends StatelessWidget {
                     return ListTile(
                       title: Text(s.courseName),
                       subtitle: Text(
-                        '${s.date.toIso8601String().split('T').first} ${minuteLabel(s.startAt.hour * 60 + s.startAt.minute)}–${minuteLabel(s.endAt.hour * 60 + s.endAt.minute)}\n${s.room} · ${s.teachers.join(', ')}',
+                        [
+                          '${formatIsoDate(s.date)} ${formatTimeHm(s.startAt)}–${formatTimeHm(s.endAt)}',
+                          if (s.room.isNotEmpty) s.room,
+                          if (s.teachers.isNotEmpty)
+                            s.teachers.join(localeListSeparator(locale)),
+                        ].join('\n'),
                       ),
                     );
                   },

@@ -1,4 +1,5 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/widgets/settings_app_bar.dart';
 // Color grid, scheme selection and palette dialog interactions adapted from
@@ -456,8 +457,13 @@ class ThemeSchemePage extends ConsumerWidget {
           for (final brightness in Brightness.values)
             SettingsGroup(
               horizontalMargin: 0,
-              title:
-                  '${l.palettePreview} · ${brightness == Brightness.light ? l.themeModeLight : l.themeModeDark}',
+              title: localeParenthetical(
+                Localizations.localeOf(context),
+                l.palettePreview,
+                brightness == Brightness.light
+                    ? l.themeModeLight
+                    : l.themeModeDark,
+              ),
               children: [
                 Theme(
                   data: brightness == Brightness.light

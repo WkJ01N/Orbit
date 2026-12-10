@@ -418,7 +418,7 @@ class _FallbackFontsPageState extends ConsumerState<FallbackFontsPage> {
             const SizedBox(height: 20),
             PageModule(
               child: Text(
-                '大学課表 · 数学／數學 · Orbit 0123456789，。！？',
+                '今天有高等数学。\n今天有高等數學。\nOrbit 0123456789',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
@@ -594,9 +594,9 @@ class _FontPickerPageState extends ConsumerState<FontPickerPage> {
                           fontWeight: FontWeight.w800,
                         ),
                       ),
-                      Text('大学课表 · 接下来的课程', style: sample),
-                      Text('大學課表 · 接下來的課程', style: sample),
-                      Text('Mathematics · 09:00–10:30 · A101', style: sample),
+                      Text('今天上午有高等数学。', style: sample),
+                      Text('今天上午有高等數學。', style: sample),
+                      Text('Mathematics, 09:00–10:30 (A101)', style: sample),
                       const SizedBox(height: 12),
                       Text(
                         '高等数学／高等數學',

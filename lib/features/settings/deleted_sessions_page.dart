@@ -9,6 +9,7 @@ import 'package:orbit/core/widgets/empty_state.dart';
 import 'package:orbit/core/widgets/error_state.dart';
 import 'package:orbit/core/widgets/step_confirm_dialog.dart';
 import 'package:orbit/features/session/deletion_feedback.dart';
+import 'package:orbit/features/session/session_metadata.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/providers/app_providers.dart';
@@ -142,11 +143,20 @@ class _DeletedSessionsPageState extends ConsumerState<DeletedSessionsPage> {
                           }
                         }),
                         title: Text(session.courseName),
-                        subtitle: Text(
-                          '${formatIsoDate(session.date)} · '
-                          '${formatTimeHm(session.startAt)}–${formatTimeHm(session.endAt)} · '
-                          '${session.room}\n'
-                          '${l10n.trashDeletedAt(formatDateTimeMinute(session.deletedAt!))}',
+                        subtitle: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 2,
+                          children: [
+                            Text(sessionScheduleLabel(session)),
+                            if (session.room.trim().isNotEmpty)
+                              Text(session.room),
+                            Text(
+                              l10n.trashDeletedAt(
+                                formatDateTimeMinute(session.deletedAt!),
+                              ),
+                            ),
+                          ],
                         ),
                         isThreeLine: true,
                         secondary: IconButton(

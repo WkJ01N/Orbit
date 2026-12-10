@@ -7,6 +7,7 @@ import 'package:orbit/models/orbit_feature_text.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/services/course_catalog.dart';
 import 'package:orbit/features/session/course_history_list.dart';
+import 'package:orbit/features/session/session_metadata.dart';
 
 /// Uses the latest occurrence as a template; historical rows are never edited.
 List<({CourseSession course, bool archivedOnly})> existingCourses(
@@ -104,8 +105,12 @@ class _ExistingCoursePickerState extends ConsumerState<_ExistingCoursePicker> {
                   return CourseHistoryList(
                     items: courses,
                     isEnded: (item) => catalog.isEnded(item.course),
-                    itemBuilder: (_, item) {
+                    itemBuilder: (context, item) {
                       final s = item.course;
+                      final metadata = sessionCourseMetadata(
+                        s,
+                        Localizations.localeOf(context),
+                      );
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -120,9 +125,7 @@ class _ExistingCoursePickerState extends ConsumerState<_ExistingCoursePicker> {
                             ),
                           ListTile(
                             title: Text(s.courseName),
-                            subtitle: Text(
-                              '${s.courseCode} · ${s.section} · ${s.semester}',
-                            ),
+                            subtitle: metadata.isEmpty ? null : Text(metadata),
                             onTap: () => Navigator.pop(context, s),
                           ),
                         ],

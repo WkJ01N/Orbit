@@ -77,5 +77,14 @@ String recognitionEvidenceLabel(
   return evidence.detail.isEmpty ? label : '$label ${evidence.detail}';
 }
 
+String importDiagnosticText(AppLocalizations l, ImportDiagnostic diagnostic) {
+  final location = diagnostic.location;
+  return [
+    if (location.isNotEmpty) location,
+    importErrorMessage(l, diagnostic.code),
+    if (diagnostic.detail.isNotEmpty) diagnostic.detail,
+  ].join('\n');
+}
+
 AppLocalizations importL10n(BuildContext context) =>
     AppLocalizations.of(context)!;

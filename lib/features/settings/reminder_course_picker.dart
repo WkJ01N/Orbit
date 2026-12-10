@@ -2,6 +2,7 @@ import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/services/course_catalog.dart';
 import 'package:orbit/features/session/course_history_list.dart';
 import 'package:orbit/features/session/existing_course_picker.dart';
+import 'package:orbit/features/session/session_metadata.dart';
 import 'package:flutter/material.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
@@ -50,13 +51,15 @@ Future<List<String>?> showReminderCourseSelection(
               isEnded: catalog.isEnded,
               itemBuilder: (ctx, s) {
                 final key = CourseSeriesKey.fromSession(s).value;
+                final metadata = sessionCourseMetadata(
+                  s,
+                  Localizations.localeOf(ctx),
+                );
                 return PageModule(
                   child: CheckboxListTile(
                     value: choices.contains(key),
-                    title: Text(
-                      '${s.courseName} · ${s.courseCode} · ${s.section}',
-                    ),
-                    subtitle: Text(s.semester),
+                    title: Text(s.courseName),
+                    subtitle: metadata.isEmpty ? null : Text(metadata),
                     onChanged: (v) => update(() {
                       v == true ? choices.add(key) : choices.remove(key);
                     }),
@@ -100,11 +103,14 @@ class ReminderCoursePicker extends StatefulWidget {
 class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
   late final List<CourseSession> _sessions;
   late final Set<String> _selected;
-  late final ScrollController _scroll;
+  late final ScrollController _scroll = ScrollController(
+    initialScrollOffset: _nearestOffset(_date),
+  );
   final _offsets = <DateTime, double>{};
   late CourseCatalog _catalog;
   bool _historyExpanded = false;
   DateTime _date = DateUtils.dateOnly(DateTime.now());
+  double _itemHeight = 112;
   @override
   void initState() {
     super.initState();
@@ -112,7 +118,6 @@ class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
       ..sort((a, b) => a.startAt.compareTo(b.startAt));
     _selected = widget.selected.toSet();
     _catalog = CourseCatalog(_sessions, DateTime.now(), clock: DateTime.now);
-    _scroll = ScrollController(initialScrollOffset: _nearestOffset(_date));
   }
 
   double _nearestOffset(DateTime date) {
@@ -120,13 +125,13 @@ class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
     var offset = 0.0;
     for (final session in _sessions.where((s) => !_catalog.isEnded(s))) {
       _offsets.putIfAbsent(DateUtils.dateOnly(session.date), () => offset);
-      offset += 112;
+      offset += _itemHeight;
     }
     if (_historyExpanded) {
       offset += 56;
       for (final session in _sessions.where(_catalog.isEnded)) {
         _offsets.putIfAbsent(DateUtils.dateOnly(session.date), () => offset);
-        offset += 112;
+        offset += _itemHeight;
       }
     }
     if (_offsets.isEmpty) return 0;
@@ -171,6 +176,7 @@ class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final material = MaterialLocalizations.of(context);
+    _itemHeight = 112 * MediaQuery.textScalerOf(context).scale(16) / 16;
     return AlertDialog(
       title: PageModule(child: Text(l.reminderScope)),
       content: SizedBox(
@@ -224,20 +230,22 @@ class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
                 onExpanded: (v) => _historyExpanded = v,
                 items: _sessions,
                 isEnded: _catalog.isEnded,
-                itemBuilder: (context, session) => SizedBox(
-                  height: 112,
+                itemBuilder: (context, session) => ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: _itemHeight),
                   child: PageModule(
                     child: CheckboxListTile(
                       key: Key('reminder-course-${session.id}'),
                       value: _selected.contains(session.id),
-                      title: Text(
-                        session.courseName,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        '${material.formatFullDate(session.date)}\n${material.formatTimeOfDay(TimeOfDay.fromDateTime(session.startAt))} · ${session.room}',
-                        maxLines: 2,
+                      title: Text(session.courseName),
+                      subtitle: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 2,
+                        children: [
+                          Text(sessionScheduleLabel(session)),
+                          if (session.room.trim().isNotEmpty)
+                            Text(session.room),
+                        ],
                       ),
                       onChanged: (value) => setState(() {
                         value == true

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/theme/layout_breakpoints.dart';
 import 'package:orbit/core/widgets/accent_card.dart';
@@ -94,10 +95,7 @@ class DeadlineListTile extends StatelessWidget {
           color: deadline.hasStrongReminder ? theme.colorScheme.primary : null,
         ),
         title: Text(deadline.title, maxLines: 2),
-        subtitle: Text(
-          '${deadline.subject} · ${_dateTime(context, deadline.dueAt)}'
-          '${status == null ? '' : ' · $status'}',
-        ),
+        subtitle: _DeadlineMetadata(deadline: deadline, status: status),
         trailing: const Icon(Icons.chevron_right),
         textColor: deadline.completed
             ? theme.colorScheme.onSurfaceVariant
@@ -106,6 +104,47 @@ class DeadlineListTile extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DeadlineMetadata extends StatelessWidget {
+  const _DeadlineMetadata({required this.deadline, this.status});
+
+  final Deadline deadline;
+  final String? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final foreground = theme.colorScheme.onSurfaceVariant;
+    return DefaultTextStyle.merge(
+      style: theme.textTheme.bodySmall?.copyWith(color: foreground),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (deadline.subject.trim().isNotEmpty)
+            _attribute(Icons.school_outlined, deadline.subject, foreground),
+          _attribute(
+            Icons.schedule_outlined,
+            _dateTime(context, deadline.dueAt),
+            foreground,
+          ),
+          if (status case final label?)
+            Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+
+  Widget _attribute(IconData icon, String value, Color foreground) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 5,
+    children: [
+      Icon(icon, size: 14, applyTextScaling: false, color: foreground),
+      Flexible(child: Text(value)),
+    ],
+  );
 }
 
 /// Matches the course association stored by the deadline editor and Moodle.
@@ -291,12 +330,7 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
                     child: title,
                   ),
                 const SizedBox(height: 4),
-                Text(
-                  '${deadline.subject} · ${_dateTime(context, deadline.dueAt)}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
+                _DeadlineMetadata(deadline: deadline),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
@@ -598,7 +632,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
           for (final value in values)
             ListTile(
               title: Text(value.title),
-              subtitle: Text('${value.subject} · ${_dateTime(c, value.dueAt)}'),
+              subtitle: _DeadlineMetadata(deadline: value),
               onTap: () => Navigator.pop(c, value),
             ),
           if (values.isEmpty)
@@ -753,7 +787,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
           final last = DateTime(month.year, month.month + 1, 0);
           final date = await showDatePicker(
             context: context,
-            helpText: '${t.monthly} · ${DeadlineRecurrence.monthKey(month)}',
+            helpText: MaterialLocalizations.of(context).formatMonthYear(month),
             initialDate: last,
             firstDate: month,
             lastDate: last,
@@ -809,7 +843,8 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                   Text(t.previewCount(chosen.length)),
                   if (_strongEnabled)
                     Text(
-                      '${DeadlineStrongText.of(c).strong}: ${_leads.where((m) => _strongChoices[m] == true).map(DeadlineText.of(c).leadLabel).join(" · ")}',
+                      '${DeadlineStrongText.of(c).strong}\n'
+                      '${_leads.where((m) => _strongChoices[m] == true).map(DeadlineText.of(c).leadLabel).join(localeListSeparator(Localizations.localeOf(c)))}',
                     ),
                   if (_reused)
                     Text(
@@ -1446,7 +1481,13 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
                   child: Text(
                     leads.isEmpty
                         ? strong.disabled
-                        : leads.map(text.leadLabel).join(' · '),
+                        : leads
+                              .map(text.leadLabel)
+                              .join(
+                                localeListSeparator(
+                                  Localizations.localeOf(context),
+                                ),
+                              ),
                   ),
                 ),
                 if (enableStrong)

@@ -6,7 +6,7 @@
   "importGridLayout": "Weekly grid",
   "importLegacyLayout": "Orbit 13-column format",
   "importTemplateName": "Template name",
-  "importBuiltIn": "Built-in · copy to edit",
+  "importBuiltIn": "Built-in (copy to edit)",
   "importCopy": "Copy",
   "importShareTemplate": "Export template JSON",
   "importLoadTemplate": "Import template JSON",
@@ -68,6 +68,8 @@
   "importSemesterName": "Semester name",
   "importFirstMonday": "First week Monday (YYYY-MM-DD)",
   "importTotalWeeks": "Total weeks (1–30)",
+  "importSemesterWeekCount": "{weeks, plural, =1{1 week} other{{weeks} weeks}}",
+  "@importSemesterWeekCount": {"placeholders": {"weeks": {"type": "int"}}},
   "importPeriodPlanName": "Period time plan name",
   "importPeriodTimeInput": "Period,start,end — one per line; e.g. 1,08:00,08:45",
   "importDefaultWeeks": "Weeks when absent from file (e.g. 1-18)",
@@ -239,9 +241,9 @@
   "wemustSignOutDescription": "Signing out clears the WeMUST credentials saved on this device. Your imported timetable stays in Orbit.",
   "wemustSignOut": "Sign out",
   "wemustLatest": "Your timetable is up to date",
-  "wemustChanges": "Updated · {added} added · {updated} changed · {removed} removed",
+  "wemustChanges": "Updated: {added} added, {updated} changed, {removed} removed",
   "@wemustChanges": {"placeholders": {"added": {"type": "int"}, "updated": {"type": "int"}, "removed": {"type": "int"}}},
-  "wemustSummary": "Term {term} · {total, plural, one{1 class} other{{total} classes}} · {changes}",
+  "wemustSummary": "Term {term} ({total, plural, one{1 class} other{{total} classes}})\n{changes}",
   "@wemustSummary": {"placeholders": {"term": {"type": "String"}, "total": {"type": "int"}, "changes": {"type": "String"}}},
   "wemustLastChecked": "Last checked {date}",
   "@wemustLastChecked": {"placeholders": {"date": {"type": "String"}}},
@@ -256,13 +258,13 @@
   "@wemustHours": {"placeholders": {"hours": {"type": "int"}}},
   "wemustUnmeteredNetwork": "Wi-Fi & Ethernet",
   "wemustAnyNetwork": "Wi-Fi & mobile data",
-  "wemustAutoUpdateDescription": "{interval} · {network}",
+  "wemustAutoUpdateDescription": "{interval} ({network})",
   "@wemustAutoUpdateDescription": {"placeholders": {"interval": {"type": "String"}, "network": {"type": "String"}}},
   "wemustWifiOnly": "Auto-update on Wi-Fi only",
   "moodleSyncTitle": "Sync Moodle deadlines",
   "moodleSyncDescription": "Import assignment and quiz deadlines. Mark submitted work complete automatically.",
   "moodleSyncInProgress": "Syncing Moodle deadlines…",
-  "moodleSyncSummary": "Moodle · {total, plural, one{1 deadline} other{{total} deadlines}} · {added} added · {updated} updated · {completed} completed",
+  "moodleSyncSummary": "Moodle: {total, plural, one{1 deadline} other{{total} deadlines}}\n{added} added, {updated} updated, {completed} completed",
   "@moodleSyncSummary": {"placeholders": {"total": {"type": "int"}, "added": {"type": "int"}, "updated": {"type": "int"}, "completed": {"type": "int"}}},
   "moodleSyncLatest": "Moodle deadlines are up to date",
   "moodleLastSynced": "Last synced {date}",
@@ -554,7 +556,7 @@
       }
     }
   },
-  "countdownSoon": "Soon · {countdown}",
+  "countdownSoon": "Starts in {countdown}",
   "@countdownSoon": {
     "placeholders": {
       "countdown": {
@@ -763,7 +765,7 @@
   "deleteSessionShort": "Delete",
   "courseColorDefault": "Default",
   "deleteSessionConfirmTitle": "Delete this class session?",
-  "deleteSessionConfirmContent": "{course}\n{date} {time} · {room}",
+  "deleteSessionConfirmContent": "{course}\n{date} {time}{room}",
   "@deleteSessionConfirmContent": {
     "placeholders": {
       "course": {
@@ -1080,7 +1082,8 @@
   "courseBatchUpdated": "Updated {count} class(es)",
   "courseBatchDeleted": "Deleted {count} class(es)",
   "backupIncludesSettings": "Includes appearance, schedule, reminder and course color settings",
-  "restorePreviewSummary": "Backup v{version} · {count} class(es) · {start} to {end}",
+  "restorePreviewSummary": "Backup v{version} ({count, plural, =1{1 class} other{{count} classes}})\n{start} to {end}",
+  "@restorePreviewSummary": {"placeholders": {"version": {"type": "int"}, "count": {"type": "int"}, "start": {"type": "String"}, "end": {"type": "String"}}},
   "restoreCoursesOption": "Restore classes",
   "restoreSettingsOption": "Restore app settings",
   "restoreModeMerge": "Merge and replace conflicts",
@@ -1355,7 +1358,7 @@
   "webdavInvalidData": "The WebDAV server returned data Orbit could not read.",
   "webdavOperationFailed": "The WebDAV operation failed. Try again.",
   "webdavSyncNow": "Sync now",
-  "webdavLastSync": "Last sync · {time}",
+  "webdavLastSync": "Last sync: {time}",
   "@webdavLastSync": {"placeholders": {"time": {"type": "String"}}},
   "webdavNeverSynced": "Not synced yet",
   "webdavPending": "{count, plural, =1{1 change waiting to upload} other{{count} changes waiting to upload}}",
@@ -1414,9 +1417,9 @@
   "webdavConflictHistoryResolved": "Resolved",
   "webdavConflictHistoryPending": "Pending",
   "webdavKeepSavedPassword": "Leave blank to keep the saved password.",
-  "webdavConflictLocalValue": "Local · {value}",
+  "webdavConflictLocalValue": "Local: {value}",
   "@webdavConflictLocalValue": {"placeholders": {"value": {"type": "String"}}},
-  "webdavConflictRemoteValue": "Cloud · {value}",
+  "webdavConflictRemoteValue": "Cloud: {value}",
   "@webdavConflictRemoteValue": {"placeholders": {"value": {"type": "String"}}},
   "webdavConflictDeleted": "Deleted",
   "webdavConflictFieldsChanged": "{count, plural, =1{1 field differs} other{{count} fields differ}}",
@@ -1440,7 +1443,7 @@
   "webdavJianguoyunGuideConnect": "Test and connect",
   "webdavJianguoyunGuideConnectBody": "In Orbit, select Jianguoyun to fill in the server URL and /Orbit folder. Enter your registered email and paste the app password. Tap Test connection, then Connect and sync when the test succeeds.",
   "webdavJianguoyunGuideFaqTitle": "Quick fixes",
-  "webdavJianguoyunGuideFaq": "401 · Use the app password. 403 · Check write access and use /Orbit under the WebDAV root. 429 · Wait and try again.",
+  "webdavJianguoyunGuideFaq": "401: Use the app password.\n403: Check write access and use /Orbit under the WebDAV root.\n429: Wait and try again.",
   "webdavJianguoyunGuideOpenSite": "Open Jianguoyun website",
   "webdavJianguoyunGuideOpenFailed": "Could not open the Jianguoyun website."
 }

@@ -29,10 +29,17 @@ bool isTraditionalChinese(Locale locale) {
   return const {'TW', 'HK', 'MO'}.contains(locale.countryCode);
 }
 
-/// Picks [en], [hans] or [hant] for [locale] using [isTraditionalChinese].
 /// Separates list items the way readers of [locale] expect them.
 String localeListSeparator(Locale locale) =>
     locale.languageCode == 'zh' ? '\u3001' : ', ';
+
+String localeParenthetical(Locale locale, String label, String detail) =>
+    locale.languageCode == 'zh' ? '$label（$detail）' : '$label ($detail)';
+
+String localeLabelValue(Locale locale, String label, String value) =>
+    locale.languageCode == 'zh' ? '$label：$value' : '$label: $value';
+
+/// Picks [en], [hans] or [hant] for [locale] using [isTraditionalChinese].
 String pickLocalized(Locale locale, String en, String hans, String hant) {
   if (locale.languageCode != 'zh') {
     return en;

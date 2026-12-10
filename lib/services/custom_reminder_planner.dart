@@ -165,12 +165,9 @@ List<ReminderAlarmSpec> planCustomReminders({
           rule.titleTemplate.isEmpty ? '{course}' : rule.titleTemplate,
           values,
         );
-        final body = renderReminderTemplate(
-          rule.bodyTemplate.isEmpty
-              ? '{startTime} · {room}'
-              : rule.bodyTemplate,
-          values,
-        );
+        final body = rule.bodyTemplate.isEmpty
+            ? renderReminderTemplate('{startTime}\n{room}', values).trimRight()
+            : renderReminderTemplate(rule.bodyTemplate, values);
         result.add(
           ReminderAlarmSpec(
             alarmId: 0,
