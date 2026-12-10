@@ -27,11 +27,6 @@ class StatisticsText extends OrbitFeatureText {
     '同时删除对应统计信息',
     '同時刪除對應統計資訊',
   );
-  String get mergeGuest => pick(
-    'Merge guest statistics into this account',
-    '将游客统计合并到此账号',
-    '將訪客統計合併至此帳號',
-  );
   String get include =>
       pick('Count toward statistics when completed', '完成后计入统计', '完成後計入統計');
   String get selectStatistics => pick('Restore statistics', '恢复统计信息', '還原統計資訊');

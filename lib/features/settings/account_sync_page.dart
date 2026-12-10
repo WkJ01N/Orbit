@@ -318,14 +318,9 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
   Future<void> _confirmMerge(
     InitialSyncPreview preview,
     Map<String, bool> choices,
-    bool mergeGuestStatistics,
   ) => _run(
     _PageAction.merge,
-    () => _notifier.confirmInitialMerge(
-      preview,
-      choices,
-      mergeGuestStatistics: mergeGuestStatistics,
-    ),
+    () => _notifier.confirmInitialMerge(preview, choices),
   );
 
   Future<void> _edit(WebDavCredentials credentials) =>

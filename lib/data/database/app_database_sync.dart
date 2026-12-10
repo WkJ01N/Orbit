@@ -557,7 +557,7 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
             await txn.insert('statistics_sources', {
               'id': sourceId,
               'owner': owner,
-            }, conflictAlgorithm: ConflictAlgorithm.ignore);
+            }, conflictAlgorithm: ConflictAlgorithm.replace);
           }
         }
       } else if (entity.type == SyncEntityType.statistic) {
@@ -586,7 +586,7 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
           await txn.insert('statistics_sources', {
             'id': entity.id,
             'owner': owner,
-          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
         }
       } else if (entity.type == SyncEntityType.deadline) {
         if (entity.deleted) {
@@ -619,7 +619,7 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
             await txn.insert('statistics_sources', {
               'id': 'ddl|${entity.id}',
               'owner': owner,
-            }, conflictAlgorithm: ConflictAlgorithm.ignore);
+            }, conflictAlgorithm: ConflictAlgorithm.replace);
           }
         }
       }

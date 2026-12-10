@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -489,7 +490,7 @@ void main() {
   });
 
   test(
-    'guest merge is explicit, signed-in stats are isolated, and offline activity is deduplicated',
+    'guest and previous account activity carry over without duplicate days',
     () async {
       await db.refreshStatistics(
         now: DateTime(2025, 1, 1),
@@ -498,7 +499,6 @@ void main() {
       await db.setActiveSyncAccount(
         const SyncAccount(uid: 'one', email: 'a@b.c'),
       );
-      expect((await stats()).activeDays, 0);
       await db.mergeGuestStatistics('one');
       expect((await stats()).activeDays, 1);
       await db.refreshStatistics(
@@ -509,7 +509,6 @@ void main() {
         const SyncAccount(uid: 'two', email: 'b@b.c'),
         resetState: true,
       );
-      expect((await stats()).activeDays, 0);
       await db.refreshStatistics(
         now: DateTime(2025, 1, 3),
         recordActivity: true,
@@ -518,15 +517,152 @@ void main() {
         now: DateTime(2025, 1, 2),
         recordActivity: true,
       );
+      expect(await db.statisticsRecords(owner: 'one'), isEmpty);
+      expect((await stats()).activeDays, 3);
       await db.setActiveSyncAccount(
         const SyncAccount(uid: 'one', email: 'a@b.c'),
         resetState: true,
       );
-      expect((await stats()).activeDays, 2);
+      await db.mergeGuestStatistics('one');
+      expect((await stats()).activeDays, 3);
+      expect(await db.statisticsRecords(owner: 'two'), isEmpty);
       await db.setActiveSyncAccount(null);
       expect((await stats()).activeDays, 3);
       expect((await stats()).firstUsedDate, '2025-01-01');
       expect(await db.localStatisticsSyncEntities(), isEmpty);
+    },
+  );
+  test(
+    'active WebDAV statistics adopt legacy records and source-only claims once',
+    () async {
+      const account = SyncAccount(uid: 'webdav:account_1', email: 'webdav');
+      const legacy = 'legacy_cloudbase_uid';
+      final start = DateTime(2025, 1, 1, 9);
+      await db.setActiveSyncAccount(account);
+      await db.upsertSessions([lesson('source-only', start)]);
+      await db.refreshStatistics(now: DateTime(2025, 2));
+      final pending = await db.pendingSyncMutations();
+      await db.acknowledgeSyncMutations({
+        for (final mutation in pending) mutation.mutationId: 1,
+      });
+
+      final path = db.path;
+      await db.close();
+      final raw = await databaseFactory.openDatabase(path);
+      try {
+        await raw.delete('statistics_records');
+        final course = {
+          'kind': 'course',
+          'name': 'Math',
+          'semester': '2026',
+          'courseKey': '2026|M|Math',
+          'minutes': 90,
+          'counted': true,
+          'updatedAt': '2025-01-02T00:00:00Z',
+        };
+        Future<void> record(
+          String owner,
+          String id,
+          Map<String, dynamic> payload,
+        ) => raw.insert('statistics_records', {
+          'owner': owner,
+          'id': id,
+          'payload': jsonEncode(payload),
+        });
+
+        await record('guest', 'course|guest-only', course);
+        await record(legacy, 'course|overlap', course);
+        await record(account.uid, 'course|overlap', {
+          ...course,
+          'name': 'Updated Math',
+          'counted': false,
+          'updatedAt': '2025-01-03T00:00:00Z',
+        });
+        await record('guest', 'course|excluded', course);
+        await record(account.uid, 'course|excluded', {
+          ...course,
+          'excluded': true,
+          'updatedAt': '2025-01-04T00:00:00Z',
+        });
+        await record(account.uid, 'course|excluded-later', {
+          ...course,
+          'excluded': true,
+        });
+        await record(legacy, 'course|excluded-later', {
+          ...course,
+          'excluded': true,
+          'updatedAt': '2025-01-05T00:00:00Z',
+        });
+        await record(legacy, 'ddl|legacy', {
+          'kind': 'ddl',
+          'name': 'Completed homework',
+          'completedAt': '2025-01-02T00:00:00Z',
+          'updatedAt': '2025-01-02T00:00:00Z',
+        });
+        expect(await raw.update('statistics_sources', {'owner': legacy}), 1);
+      } finally {
+        await raw.close();
+      }
+      db = await AppDatabase.open(dir.path);
+
+      final preview = await db.localStatisticsSyncEntities(allOwners: true);
+      expect(
+        preview.map((entity) => entity.id),
+        unorderedEquals([
+          'course|guest-only',
+          'course|overlap',
+          'course|excluded',
+          'course|excluded-later',
+          'ddl|legacy',
+        ]),
+      );
+      var changes = 0;
+      final subscription = db.syncChanges.listen((_) => changes++);
+      try {
+        await db.refreshStatistics(now: DateTime(2025, 2));
+        final healed = await stats();
+        expect(healed.attendedSessions, 3);
+        expect(healed.completedDeadlines, 1);
+        final records = {
+          for (final record in healed.records) record['id']: record,
+        };
+        expect(records['course|overlap'], containsPair('name', 'Updated Math'));
+        expect(
+          records['course|overlap'],
+          containsPair('updatedAt', '2025-01-03T00:00:00Z'),
+        );
+        expect(records['course|excluded'], containsPair('excluded', true));
+        expect(
+          records['course|excluded-later'],
+          containsPair('updatedAt', '2025-01-05T00:00:00Z'),
+        );
+        expect(await db.statisticsRecords(owner: 'guest'), isEmpty);
+        expect(await db.statisticsRecords(owner: legacy), isEmpty);
+
+        final repairs = await db.pendingSyncMutations();
+        expect(
+          repairs.map((mutation) => mutation.entity.id),
+          unorderedEquals([
+            'course|guest-only',
+            'course|excluded-later',
+            'course|overlap',
+            'course|source-only',
+            'ddl|legacy',
+          ]),
+        );
+        await db.refreshStatistics(now: DateTime(2025, 2));
+        await db.mergeGuestStatistics(account.uid);
+        expect((await stats()).records, unorderedEquals(healed.records));
+        expect(
+          (await db.pendingSyncMutations()).map(
+            (mutation) => mutation.mutationId,
+          ),
+          unorderedEquals(repairs.map((mutation) => mutation.mutationId)),
+        );
+        expect(changes, 1);
+      } finally {
+        await subscription.cancel();
+      }
     },
   );
   test(
@@ -808,7 +944,7 @@ void main() {
         isEmpty,
       );
 
-      // Re-sign in without merging guest statistics: account keeps and counts its lesson.
+      // Re-signing in preserves the lesson previously counted offline.
       await db.setActiveSyncAccount(account);
       await db.refreshStatistics(now: DateTime(2099, 6, 1));
       final courseRecord = (await db.statisticsRecords(

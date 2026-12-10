@@ -4,14 +4,11 @@ import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
-import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/features/settings/webdav_conflicts.dart';
 import 'package:orbit/features/settings/webdav_connection_form.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/account_sync.dart';
-import 'package:orbit/models/statistics_text.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
-import 'package:orbit/providers/database_providers.dart';
 
 class WebDavInitialMerge extends ConsumerStatefulWidget {
   const WebDavInitialMerge({
@@ -25,7 +22,7 @@ class WebDavInitialMerge extends ConsumerStatefulWidget {
   final InitialSyncPreview? preview;
   final bool connecting;
   final bool confirming;
-  final void Function(InitialSyncPreview, Map<String, bool>, bool) onConfirm;
+  final void Function(InitialSyncPreview, Map<String, bool>) onConfirm;
 
   @override
   ConsumerState<WebDavInitialMerge> createState() => _WebDavInitialMergeState();
@@ -34,15 +31,12 @@ class WebDavInitialMerge extends ConsumerStatefulWidget {
 class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
   final _choices = <String, bool>{};
   Future<InitialSyncPreview>? _loaded;
-  late Future<bool> _guestStatistics;
-  bool _includeGuestStatistics = false;
   bool? _detailsExpanded;
 
   @override
   void initState() {
     super.initState();
     _loadIfNeeded();
-    _guestStatistics = _hasGuestStatistics();
   }
 
   @override
@@ -59,14 +53,6 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
   void _loadIfNeeded() {
     if (widget.preview == null && !widget.connecting) {
       _loaded ??= ref.read(accountSyncProvider.notifier).previewInitialMerge();
-    }
-  }
-
-  Future<bool> _hasGuestStatistics() async {
-    try {
-      return await ref.read(appDatabaseProvider).hasGuestStatistics();
-    } catch (_) {
-      return false;
     }
   }
 
@@ -217,32 +203,11 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
               ),
             ),
           ],
-          FutureBuilder<bool>(
-            future: _guestStatistics,
-            builder: (context, snapshot) => snapshot.data == true
-                ? PageModule(
-                    child: CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: _includeGuestStatistics,
-                      title: Text(StatisticsText.of(context).mergeGuest),
-                      onChanged: widget.confirming
-                          ? null
-                          : (value) => setState(() {
-                              _includeGuestStatistics = value ?? false;
-                            }),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
           PageModule(
             child: FilledButton.icon(
               key: const Key('webdav-confirm-merge'),
               onPressed: complete && !widget.confirming
-                  ? () => widget.onConfirm(
-                      preview,
-                      Map.of(_choices),
-                      _includeGuestStatistics,
-                    )
+                  ? () => widget.onConfirm(preview, Map.of(_choices))
                   : null,
               icon: widget.confirming
                   ? const SizedBox.square(

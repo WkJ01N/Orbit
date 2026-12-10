@@ -130,6 +130,44 @@ void main() {
   );
 
   test(
+    'startup-only sync queues reclaimed statistics before syncing',
+    () async {
+      const historic = SyncEntity(
+        type: SyncEntityType.statistic,
+        id: 'course|historic',
+        payload: {
+          'kind': 'course',
+          'counted': true,
+          'updatedAt': '2025-02-01T00:00:00Z',
+        },
+      );
+      await database.applyRemoteEntities([historic], accountUid: 'guest');
+      await store.saveCredentials(_credentials);
+      final account = _credentials.config.toSyncAccount();
+      await database.setActiveSyncAccount(account, resetState: true);
+      await database.setActiveSyncAccount(null);
+      await SettingsService().saveAutoSyncSettings(
+        const AutoSyncSettings(
+          onAppResume: false,
+          onLocalChange: false,
+          onNetworkRestored: false,
+        ),
+      );
+
+      final providers = container();
+      final restored = await providers.read(accountSyncProvider.future);
+
+      expect(coordinator.syncs, 1);
+      expect(restored.pendingCount, 1);
+      expect(
+        (await database.pendingSyncMutations()).single.entity.id,
+        historic.id,
+      );
+      expect(await database.statisticsRecords(owner: 'guest'), isEmpty);
+    },
+  );
+
+  test(
     'connecting a new path backs up remote data before initial merge',
     () async {
       final account = _credentials.config.toSyncAccount();

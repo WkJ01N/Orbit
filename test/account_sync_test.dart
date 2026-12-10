@@ -7,6 +7,7 @@ import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/schedule_import.dart';
+import 'package:orbit/models/statistics.dart';
 import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/services/account_sync_service.dart';
 import 'package:orbit/services/schedule_sync_coordinator.dart';
@@ -14,12 +15,17 @@ import 'package:orbit/services/secure_key_value_store.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/webdav_client.dart';
 import 'package:orbit/services/webdav_credential_store.dart';
+import 'package:orbit/services/webdav_sync_backend.dart';
 import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-CourseSession _session({String id = 'course-1', String room = 'A101'}) {
-  final date = DateTime(2026, 9, 21);
+CourseSession _session({
+  String id = 'course-1',
+  String room = 'A101',
+  int year = 2026,
+}) {
+  final date = DateTime(year, 9, 21);
   return CourseSession(
     id: id,
     classType: 'Lecture',
@@ -29,8 +35,8 @@ CourseSession _session({String id = 'course-1', String room = 'A101'}) {
     courseName: 'Mathematics',
     courseCode: 'MATH101',
     section: 'A',
-    startAt: DateTime(2026, 9, 21, 8),
-    endAt: DateTime(2026, 9, 21, 9, 40),
+    startAt: DateTime(year, 9, 21, 8),
+    endAt: DateTime(year, 9, 21, 9, 40),
     teachers: const ['Teacher'],
     faculty: 'Science',
     semester: '2026',
@@ -467,7 +473,9 @@ void main() {
       useLocalForConflict: const {},
     );
 
-    expect(backend.pushBatchSizes, isEmpty);
+    expect(backend.pushedMutations.map((mutation) => mutation.entity.type), [
+      SyncEntityType.statistic,
+    ]);
     expect(await database.pendingSyncMutationCount(), 0);
   });
 
@@ -642,7 +650,7 @@ void main() {
         const SyncAccount(uid: 'user-1', email: 'one@example.com'),
       );
 
-      expect(preview.localOnly, isEmpty);
+      expect(preview.localOnly.single.type, SyncEntityType.statistic);
       expect(preview.conflicts, hasLength(1));
       expect(preview.conflicts.single.remote.deleted, isTrue);
     },
@@ -812,6 +820,241 @@ void main() {
   });
 
   test(
+    'WebDAV carries healed legacy and guest statistics to another device',
+    () async {
+      const legacy = SyncAccount(uid: 'legacy_cloudbase_uid', email: 'legacy');
+      const credentials = WebDavCredentials(
+        config: WebDavConfig(
+          serverUrl: 'https://files.example/dav/',
+          username: 'account_1',
+        ),
+        password: 'app-password',
+      );
+      final account = credentials.config.toSyncAccount();
+      final time = DateTime.utc(2024, 9, 21);
+      final transport = _StatisticsDavTransport();
+      WebDavSyncBackend backend() => WebDavSyncBackend(
+        client: WebDavClient(transport: transport),
+        credentials: credentials,
+      );
+      CourseSession lesson(String id) =>
+          _session(id: id, year: 2024).copyWith(courseName: id, courseCode: id);
+      Deadline deadline(String id) => Deadline(
+        id: id,
+        subject: 'Mathematics',
+        title: id,
+        dueAt: time,
+        completedAt: time,
+        leadMinutes: const [],
+      );
+
+      await database.setActiveSyncAccount(legacy);
+      await database.upsertSessions([
+        lesson('legacy-lesson'),
+        lesson('excluded-lesson'),
+      ]);
+      await database.deleteSessionById(
+        'excluded-lesson',
+        deleteStatistics: true,
+      );
+      await database.saveDeadline(deadline('legacy-deadline'));
+      await database.setActiveSyncAccount(null, clearBinding: true);
+      await database.upsertSessions([lesson('guest-lesson')]);
+      await database.saveDeadline(deadline('guest-deadline'));
+
+      final deviceABackend = backend();
+      final deviceA = ScheduleSyncCoordinator(
+        database: database,
+        backend: deviceABackend,
+        loadConfiguration: () async => const ImportConfiguration(),
+        saveConfiguration: (_) async {},
+        onCoursesChanged: database.refreshStatistics,
+      );
+      const excludedId = 'course|excluded-lesson';
+      const initialIds = {
+        'course|legacy-lesson',
+        'course|guest-lesson',
+        excludedId,
+        'ddl|legacy-deadline',
+        'ddl|guest-deadline',
+      };
+      final preview = await deviceA.previewInitialMerge(account);
+      expect(
+        preview.localOnly
+            .where((entity) => entity.type == SyncEntityType.statistic)
+            .map((entity) => entity.id),
+        unorderedEquals(initialIds),
+      );
+      await deviceA.confirmInitialMerge(
+        account: account,
+        preview: preview,
+        useLocalForConflict: const {},
+      );
+      expect(await database.statisticsRecords(owner: legacy.uid), isEmpty);
+      expect(await database.statisticsRecords(owner: 'guest'), isEmpty);
+      final initialStatistics = {
+        for (final record in await database.statisticsRecords())
+          record['id'] as String: record,
+      };
+      expect(initialStatistics.keys, unorderedEquals(initialIds));
+      expect(initialStatistics[excludedId]!['excluded'], isTrue);
+      expect(
+        (await deviceABackend.snapshot())
+            .where((entity) => entity.type == SyncEntityType.statistic)
+            .map((entity) => entity.id),
+        unorderedEquals(initialIds),
+      );
+
+      // Reproduce a database that is already bound but has stranded history
+      // and an ended lesson whose source was claimed without a record.
+      const recoveredIds = {
+        'course|historical-lesson',
+        'course|claimed-lesson',
+        'ddl|historical-deadline',
+      };
+      await _withRawSyncDatabase(
+        database,
+        (raw) => raw.transaction((txn) async {
+          Future<void> addHistory(
+            String id,
+            String owner,
+            Map<String, dynamic> record,
+          ) => txn.insert('statistics_records', {
+            'id': id,
+            'owner': owner,
+            'payload': jsonEncode({...record}..remove('id')),
+          });
+
+          await addHistory('course|historical-lesson', legacy.uid, {
+            ...initialStatistics['course|legacy-lesson']!,
+            'name': 'Historical lesson',
+            'courseKey': 'historical-lesson',
+          });
+          await addHistory('ddl|historical-deadline', 'guest', {
+            ...initialStatistics['ddl|guest-deadline']!,
+            'name': 'Historical deadline',
+          });
+          await addHistory(
+            'course|guest-lesson',
+            legacy.uid,
+            initialStatistics['course|guest-lesson']!,
+          );
+          await addHistory(
+            excludedId,
+            'guest',
+            {
+              ...initialStatistics[excludedId]!,
+              'updatedAt': time.toIso8601String(),
+            }..remove('excluded'),
+          );
+          await txn.insert('course_sessions', lesson('claimed-lesson').toMap());
+          await txn.insert('statistics_sources', {
+            'id': 'course|claimed-lesson',
+            'owner': legacy.uid,
+          });
+          await txn.update(
+            'statistics_sources',
+            {'owner': 'guest'},
+            where: 'id=?',
+            whereArgs: ['course|guest-lesson'],
+          );
+        }),
+      );
+
+      await database.refreshStatistics();
+      final queued = await database.pendingSyncMutations();
+      expect(
+        queued.map((mutation) => mutation.entity.id),
+        unorderedEquals(recoveredIds),
+      );
+      expect(
+        queued.map((mutation) => mutation.entity.type),
+        everyElement(SyncEntityType.statistic),
+      );
+      await database.refreshStatistics();
+      expect(
+        (await database.pendingSyncMutations()).map(
+          (mutation) => mutation.mutationId,
+        ),
+        unorderedEquals(queued.map((mutation) => mutation.mutationId)),
+      );
+      final synced = await deviceA.synchronize();
+      expect(synced.phase, SyncPhase.idle, reason: synced.message);
+      expect(synced.pendingCount, 0);
+      expect(synced.conflictCount, 0);
+      expect(await database.statisticsRecords(owner: legacy.uid), isEmpty);
+      expect(await database.statisticsRecords(owner: 'guest'), isEmpty);
+      final healed = await database.statisticsRecords();
+      final stats = OrbitStatistics(records: healed);
+      expect(
+        healed.map((record) => record['id']),
+        unorderedEquals({...initialIds, ...recoveredIds}),
+      );
+      expect(stats.attendedSessions, 4);
+      expect(stats.learnedCourses, hasLength(4));
+      expect(stats.completedDeadlines, 3);
+      expect(
+        healed.singleWhere((record) => record['id'] == excludedId)['excluded'],
+        isTrue,
+      );
+      final writes = transport.writes;
+      await database.refreshStatistics();
+      expect((await deviceA.synchronize()).pendingCount, 0);
+      expect(transport.writes, writes);
+
+      final deviceBDirectory = await directory.createTemp('device-b-');
+      final deviceBDatabase = await AppDatabase.open(deviceBDirectory.path);
+      addTearDown(deviceBDatabase.close);
+      await _withRawSyncDatabase(
+        deviceBDatabase,
+        (raw) => raw.transaction((txn) async {
+          for (final id in ['course|guest-lesson', 'ddl|legacy-deadline']) {
+            await txn.insert('statistics_sources', {
+              'id': id,
+              'owner': 'guest',
+            });
+          }
+        }),
+      );
+      await deviceBDatabase.setActiveSyncAccount(account);
+      var refreshes = 0;
+      final deviceB = ScheduleSyncCoordinator(
+        database: deviceBDatabase,
+        backend: backend(),
+        loadConfiguration: () async => const ImportConfiguration(),
+        saveConfiguration: (_) async {},
+        onCoursesChanged: () async {
+          refreshes++;
+          final claims = await _withRawSyncDatabase(
+            deviceBDatabase,
+            (raw) => raw.query('statistics_sources'),
+          );
+          expect(
+            claims.map((claim) => claim['owner']),
+            everyElement(account.uid),
+          );
+          await deviceBDatabase.refreshStatistics();
+        },
+      );
+      final pulled = await deviceB.synchronize();
+      expect(pulled.phase, SyncPhase.idle, reason: pulled.message);
+      expect(refreshes, 1);
+      final pulledRecords = await deviceBDatabase.statisticsRecords();
+      expect(pulledRecords, unorderedEquals(healed));
+      expect(
+        OrbitStatistics(records: pulledRecords).attendedSessions,
+        stats.attendedSessions,
+      );
+      expect(
+        OrbitStatistics(records: pulledRecords).completedDeadlines,
+        stats.completedDeadlines,
+      );
+      expect(pulled.pendingCount, 0);
+      expect(transport.writes, writes);
+    },
+  );
+
+  test(
     'pulling a restored snapshot replaces local data before uploads',
     () async {
       const account = SyncAccount(uid: 'webdav:restored', email: 'sync');
@@ -946,6 +1189,56 @@ void main() {
       );
     },
   );
+}
+
+Future<T> _withRawSyncDatabase<T>(
+  AppDatabase database,
+  Future<T> Function(Database) action,
+) async {
+  final raw = await databaseFactory.openDatabase(
+    database.path,
+    options: OpenDatabaseOptions(singleInstance: false),
+  );
+  try {
+    return await action(raw);
+  } finally {
+    await raw.close();
+  }
+}
+
+class _StatisticsDavTransport implements WebDavHttpTransport {
+  List<int>? _document;
+  int writes = 0;
+  String get _etag => '"$writes"';
+
+  @override
+  Future<WebDavHttpResponse> send(WebDavHttpRequest request) async {
+    switch (request.method) {
+      case 'GET':
+        final document = _document;
+        if (document == null) return const WebDavHttpResponse(statusCode: 404);
+        if (request.headers['If-None-Match'] == _etag) {
+          return const WebDavHttpResponse(statusCode: 304);
+        }
+        return WebDavHttpResponse(
+          statusCode: 200,
+          headers: {'ETag': _etag},
+          body: document,
+        );
+      case 'MKCOL':
+        return const WebDavHttpResponse(statusCode: 201);
+      case 'PUT':
+        final matches = _document == null
+            ? request.headers['If-None-Match'] == '*'
+            : request.headers['If-Match'] == _etag;
+        if (!matches) return const WebDavHttpResponse(statusCode: 412);
+        _document = request.body;
+        writes++;
+        return WebDavHttpResponse(statusCode: 201, headers: {'ETag': _etag});
+      default:
+        throw StateError('Unexpected WebDAV request ${request.method}');
+    }
+  }
 }
 
 class _MemorySecureStore implements SecureKeyValueStore {

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
 import 'package:orbit/models/webdav_sync.dart';
@@ -215,6 +216,7 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
         if (await _allowsSync(SyncTrigger.startup)) {
           _suppressLocalTrigger = true;
           try {
+            await database.refreshStatistics();
             return await _synchronizeAccount(account);
           } finally {
             _suppressLocalTrigger = false;

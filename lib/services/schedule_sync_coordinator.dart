@@ -77,9 +77,10 @@ class ScheduleSyncCoordinator {
       await _scope.refresh();
       _selection = await _scope.selection();
     }
+    await _database.refreshStatistics();
     final local = (await _localEntities(
       includeLinkedChanges: sameAccount,
-      statisticsOwner: account.uid,
+      allStatisticsOwners: true,
     )).where(_allows).toList();
     final remote = (await _backend.snapshot()).where(_allows).toList();
     final localByKey = {for (final item in local) _key(item): item};
@@ -129,6 +130,8 @@ class ScheduleSyncCoordinator {
     );
   }
 
+  /// Binding a sync account always adopts local statistics. The legacy
+  /// [mergeGuestStatistics] option is retained for existing callers.
   Future<void> confirmInitialMerge({
     required SyncAccount account,
     required InitialSyncPreview preview,
@@ -144,9 +147,7 @@ class ScheduleSyncCoordinator {
     }
     if (resetState) {
       await _database.setActiveSyncAccount(account, resetState: true);
-      if (mergeGuestStatistics) {
-        await _database.mergeGuestStatistics(account.uid);
-      }
+      await _database.mergeGuestStatistics(account.uid);
     }
     var coursesChanged = false;
     for (final entity in preview.localOnly) {
@@ -437,7 +438,7 @@ class ScheduleSyncCoordinator {
 
   Future<List<SyncEntity>> _localEntities({
     bool includeLinkedChanges = false,
-    String? statisticsOwner,
+    bool allStatisticsOwners = false,
   }) async {
     final values = <String, SyncEntity>{};
     for (final entity in [
@@ -447,7 +448,9 @@ class ScheduleSyncCoordinator {
       ...await _database.localDeadlineSyncEntities(
         includeDeleted: includeLinkedChanges,
       ),
-      ...await _database.localStatisticsSyncEntities(owner: statisticsOwner),
+      ...await _database.localStatisticsSyncEntities(
+        allOwners: allStatisticsOwners,
+      ),
       ..._configurationEntities(await _loadConfiguration()),
       if (_settings != null) ...[
         for (final e in SettingsSyncCodec.groups(
@@ -466,6 +469,13 @@ class ScheduleSyncCoordinator {
       for (final mutation in await _database.pendingSyncMutations(
         limit: 100000,
       )) {
+        // A queued snapshot can precede the combined history in this preview.
+        if (allStatisticsOwners &&
+            mutation.entity.type == SyncEntityType.statistic &&
+            mutation.operation == SyncOperation.upsert &&
+            values.containsKey(_key(mutation.entity))) {
+          continue;
+        }
         values[_key(mutation.entity)] = SyncEntity(
           type: mutation.entity.type,
           id: mutation.entity.id,
