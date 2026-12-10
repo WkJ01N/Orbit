@@ -13,6 +13,7 @@ import 'package:orbit/features/settings/sync_content_page.dart';
 import 'package:orbit/features/settings/webdav_conflicts.dart';
 import 'package:orbit/features/settings/webdav_connection_form.dart';
 import 'package:orbit/features/settings/webdav_initial_merge.dart';
+import 'package:orbit/features/settings/webdav_scroll_view.dart';
 import 'package:orbit/features/settings/webdav_snapshots_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/account_sync.dart';
@@ -32,6 +33,7 @@ class AccountSyncPage extends ConsumerStatefulWidget {
 }
 
 class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
+  final _scrollController = ScrollController(keepScrollOffset: false);
   ({String uid, InitialSyncPreview data})? _preview;
   _PageAction? _action;
   bool _connecting = false;
@@ -40,10 +42,17 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
   AccountSyncNotifier get _notifier => ref.read(accountSyncProvider.notifier);
 
   @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final state = ref.watch(accountSyncProvider);
     return BackgroundScaffold(
+      constrainBody: false,
       appBar: AppBar(title: PageModule(child: Text(l10n.webdavTitle))),
       body: state.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -64,7 +73,7 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
           final credentials = ref.watch(webDavCredentialsProvider).valueOrNull;
           if (status.phase == SyncPhase.needsInitialMerge ||
               _action == _PageAction.merge) {
-            return _pageList('webdav-merge', [
+            return _pageScroll('webdav-merge', [
               WebDavInitialMerge(
                 key: ValueKey(account.uid),
                 preview: _preview?.uid == account.uid ? _preview?.data : null,
@@ -72,8 +81,12 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
                 confirming: _action == _PageAction.merge,
                 onConfirm: _confirmMerge,
               ),
-              _connectionActions(l10n, credentials, disabled: _busy),
-              const _PrivacyLink(),
+              SliverList.list(
+                children: [
+                  _connectionActions(l10n, credentials, disabled: _busy),
+                  const _PrivacyLink(),
+                ],
+              ),
             ]);
           }
           return _connected(l10n, status, account, credentials);
@@ -82,11 +95,13 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
     );
   }
 
-  Widget _pageList(String key, List<Widget> children) => ListView(
+  Widget _pageList(String key, List<Widget> children) =>
+      _pageScroll(key, [SliverList.list(children: children)]);
+
+  Widget _pageScroll(String key, List<Widget> slivers) => WebDavScrollView(
     key: ValueKey(key),
-    padding: const EdgeInsets.only(top: 16, bottom: 24),
-    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-    children: children,
+    controller: _scrollController,
+    slivers: slivers,
   );
 
   Widget _setup(AppLocalizations l10n) {
@@ -134,98 +149,112 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
     WebDavCredentials? credentials,
   ) {
     final disabled = _busy || status.phase == SyncPhase.syncing;
-    return _pageList('webdav-connected', [
-      _ServerSummary(
-        status: status,
-        account: account,
-        config: credentials?.config,
-        syncing:
-            status.phase == SyncPhase.syncing || _action == _PageAction.sync,
-        onSync: disabled
-            ? null
-            : () => _run(_PageAction.sync, _notifier.synchronizeNow),
+    return _pageScroll('webdav-connected', [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: _ServerSummary(
+            status: status,
+            account: account,
+            config: credentials?.config,
+            syncing:
+                status.phase == SyncPhase.syncing ||
+                _action == _PageAction.sync,
+            onSync: disabled
+                ? null
+                : () => _run(_PageAction.sync, _notifier.synchronizeNow),
+          ),
+        ),
       ),
-      const SizedBox(height: 16),
       if (status.conflictCount > 0)
-        WebDavConflictsSection(key: ValueKey(account.uid), status: status),
-      SettingsGroup(
-        title: l10n.webdavSyncPreferences,
-        horizontalMargin: 0,
+        WebDavConflictsSection(
+          key: ValueKey(account.uid),
+          status: status,
+          disabled: disabled,
+        ),
+      SliverList.list(
         children: [
-          PageModule(
-            child: ListTile(
-              leading: const Icon(Icons.tune_rounded),
-              title: Text(l10n.webdavSyncContent),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: disabled
-                  ? null
-                  : () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const SyncContentPage(),
-                      ),
-                    ),
-            ),
-          ),
-          FutureBuilder<Map<String, dynamic>>(
-            future: ref
-                .read(settingsServiceProvider)
-                .loadLocalJson('sync_sound_reselect'),
-            builder: (context, snapshot) => snapshot.data?['required'] == true
-                ? PageModule(
-                    child: ListTile(
-                      leading: const Icon(Icons.volume_up_outlined),
-                      title: Text(SyncUpdateText.of(context).soundHint),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-          const Divider(),
-          const _AutoSyncSection(),
-        ],
-      ),
-      SettingsGroup(
-        horizontalMargin: 0,
-        title: l10n.webdavSnapshots,
-        children: [
-          PageModule(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: OutlinedButton.icon(
-                key: const Key('webdav-create-snapshot'),
-                onPressed: disabled
-                    ? null
-                    : () => _run(
-                        _PageAction.createSnapshot,
-                        () async {
-                          await _notifier.createSnapshotBackup();
-                        },
-                        success: (l10n) => l10n.webdavSnapshotCreated,
-                      ),
-                icon: _action == _PageAction.createSnapshot
-                    ? const _SmallProgress()
-                    : const Icon(Icons.add_rounded),
-                label: Text(
-                  l10n.webdavCreateSnapshot,
-                  textAlign: TextAlign.center,
+          SettingsGroup(
+            title: l10n.webdavSyncPreferences,
+            horizontalMargin: 0,
+            children: [
+              PageModule(
+                child: ListTile(
+                  leading: const Icon(Icons.tune_rounded),
+                  title: Text(l10n.webdavSyncContent),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: disabled
+                      ? null
+                      : () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const SyncContentPage(),
+                          ),
+                        ),
                 ),
               ),
-            ),
+              FutureBuilder<Map<String, dynamic>>(
+                future: ref
+                    .read(settingsServiceProvider)
+                    .loadLocalJson('sync_sound_reselect'),
+                builder: (context, snapshot) =>
+                    snapshot.data?['required'] == true
+                    ? PageModule(
+                        child: ListTile(
+                          leading: const Icon(Icons.volume_up_outlined),
+                          title: Text(SyncUpdateText.of(context).soundHint),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              const Divider(),
+              const _AutoSyncSection(),
+            ],
           ),
-          PageModule(
-            child: ListTile(
-              key: const Key('webdav-manage-snapshots'),
-              leading: _action == _PageAction.restoreSnapshot
-                  ? const _SmallProgress()
-                  : const Icon(Icons.history_rounded),
-              title: Text(l10n.webdavManageSnapshots),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: disabled ? null : _manageSnapshots,
-            ),
+          SettingsGroup(
+            horizontalMargin: 0,
+            title: l10n.webdavSnapshots,
+            children: [
+              PageModule(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: OutlinedButton.icon(
+                    key: const Key('webdav-create-snapshot'),
+                    onPressed: disabled
+                        ? null
+                        : () => _run(
+                            _PageAction.createSnapshot,
+                            () async {
+                              await _notifier.createSnapshotBackup();
+                            },
+                            success: (l10n) => l10n.webdavSnapshotCreated,
+                          ),
+                    icon: _action == _PageAction.createSnapshot
+                        ? const _SmallProgress()
+                        : const Icon(Icons.add_rounded),
+                    label: Text(
+                      l10n.webdavCreateSnapshot,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              ),
+              PageModule(
+                child: ListTile(
+                  key: const Key('webdav-manage-snapshots'),
+                  leading: _action == _PageAction.restoreSnapshot
+                      ? const _SmallProgress()
+                      : const Icon(Icons.history_rounded),
+                  title: Text(l10n.webdavManageSnapshots),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: disabled ? null : _manageSnapshots,
+                ),
+              ),
+            ],
           ),
+          _connectionActions(l10n, credentials, disabled: disabled),
+          const _PrivacyLink(),
         ],
       ),
-      _connectionActions(l10n, credentials, disabled: disabled),
-      const _PrivacyLink(),
     ]);
   }
 

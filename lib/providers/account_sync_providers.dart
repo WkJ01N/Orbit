@@ -421,19 +421,37 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
   Future<List<SyncConflict>> conflicts() =>
       ref.read(appDatabaseProvider).syncConflicts();
 
-  Future<void> resolveConflict(SyncConflict conflict, bool useLocal) =>
-      _serialize(() async {
-        if (!_readyToSync) throw const AccountSyncException('invalid_account');
-        _suppressLocalTrigger = true;
-        try {
-          await ref
-              .read(scheduleSyncCoordinatorProvider)
-              .resolveConflict(conflict, useLocal);
-        } finally {
-          _suppressLocalTrigger = false;
-        }
-        await _performSync();
-      });
+  Future<void> resolveConflict(SyncConflict conflict, bool useLocal) async {
+    await resolveAllConflicts([conflict], useLocal);
+  }
+
+  Future<SyncStatus> resolveAllConflicts(
+    List<SyncConflict> conflicts,
+    bool useLocal,
+  ) => _serialize(() async {
+    if (!_readyToSync) throw const AccountSyncException('invalid_account');
+    final current = state.valueOrNull!;
+    _debounce?.cancel();
+    _suppressLocalTrigger = true;
+    state = AsyncData(current.copyWith(phase: SyncPhase.syncing));
+    try {
+      final account = current.account!;
+      // A restored snapshot may replace the very conflict versions the user
+      // was reviewing. Finish that pull first so the list can be refreshed.
+      final resolved = await _hasPendingRestoredPull(account)
+          ? await _finishRestoredPull(account)
+          : await ref
+                .read(scheduleSyncCoordinatorProvider)
+                .resolveAllConflicts(conflicts, useLocal);
+      if (!_disposed) state = AsyncData(resolved);
+      return resolved;
+    } catch (error) {
+      if (!_disposed) state = AsyncData(_failedStatus(current, error));
+      rethrow;
+    } finally {
+      _suppressLocalTrigger = false;
+    }
+  });
 
   Future<WebDavSnapshotInfo> createSnapshotBackup() =>
       _serialize(() => _requireBackend().createSnapshotBackup());
@@ -472,11 +490,17 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
 
   static String _restoreKey(String uid) => 'webdav_restore_pull_$uid';
 
-  Future<SyncStatus> _synchronizeAccount(SyncAccount account) async {
+  Future<bool> _hasPendingRestoredPull(SyncAccount account) async {
     final pending = await ref
         .read(settingsServiceProvider)
         .loadLocalJson(_restoreKey(account.uid));
-    if (pending['pending'] == true) return _finishRestoredPull(account);
+    return pending['pending'] == true;
+  }
+
+  Future<SyncStatus> _synchronizeAccount(SyncAccount account) async {
+    if (await _hasPendingRestoredPull(account)) {
+      return _finishRestoredPull(account);
+    }
     return ref.read(scheduleSyncCoordinatorProvider).synchronize();
   }
 

@@ -62,6 +62,17 @@ SyncMutation _mutationFromRow(Map<String, Object?> row) {
   );
 }
 
+SyncConflict _conflictFromRow(Map<String, Object?> row) => SyncConflict(
+  id: row['id'] as String,
+  local: SyncMutation.fromJson(
+    jsonDecode(row['local_mutation'] as String) as Map<String, dynamic>,
+  ),
+  remote: SyncEntity.fromJson(
+    jsonDecode(row['remote_entity'] as String) as Map<String, dynamic>,
+  ),
+  createdAt: DateTime.parse(row['created_at'] as String),
+);
+
 Future<void> _queueCourseMutationImpl(
   Transaction txn,
   CourseSession session,
@@ -341,22 +352,7 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
 
   Future<List<SyncConflict>> syncConflicts() async {
     final rows = await _db.query('sync_conflicts', orderBy: 'created_at ASC');
-    return rows
-        .map(
-          (row) => SyncConflict(
-            id: row['id'] as String,
-            local: SyncMutation.fromJson(
-              jsonDecode(row['local_mutation'] as String)
-                  as Map<String, dynamic>,
-            ),
-            remote: SyncEntity.fromJson(
-              jsonDecode(row['remote_entity'] as String)
-                  as Map<String, dynamic>,
-            ),
-            createdAt: DateTime.parse(row['created_at'] as String),
-          ),
-        )
-        .toList();
+    return rows.map(_conflictFromRow).toList();
   }
 
   Future<void> storeSyncConflicts(List<SyncConflict> conflicts) async {
@@ -516,141 +512,220 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
     List<SyncEntity> entities, {
     String? accountUid,
     bool restored = false,
+  }) => _db.transaction(
+    (txn) async => _applyRemoteEntities(
+      txn,
+      entities,
+      owner: accountUid ?? await _self._statisticsOwner(txn),
+      restored: restored,
+    ),
+  );
+
+  Future<void> _applyRemoteEntities(
+    Transaction txn,
+    Iterable<SyncEntity> entities, {
+    required String owner,
+    required bool restored,
   }) async {
-    await _db.transaction((txn) async {
-      final owner = accountUid ?? await _self._statisticsOwner(txn);
-      for (final entity in entities) {
-        if (entity.type == SyncEntityType.courseSession) {
-          if (entity.payload['statisticsSourceId'] is String) {
-            await txn.insert(
-              'reminder_session_alias',
-              {
-                'session_id': entity.id,
-                'stable_id': entity.payload['statisticsSourceId'],
-              },
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
-          }
-          if (entity.deleted) {
-            await txn.update(
-              AppDatabase._tableName,
-              {'deleted_at': DateTime.now().toIso8601String()},
-              where: 'id = ?',
-              whereArgs: [entity.id],
-            );
-          } else {
-            await txn.insert(
-              AppDatabase._tableName,
-              courseSessionFromSyncPayload(entity.payload).toMap(),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
-            if (owner != 'guest') {
-              final stableId = entity.payload['statisticsSourceId'] is String
-                  ? entity.payload['statisticsSourceId'] as String
-                  : entity.id;
-              final sourceId =
-                  '${entity.payload['kind'] == 'exam' ? 'exam' : 'course'}|$stableId';
-              await txn.insert('statistics_sources', {
-                'id': sourceId,
-                'owner': owner,
-              }, conflictAlgorithm: ConflictAlgorithm.ignore);
-            }
-          }
-        } else if (entity.type == SyncEntityType.statistic) {
-          if (entity.deleted) {
-            await txn.delete(
-              'statistics_records',
-              where: 'owner=? AND id=?',
-              whereArgs: [owner, entity.id],
-            );
-          } else if (restored) {
-            await _self._writeStatistic(
-              txn,
-              owner,
-              entity.id,
-              entity.payload,
-              queue: false,
-            );
-          } else {
-            await _self._mergeStatistic(txn, owner, entity.id, entity.payload);
-          }
-          if (!entity.deleted &&
-              owner != 'guest' &&
-              (entity.id.startsWith('course|') ||
-                  entity.id.startsWith('exam|') ||
-                  entity.id.startsWith('ddl|'))) {
+    for (final entity in entities) {
+      if (entity.type == SyncEntityType.courseSession) {
+        if (entity.payload['statisticsSourceId'] is String) {
+          await txn.insert('reminder_session_alias', {
+            'session_id': entity.id,
+            'stable_id': entity.payload['statisticsSourceId'],
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        if (entity.deleted) {
+          await txn.update(
+            AppDatabase._tableName,
+            {'deleted_at': DateTime.now().toIso8601String()},
+            where: 'id = ?',
+            whereArgs: [entity.id],
+          );
+        } else {
+          await txn.insert(
+            AppDatabase._tableName,
+            courseSessionFromSyncPayload(entity.payload).toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          if (owner != 'guest') {
+            final stableId = entity.payload['statisticsSourceId'] is String
+                ? entity.payload['statisticsSourceId'] as String
+                : entity.id;
+            final sourceId =
+                '${entity.payload['kind'] == 'exam' ? 'exam' : 'course'}|$stableId';
             await txn.insert('statistics_sources', {
-              'id': entity.id,
+              'id': sourceId,
               'owner': owner,
             }, conflictAlgorithm: ConflictAlgorithm.ignore);
           }
-        } else if (entity.type == SyncEntityType.deadline) {
-          if (entity.deleted) {
-            final changed = await txn.update(
-              'deadlines',
-              {'deleted_at': DateTime.now().toUtc().toIso8601String()},
-              where: 'id=?',
-              whereArgs: [entity.id],
-            );
-            if (changed == 0) {
-              await txn.insert('deadlines', {
-                'id': entity.id,
-                'subject': '',
-                'title': '',
-                'due_at': DateTime.fromMillisecondsSinceEpoch(
-                  0,
-                  isUtc: true,
-                ).toIso8601String(),
-                'lead_minutes': '[]',
-                'deleted_at': DateTime.now().toUtc().toIso8601String(),
-              });
-            }
-          } else {
-            await txn.insert(
-              'deadlines',
-              Deadline.fromSyncPayload(entity.payload).toMap(),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
-            if (owner != 'guest') {
-              await txn.insert('statistics_sources', {
-                'id': 'ddl|${entity.id}',
-                'owner': owner,
-              }, conflictAlgorithm: ConflictAlgorithm.ignore);
-            }
+        }
+      } else if (entity.type == SyncEntityType.statistic) {
+        if (entity.deleted) {
+          await txn.delete(
+            'statistics_records',
+            where: 'owner=? AND id=?',
+            whereArgs: [owner, entity.id],
+          );
+        } else if (restored) {
+          await _self._writeStatistic(
+            txn,
+            owner,
+            entity.id,
+            entity.payload,
+            queue: false,
+          );
+        } else {
+          await _self._mergeStatistic(txn, owner, entity.id, entity.payload);
+        }
+        if (!entity.deleted &&
+            owner != 'guest' &&
+            (entity.id.startsWith('course|') ||
+                entity.id.startsWith('exam|') ||
+                entity.id.startsWith('ddl|'))) {
+          await txn.insert('statistics_sources', {
+            'id': entity.id,
+            'owner': owner,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+      } else if (entity.type == SyncEntityType.deadline) {
+        if (entity.deleted) {
+          final changed = await txn.update(
+            'deadlines',
+            {'deleted_at': DateTime.now().toUtc().toIso8601String()},
+            where: 'id=?',
+            whereArgs: [entity.id],
+          );
+          if (changed == 0) {
+            await txn.insert('deadlines', {
+              'id': entity.id,
+              'subject': '',
+              'title': '',
+              'due_at': DateTime.fromMillisecondsSinceEpoch(
+                0,
+                isUtc: true,
+              ).toIso8601String(),
+              'lead_minutes': '[]',
+              'deleted_at': DateTime.now().toUtc().toIso8601String(),
+            });
+          }
+        } else {
+          await txn.insert(
+            'deadlines',
+            Deadline.fromSyncPayload(entity.payload).toMap(),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          if (owner != 'guest') {
+            await txn.insert('statistics_sources', {
+              'id': 'ddl|${entity.id}',
+              'owner': owner,
+            }, conflictAlgorithm: ConflictAlgorithm.ignore);
           }
         }
-        await txn.insert('sync_versions', {
-          'entity_type': entity.type.name,
-          'entity_id': entity.id,
-          'revision': entity.revision,
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
-        if (restored) {
-          final key = [entity.type.name, entity.id];
-          for (final table in ['sync_outbox', 'sync_conflicts']) {
-            await txn.delete(
-              table,
-              where: 'entity_type=? AND entity_id=?',
-              whereArgs: key,
-            );
-          }
-          await txn.update(
-            'sync_conflict_history',
-            {'resolved_at': DateTime.now().toUtc().toIso8601String()},
-            where: 'entity_type=? AND entity_id=? AND resolved_at IS NULL',
+      }
+      await txn.insert('sync_versions', {
+        'entity_type': entity.type.name,
+        'entity_id': entity.id,
+        'revision': entity.revision,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      if (restored) {
+        final key = [entity.type.name, entity.id];
+        for (final table in ['sync_outbox', 'sync_conflicts']) {
+          await txn.delete(
+            table,
+            where: 'entity_type=? AND entity_id=?',
             whereArgs: key,
           );
         }
+        await txn.update(
+          'sync_conflict_history',
+          {'resolved_at': DateTime.now().toUtc().toIso8601String()},
+          where: 'entity_type=? AND entity_id=? AND resolved_at IS NULL',
+          whereArgs: key,
+        );
       }
-    });
+    }
   }
 
   Future<void> resolveSyncConflict(
     SyncConflict conflict, {
     required bool useLocal,
   }) async {
-    if (useLocal) {
-      final entity = conflict.local.entity;
-      await _db.transaction((txn) async {
+    await resolveSyncConflicts([conflict], useLocal: useLocal);
+  }
+
+  /// Applies the selected decisions in one transaction. The callback may save
+  /// preferences outside SQLite before a remote decision is marked resolved.
+  Future<int> resolveSyncConflicts(
+    List<SyncConflict> conflicts, {
+    required bool useLocal,
+    String? accountUid,
+    Future<void> Function(List<SyncEntity>)? saveRemotePreferences,
+  }) async {
+    if (conflicts.isEmpty) return 0;
+    final requested = {for (final conflict in conflicts) conflict.id: conflict};
+    final count = await _db.transaction((txn) async {
+      if (accountUid != null) {
+        final accounts = await txn.query(
+          'sync_metadata',
+          columns: ['value'],
+          where: 'key = ?',
+          whereArgs: ['active_account_uid'],
+        );
+        if (accounts.firstOrNull?['value'] != accountUid) return 0;
+      }
+      final selected = <SyncConflict>[];
+      for (final conflict in requested.values) {
+        final rows = await txn.query(
+          'sync_conflicts',
+          where: 'id = ?',
+          whereArgs: [conflict.id],
+          limit: 1,
+        );
+        if (rows.isEmpty) continue;
+        final current = _conflictFromRow(rows.single);
+        if (current.local.mutationId == conflict.local.mutationId &&
+            current.remote.revision == conflict.remote.revision) {
+          selected.add(current);
+        }
+      }
+      if (selected.isEmpty) return 0;
+
+      final resolvedAt = DateTime.now().toUtc().toIso8601String();
+      for (final conflict in selected) {
+        final local = conflict.local;
+        final entity = local.entity;
+        final key = [entity.type.name, entity.id];
+        final revision = conflict.remote.revision;
+        if (useLocal) {
+          await txn.insert('sync_versions', {
+            'entity_type': entity.type.name,
+            'entity_id': entity.id,
+            'revision': revision,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+          // A user may have edited the local item again since the conflict.
+          // Rebase that edit instead of replacing it with the older draft.
+          final rebased = await txn.update(
+            'sync_outbox',
+            {'base_revision': revision},
+            where: 'entity_type=? AND entity_id=?',
+            whereArgs: key,
+          );
+          if (rebased == 0) {
+            await _queueSyncEntityImpl(
+              txn,
+              entity,
+              local.operation,
+              baseRevision: revision,
+            );
+          }
+        } else {
+          await txn.delete(
+            'sync_outbox',
+            where: 'entity_type=? AND entity_id=?',
+            whereArgs: key,
+          );
+        }
         await txn.delete(
           'sync_conflicts',
           where: 'id = ?',
@@ -658,50 +733,25 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
         );
         await txn.update(
           'sync_conflict_history',
-          {'resolved_at': DateTime.now().toUtc().toIso8601String()},
+          {'resolved_at': resolvedAt},
           where: 'mutation_id = ?',
-          whereArgs: [conflict.local.mutationId],
+          whereArgs: [local.mutationId],
         );
-        await txn.delete(
-          'sync_outbox',
-          where: 'entity_type = ? AND entity_id = ?',
-          whereArgs: [entity.type.name, entity.id],
-        );
-        await txn.insert('sync_versions', {
-          'entity_type': entity.type.name,
-          'entity_id': entity.id,
-          'revision': conflict.remote.revision,
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
-        await _queueSyncEntityImpl(
+      }
+      if (!useLocal) {
+        final entities = selected.map((conflict) => conflict.remote).toList();
+        await _applyRemoteEntities(
           txn,
-          entity,
-          conflict.local.operation,
-          baseRevision: conflict.remote.revision,
+          entities,
+          owner: accountUid ?? await _self._statisticsOwner(txn),
+          restored: false,
         );
-      });
-      return;
-    }
-    await applyRemoteEntities([
-      conflict.remote,
-    ], accountUid: (await activeSyncAccount())?.uid);
-    await _db.transaction((txn) async {
-      await txn.delete(
-        'sync_conflicts',
-        where: 'id = ?',
-        whereArgs: [conflict.id],
-      );
-      await txn.update(
-        'sync_conflict_history',
-        {'resolved_at': DateTime.now().toUtc().toIso8601String()},
-        where: 'mutation_id = ?',
-        whereArgs: [conflict.local.mutationId],
-      );
-      await txn.delete(
-        'sync_outbox',
-        where: 'entity_type = ? AND entity_id = ?',
-        whereArgs: [conflict.remote.type.name, conflict.remote.id],
-      );
+        await saveRemotePreferences?.call(entities);
+      }
+      return selected.length;
     });
+    if (count > 0) _syncChanges.add(null);
+    return count;
   }
 
   @override

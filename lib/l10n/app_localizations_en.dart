@@ -3172,4 +3172,77 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get webdavConfirmingMerge => 'Merging…';
+
+  @override
+  String get webdavMergeAllLocal => 'Keep all local';
+
+  @override
+  String get webdavMergeAllRemote => 'Use cloud for all';
+
+  @override
+  String webdavMergeProgress(int resolved, int total) {
+    return 'Resolved $resolved/$total conflicts';
+  }
+
+  @override
+  String webdavConflictExpand(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Review $count conflicts',
+      one: 'Review 1 conflict',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get webdavConflictCollapse => 'Hide conflict details';
+
+  @override
+  String get webdavJianguoyunGuideAction => 'View Jianguoyun setup guide';
+
+  @override
+  String get webdavJianguoyunGuideTitle => 'Jianguoyun setup guide';
+
+  @override
+  String get webdavJianguoyunGuideSignIn => 'Sign in to Jianguoyun';
+
+  @override
+  String get webdavJianguoyunGuideSignInBody =>
+      'Open the Jianguoyun website and sign in. A free account can sync your phone and computer.';
+
+  @override
+  String get webdavJianguoyunGuideSecurity => 'Open Security Options';
+
+  @override
+  String get webdavJianguoyunGuideSecurityBody =>
+      'Select your account name in the upper-right corner, open Account Information, then select Security Options.';
+
+  @override
+  String get webdavJianguoyunGuidePassword => 'Generate an app password';
+
+  @override
+  String get webdavJianguoyunGuidePasswordBody =>
+      'In Third-Party App Management, choose Add App Password. Name it Orbit, generate the password, and copy it. Keep your account sign-in password private.';
+
+  @override
+  String get webdavJianguoyunGuideConnect => 'Test and connect';
+
+  @override
+  String get webdavJianguoyunGuideConnectBody =>
+      'In Orbit, select Jianguoyun to fill in the server URL and /Orbit folder. Enter your registered email and paste the app password. Tap Test connection, then Connect and sync when the test succeeds.';
+
+  @override
+  String get webdavJianguoyunGuideFaqTitle => 'Quick fixes';
+
+  @override
+  String get webdavJianguoyunGuideFaq =>
+      '401 · Use the app password. 403 · Check write access and use /Orbit under the WebDAV root. 429 · Wait and try again.';
+
+  @override
+  String get webdavJianguoyunGuideOpenSite => 'Open Jianguoyun website';
+
+  @override
+  String get webdavJianguoyunGuideOpenFailed =>
+      'Could not open the Jianguoyun website.';
 }

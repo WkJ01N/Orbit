@@ -211,6 +211,52 @@ void main() {
     },
   );
 
+  test('bulk decisions wait for a pending restored snapshot to pull', () async {
+    final account = _credentials.config.toSyncAccount();
+    await store.saveCredentials(_credentials);
+    await database.setActiveSyncAccount(account);
+    final settings = SettingsService();
+    await settings.saveAutoSyncSettings(const AutoSyncSettings(enabled: false));
+    await settings.saveLocalJson('webdav_restore_pull_${account.uid}', {
+      'pending': true,
+    });
+    final conflicts = [
+      for (final id in ['one', 'two'])
+        SyncConflict(
+          id: id,
+          local: SyncMutation(
+            mutationId: id,
+            entity: SyncEntity(
+              type: SyncEntityType.semesterPlan,
+              id: id,
+              payload: {},
+            ),
+            operation: SyncOperation.upsert,
+            baseRevision: 1,
+          ),
+          remote: SyncEntity(
+            type: SyncEntityType.semesterPlan,
+            id: id,
+            payload: {},
+            revision: 2,
+          ),
+          createdAt: DateTime.now(),
+        ),
+    ];
+    await database.storeSyncConflicts(conflicts);
+    final providers = container();
+    await providers.read(accountSyncProvider.future);
+
+    final status = await providers
+        .read(accountSyncProvider.notifier)
+        .resolveAllConflicts(conflicts, true);
+
+    expect(client.events, ['pull']);
+    expect(coordinator.syncs, 0);
+    expect(status.conflictCount, 2);
+    expect(await database.pendingSyncMutationCount(), 0);
+  });
+
   test('reminder reload waits for a concurrent local settings save', () async {
     final settings = _HeldReminderSettings();
     final providers = container(settings: settings);

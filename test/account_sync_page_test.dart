@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +54,29 @@ void main() {
       expect(server.decoration!.hintText, preset.defaultServerUrl);
       expect(find.text(l10n.webdavJianguoyunHint), findsNothing);
     }
+  });
+
+  testWidgets('Nutstore setup guide shows all four steps in a sheet', (
+    tester,
+  ) async {
+    await _openPage(
+      tester,
+      _TestAccountSyncNotifier(),
+      size: const Size(360, 760),
+    );
+    await _tap(tester, _byKey('webdav-preset-jianguoyun'));
+    expect(_byKey('webdav-jianguoyun-guide-shortcut'), findsOneWidget);
+    await _tap(tester, _byKey('webdav-jianguoyun-guide'));
+
+    expect(_byKey('webdav-jianguoyun-guide-sheet'), findsOneWidget);
+    expect(find.byType(OrbitBottomSheetHandle), findsOneWidget);
+    for (var step = 1; step <= 4; step++) {
+      expect(_byKey('webdav-jianguoyun-guide-step-$step'), findsOneWidget);
+    }
+    final website = _byKey('webdav-jianguoyun-guide-open-site');
+    await _reveal(tester, website);
+    expect(website.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -176,6 +200,136 @@ void main() {
     expect(_byKey('webdav-conflict-section'), findsNothing);
   });
 
+  testWidgets('initial merge can bulk-select either side and refine one item', (
+    tester,
+  ) async {
+    final conflicts = _manyConflicts(3);
+    final notifier = _TestAccountSyncNotifier(
+      startConnected: true,
+      requireMerge: true,
+      conflictRows: conflicts,
+    );
+    final l10n = await _openPage(tester, notifier);
+    final confirm = _byKey('webdav-confirm-merge');
+    final first = _byKey('webdav-merge-conflict-conflict-0');
+    expect(find.text(l10n.webdavMergeProgress(0, 3)), findsOneWidget);
+    expect(
+      tester.getBottomLeft(confirm).dy,
+      lessThan(tester.getTopLeft(first).dy),
+    );
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+
+    await _tap(tester, _byKey('webdav-merge-all-local'));
+    final firstChoices = find.descendant(
+      of: first,
+      matching: find.byType(RadioGroup<bool>),
+    );
+    expect(tester.widget<RadioGroup<bool>>(firstChoices).groupValue, isTrue);
+    expect(find.text(l10n.webdavMergeProgress(3, 3)), findsOneWidget);
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+
+    await _tap(tester, _byKey('webdav-merge-all-remote'));
+    expect(tester.widget<RadioGroup<bool>>(firstChoices).groupValue, isFalse);
+    await _tap(
+      tester,
+      find.descendant(of: first, matching: find.text(l10n.webdavKeepLocal)),
+    );
+    tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!
+        .jumpTo(0);
+    await tester.pumpAndSettle();
+    await _tap(tester, confirm);
+
+    expect(notifier.mergeChoices, {
+      for (final (index, conflict) in conflicts.indexed)
+        conflict.id: index == 0,
+    });
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'long initial merge expands lazily and scrolls across the full viewport',
+    (tester) async {
+      final conflicts = _manyConflicts(24);
+      final notifier = _TestAccountSyncNotifier(
+        startConnected: true,
+        requireMerge: true,
+        conflictRows: conflicts,
+      );
+      final l10n = await _openPage(
+        tester,
+        notifier,
+        size: const Size(1100, 800),
+      );
+      final scrollView = find.byType(CustomScrollView);
+      final scrollbar = find.byType(Scrollbar);
+      final toggle = _byKey('webdav-merge-toggle-details');
+      final first = _byKey('webdav-merge-conflict-conflict-0');
+      final last = _byKey('webdav-merge-conflict-conflict-23');
+      expect(scrollView, findsOneWidget);
+      expect(scrollbar, findsOneWidget);
+      expect(tester.getRect(scrollView).width, 1100);
+      expect(tester.getRect(scrollbar).right, 1100);
+      expect(find.text(l10n.webdavConflictExpand(24)), findsOneWidget);
+      expect(first, findsNothing);
+      expect(last, findsNothing);
+
+      await _tap(tester, _byKey('webdav-merge-all-local'));
+      expect(_byKey('webdav-confirm-merge').hitTestable(), findsOneWidget);
+      await _tap(tester, toggle);
+      expect(first, findsOneWidget);
+      expect(last, findsNothing);
+      expect(find.byType(SliverList), findsWidgets);
+
+      final controller = tester
+          .widget<CustomScrollView>(scrollView)
+          .controller!;
+      final offsetBeforeWheel = controller.offset;
+      await tester.sendEventToBinding(
+        const PointerScrollEvent(
+          position: Offset(28, 360),
+          scrollDelta: Offset(0, 300),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(offsetBeforeWheel));
+
+      controller.jumpTo(0);
+      await tester.pumpAndSettle();
+      final viewport = tester.getRect(scrollbar);
+      await tester.dragFrom(
+        Offset(viewport.right - 5, viewport.top + 12),
+        Offset(0, viewport.height - 40),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        controller.offset,
+        greaterThan(controller.position.maxScrollExtent * .8),
+      );
+      await _reveal(tester, last);
+      expect(last.hitTestable(), findsOneWidget);
+      expect(first, findsNothing);
+      await _tap(
+        tester,
+        find.descendant(of: last, matching: find.text(l10n.webdavUseRemote)),
+      );
+
+      controller.jumpTo(0);
+      await tester.pumpAndSettle();
+      await _tap(tester, toggle);
+      expect(first, findsNothing);
+      await _tap(tester, _byKey('webdav-confirm-merge'));
+      expect(notifier.mergeChoices, {
+        for (final (index, conflict) in conflicts.indexed)
+          conflict.id: index != 23,
+      });
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
   testWidgets('connected conflicts are listed and resolved inline', (
     tester,
   ) async {
@@ -192,6 +346,41 @@ void main() {
 
     expect(notifier.resolution, ('same-record', false));
     expect(_byKey('webdav-conflict-section'), findsNothing);
+  });
+
+  testWidgets('connected bulk conflict actions send one batch and sync once', (
+    tester,
+  ) async {
+    final conflicts = _manyConflicts(24);
+    final notifier = _TestAccountSyncNotifier(
+      startConnected: true,
+      startConflicted: true,
+      conflictRows: conflicts,
+    );
+    final l10n = await _openPage(tester, notifier);
+    final first = _byKey('webdav-conflict-conflict-0');
+    final last = _byKey('webdav-conflict-conflict-23');
+    expect(
+      find.text(l10n.webdavConflictExpand(conflicts.length)),
+      findsOneWidget,
+    );
+    expect(first, findsNothing);
+    expect(_byKey('webdav-conflicts-all-local'), findsOneWidget);
+    await _tap(tester, _byKey('webdav-conflicts-toggle-details'));
+    expect(first, findsOneWidget);
+    expect(last, findsNothing);
+
+    await _tap(tester, _byKey('webdav-conflicts-all-remote'));
+
+    expect(
+      notifier.bulkResolution?.$1,
+      conflicts.map((conflict) => conflict.id),
+    );
+    expect(notifier.bulkResolution?.$2, isFalse);
+    expect(notifier.syncCount, 1);
+    expect(notifier.resolution, isNull);
+    expect(_byKey('webdav-conflict-section'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('automatic sync and Wi-Fi only preferences save separately', (
@@ -523,22 +712,49 @@ final _preview = InitialSyncPreview(
   conflicts: [_conflict],
 );
 
+List<SyncConflict> _manyConflicts(int count) => List.generate(
+  count,
+  (index) => SyncConflict(
+    id: 'conflict-$index',
+    local: SyncMutation(
+      mutationId: 'edit-$index',
+      entity: SyncEntity(
+        type: SyncEntityType.courseSession,
+        id: 'course-$index',
+        payload: {'courseName': 'Course $index', 'room': 'A100'},
+      ),
+      operation: SyncOperation.upsert,
+      baseRevision: 1,
+    ),
+    remote: SyncEntity(
+      type: SyncEntityType.courseSession,
+      id: 'course-$index',
+      payload: {'courseName': 'Course $index', 'room': 'B234'},
+      revision: 2,
+    ),
+    createdAt: DateTime(2026, 12, 8),
+  ),
+);
+
 class _TestAccountSyncNotifier extends AccountSyncNotifier {
   _TestAccountSyncNotifier({
     this.requireMerge = false,
     this.startConnected = false,
     this.startConflicted = false,
-  });
+    List<SyncConflict>? conflictRows,
+  }) : conflictRows = conflictRows ?? [_conflict];
 
   final bool requireMerge;
   final bool startConnected;
   final bool startConflicted;
+  final List<SyncConflict> conflictRows;
   WebDavCredentials? tested;
   WebDavCredentials? connected;
   WebDavException? connectionError;
   Future<void>? connectionGate;
   Map<String, bool>? mergeChoices;
   (String, bool)? resolution;
+  (List<String>, bool)? bulkResolution;
   int testCount = 0;
   int syncCount = 0;
   int disconnectCount = 0;
@@ -561,9 +777,9 @@ class _TestAccountSyncNotifier extends AccountSyncNotifier {
     return stored == null
         ? const SyncStatus()
         : SyncStatus(
-            phase: SyncPhase.idle,
+            phase: requireMerge ? SyncPhase.needsInitialMerge : SyncPhase.idle,
             account: stored.config.toSyncAccount(),
-            conflictCount: startConflicted ? 1 : 0,
+            conflictCount: startConflicted ? conflictRows.length : 0,
           );
   }
 
@@ -589,11 +805,16 @@ class _TestAccountSyncNotifier extends AccountSyncNotifier {
         account: credentials.config.toSyncAccount(),
       ),
     );
-    return requireMerge ? _preview : null;
+    return requireMerge ? previewInitialMerge() : null;
   }
 
   @override
-  Future<InitialSyncPreview> previewInitialMerge() async => _preview;
+  Future<InitialSyncPreview> previewInitialMerge() async => InitialSyncPreview(
+    localOnly: _preview.localOnly,
+    remoteOnly: _preview.remoteOnly,
+    identical: _preview.identical,
+    conflicts: conflictRows,
+  );
 
   @override
   Future<void> confirmInitialMerge(
@@ -607,12 +828,29 @@ class _TestAccountSyncNotifier extends AccountSyncNotifier {
 
   @override
   Future<List<SyncConflict>> conflicts() async =>
-      startConflicted && resolution == null ? [_conflict] : [];
+      startConflicted && resolution == null && bulkResolution == null
+      ? conflictRows
+      : [];
 
   @override
   Future<void> resolveConflict(SyncConflict conflict, bool useLocal) async {
     resolution = (conflict.id, useLocal);
     state = AsyncData(state.requireValue.copyWith(conflictCount: 0));
+  }
+
+  @override
+  Future<SyncStatus> resolveAllConflicts(
+    List<SyncConflict> conflicts,
+    bool useLocal,
+  ) async {
+    bulkResolution = (
+      conflicts.map((conflict) => conflict.id).toList(),
+      useLocal,
+    );
+    await synchronizeNow();
+    final status = state.requireValue.copyWith(conflictCount: 0);
+    state = AsyncData(status);
+    return status;
   }
 
   @override

@@ -218,7 +218,9 @@ void main() {
       backend: backend,
       loadConfiguration: () async => const ImportConfiguration(),
       saveConfiguration: (_) async {},
-      onCoursesChanged: () async => refreshes++,
+      onCoursesChanged: () async {
+        refreshes++;
+      },
     );
 
     final status = await coordinator.synchronize();
@@ -279,6 +281,156 @@ void main() {
     expect(status.pendingCount, 0);
     expect(await database.getSessionById('remote-course'), isNotNull);
   });
+
+  test(
+    'bulk keeps over 100 local conflicts in one optimized exchange',
+    () async {
+      final sessions = [
+        for (var i = 0; i < 125; i++) _session(id: 'course-$i', room: 'Local'),
+      ];
+      await database.upsertSessions(sessions);
+      await database.setActiveSyncAccount(
+        const SyncAccount(uid: 'user-1', email: 'one@example.com'),
+      );
+      final conflicts = [
+        for (final session in sessions)
+          _upsertConflict(
+            local: SyncEntity(
+              type: SyncEntityType.courseSession,
+              id: session.id,
+              payload: courseSessionSyncPayload(session),
+            ),
+            remote: SyncEntity(
+              type: SyncEntityType.courseSession,
+              id: session.id,
+              revision: 4,
+              payload: courseSessionSyncPayload(
+                _session(id: session.id, room: 'Cloud'),
+              ),
+            ),
+          ),
+      ];
+      await database.storeSyncConflicts(conflicts);
+      await database.updateSession(
+        _session(id: 'course-0', room: 'Newer edit'),
+      );
+      await database.upsertSessions([_session(id: 'unrelated')]);
+      final backend = _OptimizedMemoryBackend();
+      final coordinator = ScheduleSyncCoordinator(
+        database: database,
+        backend: backend,
+        loadConfiguration: () async => const ImportConfiguration(),
+        saveConfiguration: (_) async {},
+        onCoursesChanged: () async {},
+      );
+
+      final status = await coordinator.resolveAllConflicts(conflicts, true);
+
+      expect(backend.exchangeCursors, [0]);
+      expect(backend.pushBatchSizes, hasLength(1));
+      expect(
+        backend.pushedMutations.where(
+          (mutation) => mutation.entity.type == SyncEntityType.courseSession,
+        ),
+        hasLength(126),
+      );
+      expect(backend.pullCursors, isEmpty);
+      expect(status.phase, SyncPhase.idle);
+      expect(status.conflictCount, 0);
+      expect(status.pendingCount, 0);
+      final rebased = backend.pushedMutations.singleWhere(
+        (mutation) => mutation.entity.id == 'course-0',
+      );
+      expect(rebased.baseRevision, 4);
+      expect(rebased.entity.payload['room'], 'Newer edit');
+      expect(
+        (await database.syncConflictHistory(
+          limit: 126,
+        )).where((entry) => entry['resolved_at'] != null),
+        hasLength(125),
+      );
+    },
+  );
+
+  test(
+    'bulk adopts current cloud versions and leaves stale selections alone',
+    () async {
+      await database.upsertSessions([_session(room: 'Local')]);
+      await database.setActiveSyncAccount(
+        const SyncAccount(uid: 'user-1', email: 'one@example.com'),
+      );
+      SyncConflict courseConflict(String label, int revision) =>
+          _upsertConflict(
+            local: SyncEntity(
+              type: SyncEntityType.courseSession,
+              id: 'course-1',
+              payload: courseSessionSyncPayload(_session(room: 'Local')),
+            ),
+            remote: SyncEntity(
+              type: SyncEntityType.courseSession,
+              id: 'course-1',
+              revision: revision,
+              payload: courseSessionSyncPayload(_session(room: label)),
+            ),
+          );
+      final stale = courseConflict('Previous revision', 4);
+      final newer = courseConflict('Latest revision', 5);
+      final importConflicts = [
+        for (final id in ['fall', 'spring'])
+          _upsertConflict(
+            local: SyncEntity(
+              type: SyncEntityType.semesterPlan,
+              id: id,
+              payload: {},
+            ),
+            remote: SyncEntity(
+              type: SyncEntityType.semesterPlan,
+              id: id,
+              revision: 6,
+              payload: SemesterPlan(
+                id: id,
+                name: id,
+                firstWeekMonday: DateTime(2026, 9, 21),
+              ).toJson(),
+            ),
+          ),
+      ];
+      await database.storeSyncConflicts([stale, ...importConflicts]);
+      await database.storeSyncConflicts([newer]);
+      final backend = _OptimizedMemoryBackend();
+      var configuration = const ImportConfiguration();
+      var configurationWrites = 0;
+      var refreshes = 0;
+      final coordinator = ScheduleSyncCoordinator(
+        database: database,
+        backend: backend,
+        loadConfiguration: () async => configuration,
+        saveConfiguration: (value) async {
+          configurationWrites++;
+          configuration = value;
+        },
+        onCoursesChanged: () async => refreshes++,
+      );
+
+      final status = await coordinator.resolveAllConflicts([
+        stale,
+        ...importConflicts,
+      ], false);
+
+      expect(backend.pullCursors, [0]);
+      expect(backend.exchangeCursors, isEmpty);
+      expect(status.pendingCount, 0);
+      expect(status.conflictCount, 1);
+      expect((await database.syncConflicts()).single.remote.revision, 5);
+      expect((await database.getSessionById('course-1'))?.room, 'Local');
+      expect(configuration.semesters.map((semester) => semester.id), [
+        'fall',
+        'spring',
+      ]);
+      expect(configurationWrites, 1);
+      expect(refreshes, 1);
+    },
+  );
 
   test('initial merge discards a stale pre-logout upload', () async {
     final local = _session(room: 'Same');
@@ -869,7 +1021,7 @@ class _MemoryBackend implements SyncBackend {
 
 class _OptimizedMemoryBackend extends _MemoryBackend
     implements OptimizedSyncBackend {
-  _OptimizedMemoryBackend({required super.pulled});
+  _OptimizedMemoryBackend({super.pulled});
 
   final List<int> exchangeCursors = [];
 
@@ -881,14 +1033,33 @@ class _OptimizedMemoryBackend extends _MemoryBackend
   }) async {
     exchangeCursors.add(cursor);
     pushBatchSizes.add(mutations.length);
+    pushedMutations.addAll(mutations);
     return SyncExchangeResult(
       push: SyncPushResult(
         accepted: {for (final mutation in mutations) mutation.mutationId: 10},
         cursor: 10,
       ),
-      pull: SyncPullResult(entities: [pulled!], cursor: 10),
+      pull: SyncPullResult(entities: [?pulled], cursor: 10),
     );
   }
+}
+
+SyncConflict _upsertConflict({
+  required SyncEntity local,
+  required SyncEntity remote,
+}) {
+  final id = '${local.type.name}:${local.id}';
+  return SyncConflict(
+    id: id,
+    local: SyncMutation(
+      mutationId: id,
+      entity: local,
+      operation: SyncOperation.upsert,
+      baseRevision: remote.revision - 1,
+    ),
+    remote: remote,
+    createdAt: DateTime.utc(2026, 9, 21),
+  );
 }
 
 class _RestoredMemoryBackend extends _MemoryBackend {

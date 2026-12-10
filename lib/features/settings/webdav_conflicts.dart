@@ -4,8 +4,10 @@ import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/section_header.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/features/settings/webdav_connection_form.dart';
+import 'package:orbit/features/settings/webdav_scroll_view.dart';
 import 'package:orbit/features/settings/webdav_snapshots_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/account_sync.dart';
@@ -13,9 +15,14 @@ import 'package:orbit/providers/account_sync_providers.dart';
 import 'package:orbit/providers/database_providers.dart';
 
 class WebDavConflictsSection extends ConsumerStatefulWidget {
-  const WebDavConflictsSection({super.key, required this.status});
+  const WebDavConflictsSection({
+    super.key,
+    required this.status,
+    required this.disabled,
+  });
 
   final SyncStatus status;
+  final bool disabled;
 
   @override
   ConsumerState<WebDavConflictsSection> createState() =>
@@ -26,6 +33,7 @@ class _WebDavConflictsSectionState
     extends ConsumerState<WebDavConflictsSection> {
   late Future<List<SyncConflict>> _conflicts;
   bool _resolving = false;
+  bool _expanded = false;
 
   @override
   void initState() {
@@ -49,104 +57,196 @@ class _WebDavConflictsSectionState
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final busy = _resolving || widget.status.phase == SyncPhase.syncing;
-    return SettingsGroup(
+    return FutureBuilder<List<SyncConflict>>(
       key: const Key('webdav-conflict-section'),
-      horizontalMargin: 0,
-      title: l10n.webdavConflictTitle,
-      children: [
-        FutureBuilder<List<SyncConflict>>(
-          future: _conflicts,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return ListTile(
-                title: Text(webDavErrorMessage(l10n, snapshot.error!)),
-                trailing: IconButton(
-                  tooltip: l10n.actionRetry,
-                  onPressed: () => setState(_reload),
-                  icon: const Icon(Icons.refresh_rounded),
-                ),
-              );
-            }
-            if (!snapshot.hasData) {
-              return const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(child: CircularProgressIndicator()),
-              );
-            }
-            final conflicts = snapshot.requireData;
-            final canResolve =
-                !busy && snapshot.connectionState == ConnectionState.done;
-            if (conflicts.isEmpty) {
-              return ListTile(title: Text(l10n.webdavNoConflicts));
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final conflict in conflicts) ...[
-                  if (conflict != conflicts.first)
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                  PageModule(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 12,
-                        children: [
-                          WebDavConflictDetails(conflict: conflict),
-                          AdaptiveActionPair(
-                            first: OutlinedButton(
-                              onPressed: canResolve
-                                  ? () => _resolve(conflict, true)
-                                  : null,
-                              child: Text(
-                                l10n.webdavKeepLocal,
-                                textAlign: TextAlign.center,
+      future: _conflicts,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return _message(
+            l10n,
+            ListTile(
+              title: Text(webDavErrorMessage(l10n, snapshot.error!)),
+              trailing: IconButton(
+                tooltip: l10n.actionRetry,
+                onPressed: () => setState(_reload),
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            ),
+          );
+        }
+        if (!snapshot.hasData) {
+          return _message(
+            l10n,
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          );
+        }
+        final conflicts = snapshot.requireData;
+        if (conflicts.isEmpty) {
+          return _message(l10n, ListTile(title: Text(l10n.webdavNoConflicts)));
+        }
+        final canResolve =
+            !_resolving &&
+            !widget.disabled &&
+            snapshot.connectionState == ConnectionState.done;
+        final canFold = conflicts.length > 5;
+        final expanded = !canFold || _expanded;
+        return SliverMainAxisGroup(
+          slivers: [
+            SliverToBoxAdapter(
+              child: conflicts.length == 1
+                  ? PageModule(
+                      child: SectionHeader(title: l10n.webdavConflictTitle),
+                    )
+                  : SettingsGroup(
+                      title: l10n.webdavConflictTitle,
+                      horizontalMargin: 0,
+                      children: [
+                        PageModule(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: AdaptiveActionPair(
+                              first: OutlinedButton.icon(
+                                key: const Key('webdav-conflicts-all-local'),
+                                onPressed: canResolve
+                                    ? () => _resolveAll(conflicts, true)
+                                    : null,
+                                icon: const Icon(Icons.devices_outlined),
+                                label: Text(
+                                  l10n.webdavMergeAllLocal,
+                                  textAlign: TextAlign.center,
+                                ),
                               ),
-                            ),
-                            second: FilledButton.tonal(
-                              onPressed: canResolve
-                                  ? () => _resolve(conflict, false)
-                                  : null,
-                              child: Text(
-                                l10n.webdavUseRemote,
-                                textAlign: TextAlign.center,
+                              second: FilledButton.tonalIcon(
+                                key: const Key('webdav-conflicts-all-remote'),
+                                onPressed: canResolve
+                                    ? () => _resolveAll(conflicts, false)
+                                    : null,
+                                icon: const Icon(Icons.cloud_outlined),
+                                label: Text(
+                                  l10n.webdavMergeAllRemote,
+                                  textAlign: TextAlign.center,
+                                ),
                               ),
                             ),
                           ),
+                        ),
+                        if (canFold) ...[
+                          const Divider(),
+                          PageModule(
+                            child: ListTile(
+                              key: const Key('webdav-conflicts-toggle-details'),
+                              title: Text(
+                                expanded
+                                    ? l10n.webdavConflictCollapse
+                                    : l10n.webdavConflictExpand(
+                                        conflicts.length,
+                                      ),
+                              ),
+                              trailing: Icon(
+                                expanded
+                                    ? Icons.expand_less
+                                    : Icons.expand_more,
+                              ),
+                              onTap: () =>
+                                  setState(() => _expanded = !expanded),
+                            ),
+                          ),
                         ],
-                      ),
+                      ],
                     ),
-                  ),
-                ],
-              ],
-            );
-          },
-        ),
-        const Divider(),
-        PageModule(
-          child: ListTile(
-            leading: const Icon(Icons.history_rounded),
-            title: Text(l10n.webdavConflictHistoryTitle),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const _ConflictHistoryPage(),
-              ),
             ),
-          ),
-        ),
-      ],
+            if (expanded)
+              SliverList.builder(
+                itemCount: conflicts.length,
+                itemBuilder: (context, index) =>
+                    _conflictCard(l10n, conflicts[index], canResolve),
+              ),
+            SliverToBoxAdapter(child: _historyLink(l10n)),
+          ],
+        );
+      },
     );
   }
 
-  Future<void> _resolve(SyncConflict conflict, bool useLocal) async {
+  Widget _message(AppLocalizations l10n, Widget message) => SliverToBoxAdapter(
+    child: SettingsGroup(
+      horizontalMargin: 0,
+      title: l10n.webdavConflictTitle,
+      children: [message],
+    ),
+  );
+
+  Widget _conflictCard(
+    AppLocalizations l10n,
+    SyncConflict conflict,
+    bool canResolve,
+  ) => PageModule(
+    key: ValueKey('webdav-conflict-${conflict.id}'),
+    child: Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            WebDavConflictDetails(conflict: conflict),
+            AdaptiveActionPair(
+              first: OutlinedButton(
+                onPressed: canResolve
+                    ? () => _resolveOne(conflict, true)
+                    : null,
+                child: Text(l10n.webdavKeepLocal, textAlign: TextAlign.center),
+              ),
+              second: FilledButton.tonal(
+                onPressed: canResolve
+                    ? () => _resolveOne(conflict, false)
+                    : null,
+                child: Text(l10n.webdavUseRemote, textAlign: TextAlign.center),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _historyLink(AppLocalizations l10n) => PageModule(
+    child: Card(
+      margin: const EdgeInsets.only(bottom: 16),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: const Icon(Icons.history_rounded),
+        title: Text(l10n.webdavConflictHistoryTitle),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const _ConflictHistoryPage()),
+        ),
+      ),
+    ),
+  );
+
+  Future<void> _resolveAll(List<SyncConflict> conflicts, bool useLocal) =>
+      _resolve(() async {
+        await ref
+            .read(accountSyncProvider.notifier)
+            .resolveAllConflicts(conflicts, useLocal);
+      });
+
+  Future<void> _resolveOne(SyncConflict conflict, bool useLocal) => _resolve(
+    () => ref
+        .read(accountSyncProvider.notifier)
+        .resolveConflict(conflict, useLocal),
+  );
+
+  Future<void> _resolve(Future<void> Function() resolve) async {
     if (_resolving) return;
     setState(() => _resolving = true);
     try {
-      await ref
-          .read(accountSyncProvider.notifier)
-          .resolveConflict(conflict, useLocal);
+      await resolve();
       if (mounted) setState(_reload);
     } catch (error) {
       if (mounted) {
@@ -250,6 +350,7 @@ class _ConflictHistoryPage extends ConsumerStatefulWidget {
 }
 
 class _ConflictHistoryPageState extends ConsumerState<_ConflictHistoryPage> {
+  final _scrollController = ScrollController();
   late Future<List<Map<String, Object?>>> _history;
 
   @override
@@ -259,9 +360,16 @@ class _ConflictHistoryPageState extends ConsumerState<_ConflictHistoryPage> {
   }
 
   @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return BackgroundScaffold(
+      constrainBody: false,
       appBar: AppBar(
         title: PageModule(child: Text(l10n.webdavConflictHistoryTitle)),
       ),
@@ -280,29 +388,35 @@ class _ConflictHistoryPageState extends ConsumerState<_ConflictHistoryPage> {
           if (rows.isEmpty) {
             return Center(child: Text(l10n.webdavConflictHistoryEmpty));
           }
-          return ListView.builder(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            itemCount: rows.length,
-            itemBuilder: (context, index) {
-              final row = rows[index];
-              final resolved = row['resolved_at'] != null;
-              final time = formatWebDavTime(
-                context,
-                DateTime.parse(row['created_at'] as String),
-              );
-              final status = resolved
-                  ? l10n.webdavConflictHistoryResolved
-                  : l10n.webdavConflictHistoryPending;
-              return PageModule(
-                child: ListTile(
-                  leading: Icon(
-                    resolved ? Icons.check_circle_outline : Icons.schedule,
-                  ),
-                  title: Text('${row['entity_type']} · ${row['entity_id']}'),
-                  subtitle: Text('$time · $status'),
-                ),
-              );
-            },
+          return WebDavScrollView(
+            controller: _scrollController,
+            slivers: [
+              SliverList.builder(
+                itemCount: rows.length,
+                itemBuilder: (context, index) {
+                  final row = rows[index];
+                  final resolved = row['resolved_at'] != null;
+                  final time = formatWebDavTime(
+                    context,
+                    DateTime.parse(row['created_at'] as String),
+                  );
+                  final status = resolved
+                      ? l10n.webdavConflictHistoryResolved
+                      : l10n.webdavConflictHistoryPending;
+                  return PageModule(
+                    child: ListTile(
+                      leading: Icon(
+                        resolved ? Icons.check_circle_outline : Icons.schedule,
+                      ),
+                      title: Text(
+                        '${row['entity_type']} · ${row['entity_id']}',
+                      ),
+                      subtitle: Text('$time · $status'),
+                    ),
+                  );
+                },
+              ),
+            ],
           );
         },
       ),

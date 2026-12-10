@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 class OrbitPageBody extends StatelessWidget {
   const OrbitPageBody({super.key, required this.child});
 
+  static const double maxWidth = 720;
+  static const double horizontalPadding = 16;
+
   final Widget child;
 
   @override
@@ -14,11 +17,11 @@ class OrbitPageBody extends StatelessWidget {
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
+        constraints: const BoxConstraints(maxWidth: maxWidth),
         child: SizedBox(
           width: double.infinity,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: horizontalPadding),
             child: CardTheme(
               data: cards.copyWith(
                 margin: EdgeInsets.only(top: margin.top, bottom: margin.bottom),

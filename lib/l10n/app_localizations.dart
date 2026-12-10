@@ -5641,6 +5641,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Merging…'**
   String get webdavConfirmingMerge;
+
+  /// No description provided for @webdavMergeAllLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep all local'**
+  String get webdavMergeAllLocal;
+
+  /// No description provided for @webdavMergeAllRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'Use cloud for all'**
+  String get webdavMergeAllRemote;
+
+  /// No description provided for @webdavMergeProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Resolved {resolved}/{total} conflicts'**
+  String webdavMergeProgress(int resolved, int total);
+
+  /// No description provided for @webdavConflictExpand.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Review 1 conflict} other{Review {count} conflicts}}'**
+  String webdavConflictExpand(int count);
+
+  /// No description provided for @webdavConflictCollapse.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide conflict details'**
+  String get webdavConflictCollapse;
+
+  /// No description provided for @webdavJianguoyunGuideAction.
+  ///
+  /// In en, this message translates to:
+  /// **'View Jianguoyun setup guide'**
+  String get webdavJianguoyunGuideAction;
+
+  /// No description provided for @webdavJianguoyunGuideTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Jianguoyun setup guide'**
+  String get webdavJianguoyunGuideTitle;
+
+  /// No description provided for @webdavJianguoyunGuideSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to Jianguoyun'**
+  String get webdavJianguoyunGuideSignIn;
+
+  /// No description provided for @webdavJianguoyunGuideSignInBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Open the Jianguoyun website and sign in. A free account can sync your phone and computer.'**
+  String get webdavJianguoyunGuideSignInBody;
+
+  /// No description provided for @webdavJianguoyunGuideSecurity.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Security Options'**
+  String get webdavJianguoyunGuideSecurity;
+
+  /// No description provided for @webdavJianguoyunGuideSecurityBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Select your account name in the upper-right corner, open Account Information, then select Security Options.'**
+  String get webdavJianguoyunGuideSecurityBody;
+
+  /// No description provided for @webdavJianguoyunGuidePassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate an app password'**
+  String get webdavJianguoyunGuidePassword;
+
+  /// No description provided for @webdavJianguoyunGuidePasswordBody.
+  ///
+  /// In en, this message translates to:
+  /// **'In Third-Party App Management, choose Add App Password. Name it Orbit, generate the password, and copy it. Keep your account sign-in password private.'**
+  String get webdavJianguoyunGuidePasswordBody;
+
+  /// No description provided for @webdavJianguoyunGuideConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Test and connect'**
+  String get webdavJianguoyunGuideConnect;
+
+  /// No description provided for @webdavJianguoyunGuideConnectBody.
+  ///
+  /// In en, this message translates to:
+  /// **'In Orbit, select Jianguoyun to fill in the server URL and /Orbit folder. Enter your registered email and paste the app password. Tap Test connection, then Connect and sync when the test succeeds.'**
+  String get webdavJianguoyunGuideConnectBody;
+
+  /// No description provided for @webdavJianguoyunGuideFaqTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Quick fixes'**
+  String get webdavJianguoyunGuideFaqTitle;
+
+  /// No description provided for @webdavJianguoyunGuideFaq.
+  ///
+  /// In en, this message translates to:
+  /// **'401 · Use the app password. 403 · Check write access and use /Orbit under the WebDAV root. 429 · Wait and try again.'**
+  String get webdavJianguoyunGuideFaq;
+
+  /// No description provided for @webdavJianguoyunGuideOpenSite.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Jianguoyun website'**
+  String get webdavJianguoyunGuideOpenSite;
+
+  /// No description provided for @webdavJianguoyunGuideOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the Jianguoyun website.'**
+  String get webdavJianguoyunGuideOpenFailed;
 }
 
 class _AppLocalizationsDelegate

@@ -3003,6 +3003,72 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get webdavConfirmingMerge => '正在合併…';
+
+  @override
+  String get webdavMergeAllLocal => '全部保留本機';
+
+  @override
+  String get webdavMergeAllRemote => '全部採用雲端';
+
+  @override
+  String webdavMergeProgress(int resolved, int total) {
+    return '已處理 $resolved/$total 項衝突';
+  }
+
+  @override
+  String webdavConflictExpand(int count) {
+    return '展開逐項檢視與微調（共 $count 項）';
+  }
+
+  @override
+  String get webdavConflictCollapse => '收合衝突明細';
+
+  @override
+  String get webdavJianguoyunGuideAction => '查看堅果雲設定教學';
+
+  @override
+  String get webdavJianguoyunGuideTitle => '堅果雲設定教學';
+
+  @override
+  String get webdavJianguoyunGuideSignIn => '登入堅果雲網頁版';
+
+  @override
+  String get webdavJianguoyunGuideSignInBody =>
+      '開啟堅果雲官網並登入帳號。免費方案即可在手機與電腦之間同步。';
+
+  @override
+  String get webdavJianguoyunGuideSecurity => '開啟安全選項';
+
+  @override
+  String get webdavJianguoyunGuideSecurityBody =>
+      '點選右上角的帳戶名稱，進入「帳戶資訊」，再切換至「安全選項」。';
+
+  @override
+  String get webdavJianguoyunGuidePassword => '產生應用程式密碼';
+
+  @override
+  String get webdavJianguoyunGuidePasswordBody =>
+      '在「第三方應用程式管理」中選擇「新增應用程式密碼」，名稱填寫 Orbit，再點選「產生密碼」並複製。請妥善保管帳號的登入密碼。';
+
+  @override
+  String get webdavJianguoyunGuideConnect => '填寫並連線';
+
+  @override
+  String get webdavJianguoyunGuideConnectBody =>
+      '在 Orbit 選擇「堅果雲」預設，網址與 /Orbit 資料夾會自動帶入。輸入堅果雲註冊信箱並貼上應用程式密碼。先點選「測試連線」，成功後點選「連線並同步」。';
+
+  @override
+  String get webdavJianguoyunGuideFaqTitle => '常見問題速查';
+
+  @override
+  String get webdavJianguoyunGuideFaq =>
+      '401 · 請填寫應用程式密碼。403 · 確認資料夾可寫入，並使用根目錄下的 /Orbit。429 · 要求過於頻繁，請稍後再試。';
+
+  @override
+  String get webdavJianguoyunGuideOpenSite => '開啟堅果雲官網';
+
+  @override
+  String get webdavJianguoyunGuideOpenFailed => '暫時無法開啟堅果雲官網。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -6003,6 +6069,71 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get webdavConfirmingMerge => '正在合并…';
+
+  @override
+  String get webdavMergeAllLocal => '全部保留本机';
+
+  @override
+  String get webdavMergeAllRemote => '全部采用云端';
+
+  @override
+  String webdavMergeProgress(int resolved, int total) {
+    return '已处理 $resolved/$total 项冲突';
+  }
+
+  @override
+  String webdavConflictExpand(int count) {
+    return '展开逐项查看与微调（共 $count 项）';
+  }
+
+  @override
+  String get webdavConflictCollapse => '收起冲突明细';
+
+  @override
+  String get webdavJianguoyunGuideAction => '查看坚果云配置教程';
+
+  @override
+  String get webdavJianguoyunGuideTitle => '坚果云配置教程';
+
+  @override
+  String get webdavJianguoyunGuideSignIn => '登录坚果云网页版';
+
+  @override
+  String get webdavJianguoyunGuideSignInBody => '打开坚果云官网并登录账号。免费版即可在手机与电脑之间同步。';
+
+  @override
+  String get webdavJianguoyunGuideSecurity => '打开安全选项';
+
+  @override
+  String get webdavJianguoyunGuideSecurityBody =>
+      '点击右上角账户名，进入「账户信息」，再切换到「安全选项」。';
+
+  @override
+  String get webdavJianguoyunGuidePassword => '生成应用密码';
+
+  @override
+  String get webdavJianguoyunGuidePasswordBody =>
+      '在「第三方应用管理」中选择「添加应用密码」，名称填写 Orbit，然后点击「生成密码」并复制。请妥善保管你的账号登录密码。';
+
+  @override
+  String get webdavJianguoyunGuideConnect => '填写并连接';
+
+  @override
+  String get webdavJianguoyunGuideConnectBody =>
+      '在 Orbit 选择「坚果云」预设，地址与 /Orbit 目录会自动填好。输入坚果云注册邮箱并粘贴应用密码。先点「测试连接」，成功后点「连接并同步」。';
+
+  @override
+  String get webdavJianguoyunGuideFaqTitle => '常见问题速查';
+
+  @override
+  String get webdavJianguoyunGuideFaq =>
+      '401 · 请填写应用密码。403 · 确认目录可写，并使用根目录下的 /Orbit。429 · 请求过频，请稍后再试。';
+
+  @override
+  String get webdavJianguoyunGuideOpenSite => '打开坚果云官网';
+
+  @override
+  String get webdavJianguoyunGuideOpenFailed => '暂时无法打开坚果云官网。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -9004,4 +9135,70 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get webdavConfirmingMerge => '正在合併…';
+
+  @override
+  String get webdavMergeAllLocal => '全部保留本機';
+
+  @override
+  String get webdavMergeAllRemote => '全部採用雲端';
+
+  @override
+  String webdavMergeProgress(int resolved, int total) {
+    return '已處理 $resolved/$total 項衝突';
+  }
+
+  @override
+  String webdavConflictExpand(int count) {
+    return '展開逐項檢視與微調（共 $count 項）';
+  }
+
+  @override
+  String get webdavConflictCollapse => '收合衝突明細';
+
+  @override
+  String get webdavJianguoyunGuideAction => '查看堅果雲設定教學';
+
+  @override
+  String get webdavJianguoyunGuideTitle => '堅果雲設定教學';
+
+  @override
+  String get webdavJianguoyunGuideSignIn => '登入堅果雲網頁版';
+
+  @override
+  String get webdavJianguoyunGuideSignInBody =>
+      '開啟堅果雲官網並登入帳號。免費方案即可在手機與電腦之間同步。';
+
+  @override
+  String get webdavJianguoyunGuideSecurity => '開啟安全選項';
+
+  @override
+  String get webdavJianguoyunGuideSecurityBody =>
+      '點選右上角的帳戶名稱，進入「帳戶資訊」，再切換至「安全選項」。';
+
+  @override
+  String get webdavJianguoyunGuidePassword => '產生應用程式密碼';
+
+  @override
+  String get webdavJianguoyunGuidePasswordBody =>
+      '在「第三方應用程式管理」中選擇「新增應用程式密碼」，名稱填寫 Orbit，再點選「產生密碼」並複製。請妥善保管帳號的登入密碼。';
+
+  @override
+  String get webdavJianguoyunGuideConnect => '填寫並連線';
+
+  @override
+  String get webdavJianguoyunGuideConnectBody =>
+      '在 Orbit 選擇「堅果雲」預設，網址與 /Orbit 資料夾會自動帶入。輸入堅果雲註冊信箱並貼上應用程式密碼。先點選「測試連線」，成功後點選「連線並同步」。';
+
+  @override
+  String get webdavJianguoyunGuideFaqTitle => '常見問題速查';
+
+  @override
+  String get webdavJianguoyunGuideFaq =>
+      '401 · 請填寫應用程式密碼。403 · 確認資料夾可寫入，並使用根目錄下的 /Orbit。429 · 要求過於頻繁，請稍後再試。';
+
+  @override
+  String get webdavJianguoyunGuideOpenSite => '開啟堅果雲官網';
+
+  @override
+  String get webdavJianguoyunGuideOpenFailed => '暫時無法開啟堅果雲官網。';
 }

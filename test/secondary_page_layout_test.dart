@@ -184,7 +184,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byType(OrbitPageBody), findsOneWidget);
+        if (page.page is AccountSyncPage) {
+          final viewport = find.byType(CustomScrollView);
+          expect(viewport, findsOneWidget);
+          expect(tester.getSize(viewport).width, width);
+          expect(
+            find.ancestor(of: viewport, matching: find.byType(Scrollbar)),
+            findsOneWidget,
+          );
+        } else {
+          expect(find.byType(OrbitPageBody), findsOneWidget);
+        }
         final surface = tester.getRect(page.surface());
         expect(surface.left, closeTo(inset, .01));
         expect(surface.right, closeTo(width - inset, .01));

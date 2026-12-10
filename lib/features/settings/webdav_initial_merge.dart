@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/features/settings/webdav_conflicts.dart';
@@ -35,6 +36,7 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
   Future<InitialSyncPreview>? _loaded;
   late Future<bool> _guestStatistics;
   bool _includeGuestStatistics = false;
+  bool? _detailsExpanded;
 
   @override
   void initState() {
@@ -49,6 +51,7 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
     if (!identical(oldWidget.preview, widget.preview)) {
       _choices.clear();
       _loaded = null;
+      _detailsExpanded = null;
     }
     _loadIfNeeded();
   }
@@ -71,22 +74,21 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final preview = widget.preview;
-    return SettingsGroup(
-      horizontalMargin: 0,
-      title: l10n.webdavMergeTitle,
-      children: [
-        if (preview != null)
-          _content(context, l10n, preview)
-        else
-          FutureBuilder<InitialSyncPreview>(
-            future: _loaded,
-            builder: (context, snapshot) {
-              if (snapshot.hasData) {
-                return _content(context, l10n, snapshot.requireData);
-              }
-              if (snapshot.hasError) {
-                return ListTile(
-                  title: Text(webDavErrorMessage(l10n, snapshot.error!)),
+    if (preview != null) return _content(l10n, preview);
+    return FutureBuilder<InitialSyncPreview>(
+      future: _loaded,
+      builder: (context, snapshot) {
+        if (snapshot.hasData) return _content(l10n, snapshot.requireData);
+        final error = snapshot.error;
+        return _header(
+          l10n,
+          error == null
+              ? const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              : ListTile(
+                  title: Text(webDavErrorMessage(l10n, error)),
                   trailing: IconButton(
                     tooltip: l10n.actionRetry,
                     icon: const Icon(Icons.refresh_rounded),
@@ -95,27 +97,45 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
                       _loadIfNeeded();
                     }),
                   ),
-                );
-              }
-              return const Padding(
-                padding: EdgeInsets.all(20),
-                child: Center(child: CircularProgressIndicator()),
-              );
-            },
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _header(AppLocalizations l10n, Widget child) => SliverToBoxAdapter(
+    child: SettingsGroup(
+      horizontalMargin: 0,
+      title: l10n.webdavMergeTitle,
+      children: [child],
+    ),
+  );
+
+  Widget _content(AppLocalizations l10n, InitialSyncPreview preview) {
+    final conflicts = preview.conflicts;
+    final complete = _choices.length == conflicts.length;
+    final expanded = _detailsExpanded ?? conflicts.length <= 5;
+    return SliverMainAxisGroup(
+      slivers: [
+        _header(l10n, _summary(l10n, preview, complete, expanded)),
+        if (conflicts.isNotEmpty && expanded)
+          SliverList.builder(
+            itemCount: conflicts.length,
+            itemBuilder: (context, index) =>
+                _conflictCard(l10n, conflicts[index]),
           ),
       ],
     );
   }
 
-  Widget _content(
-    BuildContext context,
+  Widget _summary(
     AppLocalizations l10n,
     InitialSyncPreview preview,
+    bool complete,
+    bool expanded,
   ) {
     final colors = Theme.of(context).colorScheme;
-    final complete = preview.conflicts.every(
-      (conflict) => _choices.containsKey(conflict.id),
-    );
+    final conflicts = preview.conflicts;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -131,7 +151,7 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
                   l10n.webdavMergeLocal(preview.localOnly.length),
                   l10n.webdavMergeRemote(preview.remoteOnly.length),
                   l10n.webdavMergeIdentical(preview.identical.length),
-                  l10n.webdavConflictCount(preview.conflicts.length),
+                  l10n.webdavConflictCount(conflicts.length),
                 ])
                   Chip(
                     label: Text(label),
@@ -144,6 +164,59 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
               ],
             ),
           ),
+          if (conflicts.isNotEmpty) ...[
+            PageModule(
+              child: Semantics(
+                liveRegion: true,
+                child: Row(
+                  children: [
+                    if (complete) ...[
+                      Icon(
+                        Icons.check_circle_outline,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Flexible(
+                      child: Text(
+                        l10n.webdavMergeProgress(
+                          _choices.length,
+                          conflicts.length,
+                        ),
+                        style: complete
+                            ? TextStyle(
+                                color: colors.primary,
+                                fontWeight: FontWeight.w600,
+                              )
+                            : null,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            PageModule(
+              child: AdaptiveActionPair(
+                first: OutlinedButton.icon(
+                  key: const Key('webdav-merge-all-local'),
+                  onPressed: widget.confirming
+                      ? null
+                      : () => _chooseAll(conflicts, true),
+                  icon: const Icon(Icons.devices_outlined),
+                  label: Text(l10n.webdavMergeAllLocal),
+                ),
+                second: FilledButton.tonalIcon(
+                  key: const Key('webdav-merge-all-remote'),
+                  onPressed: widget.confirming
+                      ? null
+                      : () => _chooseAll(conflicts, false),
+                  icon: const Icon(Icons.cloud_outlined),
+                  label: Text(l10n.webdavMergeAllRemote),
+                ),
+              ),
+            ),
+          ],
           FutureBuilder<bool>(
             future: _guestStatistics,
             builder: (context, snapshot) => snapshot.data == true
@@ -161,41 +234,6 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
                   )
                 : const SizedBox.shrink(),
           ),
-          for (final conflict in preview.conflicts)
-            PageModule(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Divider(height: 1),
-                  const SizedBox(height: 12),
-                  WebDavConflictDetails(conflict: conflict),
-                  RadioGroup<bool>(
-                    groupValue: _choices[conflict.id],
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() => _choices[conflict.id] = value);
-                      }
-                    },
-                    child: Column(
-                      children: [
-                        RadioListTile<bool>(
-                          contentPadding: EdgeInsets.zero,
-                          enabled: !widget.confirming,
-                          value: true,
-                          title: Text(l10n.webdavKeepLocal),
-                        ),
-                        RadioListTile<bool>(
-                          contentPadding: EdgeInsets.zero,
-                          enabled: !widget.confirming,
-                          value: false,
-                          title: Text(l10n.webdavUseRemote),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
           PageModule(
             child: FilledButton.icon(
               key: const Key('webdav-confirm-merge'),
@@ -220,8 +258,72 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
               ),
             ),
           ),
+          if (conflicts.isNotEmpty)
+            PageModule(
+              child: Semantics(
+                expanded: expanded,
+                child: TextButton.icon(
+                  key: const Key('webdav-merge-toggle-details'),
+                  onPressed: () => setState(() => _detailsExpanded = !expanded),
+                  icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+                  label: Text(
+                    expanded
+                        ? l10n.webdavConflictCollapse
+                        : l10n.webdavConflictExpand(conflicts.length),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
+
+  void _chooseAll(List<SyncConflict> conflicts, bool useLocal) => setState(() {
+    for (final conflict in conflicts) {
+      _choices[conflict.id] = useLocal;
+    }
+  });
+
+  Widget _conflictCard(AppLocalizations l10n, SyncConflict conflict) =>
+      PageModule(
+        child: Card(
+          key: ValueKey('webdav-merge-conflict-${conflict.id}'),
+          margin: const EdgeInsets.only(bottom: 8),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                WebDavConflictDetails(conflict: conflict),
+                RadioGroup<bool>(
+                  groupValue: _choices[conflict.id],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() => _choices[conflict.id] = value);
+                    }
+                  },
+                  child: Column(
+                    children: [
+                      RadioListTile<bool>(
+                        contentPadding: EdgeInsets.zero,
+                        enabled: !widget.confirming,
+                        value: true,
+                        title: Text(l10n.webdavKeepLocal),
+                      ),
+                      RadioListTile<bool>(
+                        contentPadding: EdgeInsets.zero,
+                        enabled: !widget.confirming,
+                        value: false,
+                        title: Text(l10n.webdavUseRemote),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
 }

@@ -180,15 +180,17 @@ class ScheduleSyncCoordinator {
     if (synchronizeAfter) await synchronize();
   }
 
-  Future<SyncStatus> synchronize() {
+  Future<SyncStatus> synchronize() => _startSynchronization();
+
+  Future<SyncStatus> _startSynchronization({bool batchConflicts = false}) {
     final existing = _running;
     if (existing != null) return existing;
-    final future = _synchronize();
+    final future = _synchronize(batchConflicts: batchConflicts);
     _running = future;
     return future.whenComplete(() => _running = null);
   }
 
-  Future<SyncStatus> _synchronize() async {
+  Future<SyncStatus> _synchronize({required bool batchConflicts}) async {
     final account = await _database.activeSyncAccount();
     if (account == null) {
       return const SyncStatus(phase: SyncPhase.disabled);
@@ -210,6 +212,14 @@ class ScheduleSyncCoordinator {
       var cursor = await _database.syncCursor(account.uid);
       var receivedPull = false;
       var hasMore = true;
+      const normalBatchSize = 100;
+      var batchSize = normalBatchSize;
+      if (batchConflicts && _backend is OptimizedSyncBackend) {
+        // WebDAV writes the whole document per exchange. Send all the queued
+        // decisions together, including settings changes captured above.
+        final queued = await _database.pendingSyncMutationCount();
+        if (queued > batchSize) batchSize = queued;
+      }
 
       Future<void> applyPull(SyncPullResult pulled) async {
         final conflicts = {
@@ -268,7 +278,7 @@ class ScheduleSyncCoordinator {
 
       while (true) {
         final pending = await _database.pendingSyncMutations(
-          limit: 100,
+          limit: batchSize,
           entityTypes: _scope == null
               ? null
               : [
@@ -288,6 +298,7 @@ class ScheduleSyncCoordinator {
         );
         if (pending.isEmpty) break;
         await pushBatch(pending);
+        batchSize = normalBatchSize;
       }
       if (!receivedPull) hasMore = true;
       while (hasMore) {
@@ -392,15 +403,36 @@ class ScheduleSyncCoordinator {
   }
 
   Future<void> resolveConflict(SyncConflict conflict, bool useLocal) async {
-    await _database.resolveSyncConflict(conflict, useLocal: useLocal);
-    if (!useLocal) {
-      final accountUid = (await _database.activeSyncAccount())?.uid;
-      final coursesChanged = await _applyRemote(
-        conflict.remote,
-        accountUid: accountUid,
-      );
-      if (coursesChanged) await _onCoursesChanged();
-    }
+    await _resolveConflictDecisions([conflict], useLocal);
+  }
+
+  Future<SyncStatus> resolveAllConflicts(
+    List<SyncConflict> conflicts,
+    bool useLocal,
+  ) async {
+    final resolved = await _resolveConflictDecisions(conflicts, useLocal);
+    if (resolved == 0) return status();
+    return resolved > 1
+        ? _startSynchronization(batchConflicts: true)
+        : synchronize();
+  }
+
+  Future<int> _resolveConflictDecisions(
+    List<SyncConflict> conflicts,
+    bool useLocal,
+  ) async {
+    await _running;
+    final uid = (await _database.activeSyncAccount())?.uid;
+    if (uid == null) throw const AccountSyncException('invalid_account');
+    final resolved = await _database.resolveSyncConflicts(
+      conflicts,
+      useLocal: useLocal,
+      accountUid: uid,
+      saveRemotePreferences: (entities) =>
+          _saveRemotePreferences(entities, accountUid: uid),
+    );
+    if (!useLocal && resolved > 0) await _onCoursesChanged();
+    return resolved;
   }
 
   Future<List<SyncEntity>> _localEntities({
@@ -475,56 +507,81 @@ class ScheduleSyncCoordinator {
     String? accountUid,
     bool restored = false,
   }) async {
-    if (entity.type == SyncEntityType.settingGroup) {
-      if (_settings != null && !entity.deleted) {
-        var incoming = entity;
-        if (entity.id == 'strong') {
-          final audio = await SettingsSyncCodec.restoreAudio(entity.payload);
-          if (audio.fallback) {
-            await _settings.saveLocalJson('sync_sound_reselect', {
-              'required': true,
-            });
-          }
-          incoming = SyncEntity(
-            type: entity.type,
-            id: entity.id,
-            revision: entity.revision,
-            payload: audio.payload,
-          );
-        }
-        final value = SettingsSyncCodec.merge(
-          await _settings.exportPortableSettings(),
-          incoming,
+    final uid =
+        accountUid ??
+        (entity.type == SyncEntityType.settingGroup
+            ? (await _database.activeSyncAccount())?.uid
+            : null);
+    await _saveRemotePreferences([entity], accountUid: uid);
+    await _database.applyRemoteEntities(
+      [entity],
+      accountUid: accountUid,
+      restored: restored,
+    );
+    return !_isImportConfiguration(entity.type);
+  }
+
+  static bool _isImportConfiguration(SyncEntityType type) => switch (type) {
+    SyncEntityType.importTemplate ||
+    SyncEntityType.semesterPlan ||
+    SyncEntityType.periodTimePlan => true,
+    _ => false,
+  };
+
+  // Imports and portable settings live outside the sync database. Keep their
+  // persistence separate from writing entity revisions and conflict history.
+  Future<void> _saveRemotePreferences(
+    List<SyncEntity> entities, {
+    required String? accountUid,
+  }) async {
+    ImportConfiguration? next;
+    for (final entity in entities) {
+      if (entity.type == SyncEntityType.settingGroup) {
+        await _saveRemoteSettingGroup(entity, accountUid);
+      } else if (_isImportConfiguration(entity.type)) {
+        next = _changeImportConfiguration(
+          next ?? await _loadConfiguration(),
+          entity,
         );
-        await _settings.importPortableSettings(value);
-        final uid = accountUid ?? (await _database.activeSyncAccount())?.uid;
-        if (uid != null) {
-          final hashes = await _settings.loadLocalJson('sync_settings_$uid');
-          hashes[entity.id] = canonicalSyncPayload(
-            SettingsSyncCodec.groups(value)[entity.id] ?? {},
-          );
-          await _settings.saveLocalJson('sync_settings_$uid', hashes);
-        }
       }
-      await _database.applyRemoteEntities(
-        [entity],
-        accountUid: accountUid,
-        restored: restored,
-      );
-      return true;
     }
-    if (entity.type == SyncEntityType.statistic ||
-        entity.type == SyncEntityType.courseSession ||
-        entity.type == SyncEntityType.deadline) {
-      await _database.applyRemoteEntities(
-        [entity],
-        accountUid: accountUid,
-        restored: restored,
+    if (next != null) await _saveConfiguration(next);
+  }
+
+  Future<void> _saveRemoteSettingGroup(SyncEntity entity, String? uid) async {
+    final settings = _settings;
+    if (settings == null || entity.deleted) return;
+    var incoming = entity;
+    if (entity.id == 'strong') {
+      final audio = await SettingsSyncCodec.restoreAudio(entity.payload);
+      if (audio.fallback) {
+        await settings.saveLocalJson('sync_sound_reselect', {'required': true});
+      }
+      incoming = SyncEntity(
+        type: entity.type,
+        id: entity.id,
+        revision: entity.revision,
+        payload: audio.payload,
       );
-      return true;
     }
-    final current = await _loadConfiguration();
-    ImportConfiguration next;
+    final value = SettingsSyncCodec.merge(
+      await settings.exportPortableSettings(),
+      incoming,
+    );
+    await settings.importPortableSettings(value);
+    if (uid != null) {
+      final hashes = await settings.loadLocalJson('sync_settings_$uid');
+      hashes[entity.id] = canonicalSyncPayload(
+        SettingsSyncCodec.groups(value)[entity.id] ?? {},
+      );
+      await settings.saveLocalJson('sync_settings_$uid', hashes);
+    }
+  }
+
+  ImportConfiguration _changeImportConfiguration(
+    ImportConfiguration current,
+    SyncEntity entity,
+  ) {
     switch (entity.type) {
       case SyncEntityType.importTemplate:
         final values = [...current.templates]
@@ -532,32 +589,25 @@ class ScheduleSyncCoordinator {
         if (!entity.deleted) {
           values.add(ScheduleImportTemplate.fromJson(entity.payload));
         }
-        next = current.copy(templates: values);
+        return current.copy(templates: values);
       case SyncEntityType.semesterPlan:
         final values = [...current.semesters]
           ..removeWhere((value) => value.id == entity.id);
         if (!entity.deleted) values.add(SemesterPlan.fromJson(entity.payload));
-        next = current.copy(semesters: values);
+        return current.copy(semesters: values);
       case SyncEntityType.periodTimePlan:
         final values = [...current.periodTimes]
           ..removeWhere((value) => value.id == entity.id);
         if (!entity.deleted) {
           values.add(PeriodTimePlan.fromJson(entity.payload));
         }
-        next = current.copy(periodTimes: values);
+        return current.copy(periodTimes: values);
       case SyncEntityType.statistic:
       case SyncEntityType.courseSession:
       case SyncEntityType.deadline:
       case SyncEntityType.settingGroup:
-        throw StateError('Handled above');
+        throw ArgumentError.value(entity.type, 'type');
     }
-    await _saveConfiguration(next);
-    await _database.applyRemoteEntities(
-      [entity],
-      accountUid: accountUid,
-      restored: restored,
-    );
-    return false;
   }
 
   Future<void> captureSettingsChanges(String uid) async {

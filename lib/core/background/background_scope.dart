@@ -350,9 +350,15 @@ class BackgroundAppBar extends StatelessWidget implements PreferredSizeWidget {
 /// Full routes use the same real app-bar/body boundaries as the main pages.
 /// Popups deliberately keep their existing Material surfaces.
 class BackgroundScaffold extends StatelessWidget {
-  const BackgroundScaffold({super.key, this.appBar, this.body});
+  const BackgroundScaffold({
+    super.key,
+    this.appBar,
+    this.body,
+    this.constrainBody = true,
+  });
   final PreferredSizeWidget? appBar;
   final Widget? body;
+  final bool constrainBody;
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: appBar == null ? null : BackgroundAppBar(child: appBar!),
@@ -360,7 +366,7 @@ class BackgroundScaffold extends StatelessWidget {
         ? null
         : BackgroundRegion(
             region: BackgroundRegionId.content,
-            child: OrbitPageBody(child: body!),
+            child: constrainBody ? OrbitPageBody(child: body!) : body!,
           ),
   );
 }

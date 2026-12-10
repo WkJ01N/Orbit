@@ -3,6 +3,7 @@ import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/widgets/adaptive_action_pair.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
+import 'package:orbit/features/settings/webdav_jianguoyun_guide.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/services/account_sync_service.dart';
@@ -84,6 +85,11 @@ class _WebDavConnectionFormState extends State<WebDavConnectionForm> {
       _allowHttp = false;
       _clearResult();
     });
+  }
+
+  Future<void> _showJianguoyunGuide() {
+    FocusScope.of(context).unfocus();
+    return showWebDavJianguoyunGuide(context);
   }
 
   String? _savedPassword(WebDavConfig config) {
@@ -169,14 +175,23 @@ class _WebDavConnectionFormState extends State<WebDavConnectionForm> {
                 Wrap(
                   spacing: 8,
                   runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    for (final preset in WebDavPreset.values)
+                    for (final preset in WebDavPreset.values) ...[
                       ChoiceChip(
                         key: ValueKey('webdav-preset-${preset.name}'),
                         label: Text(_presetName(l10n, preset)),
                         selected: _preset == preset,
                         onSelected: _busy ? null : (_) => _selectPreset(preset),
                       ),
+                      if (preset == WebDavPreset.jianguoyun)
+                        IconButton(
+                          key: const Key('webdav-jianguoyun-guide-shortcut'),
+                          tooltip: l10n.webdavJianguoyunGuideAction,
+                          onPressed: _showJianguoyunGuide,
+                          icon: const Icon(Icons.help_outline_rounded),
+                        ),
+                    ],
                   ],
                 ),
                 TextField(
@@ -258,8 +273,17 @@ class _WebDavConnectionFormState extends State<WebDavConnectionForm> {
                   ),
                   onChanged: (_) => setState(_clearResult),
                 ),
-                if (_preset == WebDavPreset.jianguoyun)
+                if (_preset == WebDavPreset.jianguoyun) ...[
                   _FormBanner(message: l10n.webdavJianguoyunHint),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton(
+                      key: const Key('webdav-jianguoyun-guide'),
+                      onPressed: _showJianguoyunGuide,
+                      child: Text(l10n.webdavJianguoyunGuideAction),
+                    ),
+                  ),
+                ],
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
