@@ -903,20 +903,6 @@ class _CompletedDeadlines extends StatelessWidget {
   }
 }
 
-final _deadlineCoursesProvider = Provider<Map<String, CourseSession>>((ref) {
-  final sessions = ref.watch(sessionsProvider).valueOrNull ?? const [];
-  final courses = <String, CourseSession>{};
-  for (final session in sessions) {
-    if (session.isExam || session.deletedAt != null) continue;
-    final key = deadlineCourseKey(session);
-    final previous = courses[key];
-    if (previous == null || session.startAt.isAfter(previous.startAt)) {
-      courses[key] = session;
-    }
-  }
-  return courses;
-});
-
 Color _courseAccent(
   BuildContext context,
   WidgetRef ref,
@@ -960,11 +946,21 @@ class _UpcomingDeadlineCard extends ConsumerWidget {
     final key = deadline.courseKey;
     final course = key == null
         ? null
-        : ref.watch(_deadlineCoursesProvider)[key];
+        : ref.watch(deadlineCoursesProvider.select((courses) => courses[key]));
+    final iconId = course == null
+        ? null
+        : ref.watch(
+            courseIconOverridesProvider.select(
+              (icons) => icons[courseColorKey(course)],
+            ),
+          );
     final card = DeadlineCard(
       deadline: deadline,
       now: now,
       courseAccent: course == null ? null : _courseAccent(context, ref, course),
+      courseIcon: isKnownCourseIconId(iconId)
+          ? courseIconDataForId(iconId)
+          : null,
       completionLocked: motion != null,
       completionPreview: motion?.showsCheckPreview == true
           ? !deadline.completed

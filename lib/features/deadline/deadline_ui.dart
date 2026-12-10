@@ -18,10 +18,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/course_icon_catalog.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/deadline_text.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/services/course_color_utils.dart';
 import 'package:uuid/uuid.dart';
 import 'package:orbit/features/archive/archive_actions.dart';
 import 'package:orbit/models/orbit_feature_text.dart';
@@ -107,10 +109,15 @@ class DeadlineListTile extends StatelessWidget {
 }
 
 class _DeadlineMetadata extends StatelessWidget {
-  const _DeadlineMetadata({required this.deadline, this.status});
+  const _DeadlineMetadata({
+    required this.deadline,
+    this.status,
+    this.courseIcon,
+  });
 
   final Deadline deadline;
   final String? status;
+  final IconData? courseIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -124,7 +131,11 @@ class _DeadlineMetadata extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           if (deadline.subject.trim().isNotEmpty)
-            _attribute(Icons.school_outlined, deadline.subject, foreground),
+            _attribute(
+              courseIcon ?? Icons.school_outlined,
+              deadline.subject,
+              foreground,
+            ),
           _attribute(
             Icons.schedule_outlined,
             _dateTime(context, deadline.dueAt),
@@ -151,12 +162,27 @@ class _DeadlineMetadata extends StatelessWidget {
 String deadlineCourseKey(CourseSession session) =>
     '${session.semester}|${session.courseCode}|${session.courseName}';
 
+final deadlineCoursesProvider = Provider<Map<String, CourseSession>>((ref) {
+  final sessions = ref.watch(sessionsProvider).valueOrNull ?? const [];
+  final courses = <String, CourseSession>{};
+  for (final session in sessions) {
+    if (session.isExam || session.deletedAt != null) continue;
+    final key = deadlineCourseKey(session);
+    final previous = courses[key];
+    if (previous == null || session.startAt.isAfter(previous.startAt)) {
+      courses[key] = session;
+    }
+  }
+  return courses;
+});
+
 class DeadlineCard extends ConsumerStatefulWidget {
   const DeadlineCard({
     super.key,
     required this.deadline,
     required this.now,
     this.courseAccent,
+    this.courseIcon,
     this.onCompletionStarted,
     this.completionPreview,
     this.completionLocked = false,
@@ -165,6 +191,7 @@ class DeadlineCard extends ConsumerStatefulWidget {
   final Deadline deadline;
   final DateTime now;
   final Color? courseAccent;
+  final IconData? courseIcon;
   final ValueChanged<Future<Deadline?>>? onCompletionStarted;
   final bool? completionPreview;
   final bool completionLocked;
@@ -330,7 +357,10 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
                     child: title,
                   ),
                 const SizedBox(height: 4),
-                _DeadlineMetadata(deadline: deadline),
+                _DeadlineMetadata(
+                  deadline: deadline,
+                  courseIcon: widget.courseIcon,
+                ),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
@@ -1392,6 +1422,20 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
   @override
   Widget build(BuildContext context) {
     final deadline = widget.deadline;
+    final courseKey = deadline.courseKey;
+    final course = courseKey == null
+        ? null
+        : ref.watch(
+            deadlineCoursesProvider.select((courses) => courses[courseKey]),
+          );
+    final iconId = course == null
+        ? null
+        : ref.watch(
+            courseIconOverridesProvider.select(
+              (icons) => icons[courseColorKey(course)],
+            ),
+          );
+    final courseIcon = courseIconDataForId(iconId);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final text = DeadlineText.of(context);
@@ -1466,7 +1510,7 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
               color: colors.surfaceContainerHigh,
               children: [
                 OrbitDetailRow(
-                  icon: Icons.school_outlined,
+                  icon: courseIcon,
                   label: text.subject,
                   child: Text(deadline.subject),
                 ),

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/widgets/orbit_detail_card.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
@@ -509,4 +510,51 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'linked deadlines follow the course icon in the card and details',
+    (tester) async {
+      await _pumpUpcoming(
+        tester,
+        _Database([
+          _deadline('linked', const Duration(hours: 4), linked: true),
+          _deadline('unlinked', const Duration(hours: 5)),
+        ]),
+      );
+      final linked = find.byKey(const Key('deadline-linked'));
+      final unlinked = find.byKey(const Key('deadline-unlinked'));
+      Finder iconIn(Finder parent, IconData icon) =>
+          find.descendant(of: parent, matching: find.byIcon(icon));
+
+      expect(iconIn(linked, Icons.school_outlined), findsOneWidget);
+      expect(iconIn(unlinked, Icons.school_outlined), findsOneWidget);
+
+      final container = ProviderScope.containerOf(tester.element(linked));
+      final appearance = container.read(courseIconOverridesProvider.notifier);
+      final courseKey = courseColorKey(_course);
+      await appearance.setIcon(courseKey, 'code');
+      await tester.pumpAndSettle();
+
+      expect(iconIn(linked, Icons.code), findsOneWidget);
+      expect(iconIn(linked, Icons.school_outlined), findsNothing);
+      expect(iconIn(unlinked, Icons.school_outlined), findsOneWidget);
+      expect(iconIn(unlinked, Icons.code), findsNothing);
+
+      await tester.tap(find.text('Worksheet linked'));
+      await tester.pumpAndSettle();
+      final details = find.byType(OrbitDetailCard);
+      expect(iconIn(details, Icons.code), findsOneWidget);
+      expect(iconIn(details, Icons.school_outlined), findsNothing);
+
+      await appearance.clearIcon(courseKey);
+      await tester.pumpAndSettle();
+      expect(iconIn(details, Icons.school_outlined), findsOneWidget);
+      expect(iconIn(details, Icons.code), findsNothing);
+
+      Navigator.of(tester.element(details)).pop();
+      await tester.pumpAndSettle();
+      expect(iconIn(linked, Icons.school_outlined), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
