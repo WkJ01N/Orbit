@@ -2,7 +2,7 @@
 
 跨平台大学课表与提醒应用，支持 **Windows** 与 **Android**，本地优先并支持可选云端多端同步。
 
-**当前版本：`v1.7.0 (build 36)`** · [GitHub Releases](https://github.com/WkJ01N/Orbit/releases/latest) · [发布说明](docs/releases/v1.7.0.md) · [更新日志](CHANGELOG.md) · [GPL-3.0 协议](LICENSE.md)
+**当前版本：`v1.7.0 (build 36)`**  [GitHub Releases](https://github.com/WkJ01N/Orbit/releases/latest)  [发布说明](docs/releases/v1.7.0.md)  [更新日志](CHANGELOG.md)  [GPL-3.0 协议](LICENSE.md)
 
 ---
 
