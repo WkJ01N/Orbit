@@ -252,6 +252,7 @@ class _GridBatchDeleteFormState extends ConsumerState<_GridBatchDeleteForm> {
                   : _sessions == null
                   ? const Center(child: CircularProgressIndicator())
                   : ListView(
+                      primary: false,
                       children: [
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,

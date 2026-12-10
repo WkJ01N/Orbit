@@ -18,6 +18,7 @@ import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/empty_state.dart';
 import 'package:orbit/core/widgets/error_state.dart';
+import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
 import 'package:orbit/core/widgets/section_header.dart';
 import 'package:orbit/core/widgets/skeleton_box.dart';
 import 'package:orbit/features/search/session_search_page.dart';
@@ -253,7 +254,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
         return RefreshIndicator(
           onRefresh: _pullRefresh,
           child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
+            physics: OrbitScrollBehavior.refreshPhysics(context),
             slivers: const [
               SliverFillRemaining(hasScrollBody: false, child: _EmptyState()),
             ],
@@ -1212,12 +1213,6 @@ class _SessionCard extends ConsumerWidget {
             context: context,
             ref: ref,
             session: session,
-          ),
-          onSecondaryTapDown: (details) => SessionActionMenu.show(
-            context: context,
-            ref: ref,
-            session: session,
-            position: details.globalPosition,
           ),
           splashFactory: MediaQuery.disableAnimationsOf(context)
               ? NoSplash.splashFactory

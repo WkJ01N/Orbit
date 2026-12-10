@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/services/handedness_estimator.dart';
 import 'package:orbit/services/hand_motion_service.dart';
@@ -402,7 +403,7 @@ class _UpcomingScrollToTopState extends State<UpcomingScrollToTop>
                   key: const Key('upcoming-scroll-view'),
                   physics: widget.onRefresh == null
                       ? null
-                      : const AlwaysScrollableScrollPhysics(),
+                      : OrbitScrollBehavior.refreshPhysics(context),
                   controller: _scrollController,
                   slivers: [
                     widget.sliver,

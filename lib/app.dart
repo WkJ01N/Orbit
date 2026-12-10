@@ -18,10 +18,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/desktop/desktop_shell.dart';
+import 'package:orbit/core/desktop/desktop_right_click_back.dart';
 import 'package:orbit/core/motion/launch_motion.dart';
 import 'package:orbit/core/routing/app_shell.dart';
+import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/routing/notification_listener.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/features/grid/grid_selection.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
@@ -65,6 +68,15 @@ class OrbitApp extends ConsumerWidget {
 
     PageTransitionStyle routeStyle() =>
         ref.read(launchSettingsProvider).pageTransitionStyle;
+
+    void cancelSelectionOnRootBack() {
+      final navigatorContext = _navigatorKey.currentContext;
+      if (navigatorContext != null &&
+          ref.read(appNavIndexProvider) == AppTab.grid.index &&
+          ref.read(gridSelectionProvider).active) {
+        unawaited(cancelGridSelection(navigatorContext, ref));
+      }
+    }
 
     final transitions = PageTransitionsTheme(
       builders: {
@@ -116,7 +128,11 @@ class OrbitApp extends ConsumerWidget {
                               navigatorKey: _navigatorKey,
                               child: TypographyWarningHost(
                                 navigatorKey: _navigatorKey,
-                                child: child!,
+                                child: DesktopRightClickBackHost(
+                                  navigatorKey: _navigatorKey,
+                                  onRootBack: cancelSelectionOnRootBack,
+                                  child: child!,
+                                ),
                               ),
                             ),
                           ),

@@ -109,10 +109,11 @@ class GridSessionChip extends ConsumerWidget {
         ],
       ),
     );
+    final hasSecondaryMenu = !selectionActive && !previewOnly;
     final card = GestureDetector(
-      onSecondaryTapDown: selectionActive
-          ? null
-          : (details) => onMenu(details.globalPosition),
+      onSecondaryTapUp: hasSecondaryMenu
+          ? (details) => onMenu(details.globalPosition)
+          : null,
       child: Material(
         color: BackgroundPageScope.surface(context, surface),
         shape: RoundedRectangleBorder(
@@ -148,14 +149,17 @@ class GridSessionChip extends ConsumerWidget {
           '${session.displayName}, $time, ${session.room}, $teachers'
           '${strong ? ', ${WakeText.of(context).strong}' : ''}'
           '${selectionActive && selected ? ', ${GridActionText.of(context).selectedHint}' : ''}',
-      child: previewOnly
-          ? card
-          : CourseQuickActionGesture(
-              session: session,
-              enabled: !selectionActive,
-              onFallback: () => onMenu(null),
-              child: card,
-            ),
+      child: DesktopSecondaryClickOptOut(
+        enabled: hasSecondaryMenu,
+        child: previewOnly
+            ? card
+            : CourseQuickActionGesture(
+                session: session,
+                enabled: !selectionActive,
+                onFallback: () => onMenu(null),
+                child: card,
+              ),
+      ),
     );
   }
 }

@@ -50,6 +50,7 @@ Future<void> showDeadlinesForDay(
     left: false,
     right: false,
     child: ListView(
+      primary: false,
       shrinkWrap: true,
       padding: EdgeInsets.zero,
       children: [

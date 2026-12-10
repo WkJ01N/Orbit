@@ -439,10 +439,41 @@ void main() {
     expect(otherScroll.position.maxScrollExtent, 0);
     expect(
       otherScroll.position.physics.shouldAcceptUserOffset(otherScroll.position),
-      isTrue,
+      isFalse,
     );
     expect(find.byType(StretchingOverscrollIndicator), findsNothing);
   });
+
+  testWidgets(
+    'short Android primary lists stay still during drags and flings',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          scrollBehavior: const OrbitScrollBehavior(),
+          home: Scaffold(
+            body: ListView(
+              children: const [ListTile(title: Text('Short list'))],
+            ),
+          ),
+        ),
+      );
+      final list = find.byType(ListView);
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      expect(position.maxScrollExtent, 0);
+
+      final gesture = await tester.startGesture(tester.getCenter(list));
+      await gesture.moveBy(const Offset(0, 120));
+      await tester.pump();
+      expect(position.pixels, 0);
+      await gesture.up();
+      await tester.fling(list, const Offset(0, -160), 1500);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(position.pixels, 0);
+    },
+  );
 
   testWidgets('the Windows app keeps clamped scrolling and a scrollbar', (
     tester,

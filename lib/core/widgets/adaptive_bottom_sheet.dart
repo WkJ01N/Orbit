@@ -96,27 +96,132 @@ Future<T?> showAdaptiveBottomSheet<T>({
     sheetAnimationStyle: reduceMotion
         ? AnimationStyle.noAnimation
         : _sheetMotion,
-    builder: (context) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: MediaQuery.removeViewInsets(
-        context: context,
-        removeBottom: true,
-        child: SafeArea(
-          top: false,
-          left: false,
-          right: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (showHandle) const OrbitBottomSheetHandle(),
-              Flexible(child: Builder(builder: builder)),
-            ],
+    builder: (context) => _SheetScrollScope(
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: MediaQuery.removeViewInsets(
+          context: context,
+          removeBottom: true,
+          child: SafeArea(
+            top: false,
+            left: false,
+            right: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (showHandle) const OrbitBottomSheetHandle(),
+                Flexible(child: Builder(builder: builder)),
+              ],
+            ),
           ),
         ),
       ),
     ),
   );
+}
+
+class _SheetScrollScope extends StatefulWidget {
+  const _SheetScrollScope({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_SheetScrollScope> createState() => _SheetScrollScopeState();
+}
+
+class _SheetScrollScopeState extends State<_SheetScrollScope> {
+  BottomSheet? _draggedSheet;
+  bool _canPullSheet = false;
+
+  @override
+  Widget build(BuildContext context) => ScrollConfiguration(
+    behavior: ScrollConfiguration.of(
+      context,
+    ).copyWith(physics: const ClampingScrollPhysics(), overscroll: false),
+    child: NotificationListener<ScrollNotification>(
+      onNotification: _handleScroll,
+      child: widget.child,
+    ),
+  );
+
+  bool _handleScroll(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axisDirection != AxisDirection.down) {
+      return false;
+    }
+    switch (notification) {
+      case ScrollStartNotification(
+        :final metrics,
+        dragDetails: DragStartDetails(),
+      ):
+        _canPullSheet = metrics.pixels <= metrics.minScrollExtent;
+      case OverscrollNotification(
+            overscroll: final delta,
+            dragDetails: final details?,
+          )
+          when _canPullSheet && delta < 0:
+        _moveSheet(delta, details);
+      case ScrollUpdateNotification(dragDetails: final details?):
+        _canPullSheet = false;
+        _finishDrag(
+          DragEndDetails(globalPosition: details.globalPosition),
+          allowClosing: false,
+        );
+      case ScrollEndNotification(:final dragDetails):
+        _canPullSheet = false;
+        _finishDrag(
+          dragDetails ?? DragEndDetails(),
+          allowClosing: dragDetails != null,
+        );
+    }
+    return false;
+  }
+
+  void _moveSheet(double delta, DragUpdateDetails details) {
+    final sheet =
+        _draggedSheet ?? context.findAncestorWidgetOfExactType<BottomSheet>();
+    final animation = sheet?.animationController;
+    final height = context.size?.height ?? 0;
+    if (sheet == null ||
+        animation == null ||
+        height <= 0 ||
+        animation.status == AnimationStatus.reverse) {
+      return;
+    }
+    // A long scroll view wins the drag. Pass its clamped top-edge movement
+    // to the sheet's own animation once the scroll view cannot move further.
+    if (_draggedSheet == null) {
+      _draggedSheet = sheet;
+      sheet.onDragStart?.call(
+        DragStartDetails(globalPosition: details.globalPosition),
+      );
+    }
+    animation.value += delta / height;
+  }
+
+  void _finishDrag(DragEndDetails details, {required bool allowClosing}) {
+    final sheet = _draggedSheet;
+    _draggedSheet = null;
+    final animation = sheet?.animationController;
+    if (sheet == null ||
+        animation == null ||
+        animation.status == AnimationStatus.reverse) {
+      return;
+    }
+
+    // Match Flutter's direct sheet drag: a quick flick or halfway pull closes.
+    final velocity = details.velocity.pixelsPerSecond.dy;
+    final closing = allowClosing && (velocity > 700 || animation.value < .5);
+    sheet.onDragEnd?.call(details, isClosing: closing);
+    if (closing) {
+      sheet.onClosing();
+    } else {
+      animation.forward();
+    }
+  }
 }
 
 // showGeneralDialog uses RawDialogRoute but shares one duration in both

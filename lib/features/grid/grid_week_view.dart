@@ -16,6 +16,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:orbit/core/background/background_scope.dart';
+import 'package:orbit/core/desktop/desktop_right_click_back.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

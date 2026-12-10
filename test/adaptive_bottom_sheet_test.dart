@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
+import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
 import 'package:orbit/features/session/semester_field.dart';
 import 'package:orbit/features/session/session_edit_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -17,6 +18,7 @@ Future<void> _openPanel(
   required double width,
   bool disableAnimations = false,
   double panelHeight = 240,
+  WidgetBuilder? panelBuilder,
   ValueChanged<int?>? onResult,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -25,6 +27,8 @@ Future<void> _openPanel(
   addTearDown(tester.view.resetPhysicalSize);
   await tester.pumpWidget(
     MaterialApp(
+      theme: ThemeData(platform: TargetPlatform.android),
+      scrollBehavior: const OrbitScrollBehavior(),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(
           context,
@@ -39,18 +43,20 @@ Future<void> _openPanel(
               final result = await showAdaptiveBottomSheet<int>(
                 context: context,
                 isScrollControlled: true,
-                builder: (context) => SizedBox(
-                  key: _panel,
-                  width: 520,
-                  height: panelHeight,
-                  child: Center(
-                    child: TextButton(
-                      key: _close,
-                      onPressed: () => Navigator.pop(context, 42),
-                      child: const Text('Close'),
+                builder:
+                    panelBuilder ??
+                    (context) => SizedBox(
+                      key: _panel,
+                      width: 520,
+                      height: panelHeight,
+                      child: Center(
+                        child: TextButton(
+                          key: _close,
+                          onPressed: () => Navigator.pop(context, 42),
+                          child: const Text('Close'),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
               );
               onResult?.call(result);
             },
@@ -118,6 +124,89 @@ void main() {
     await tester.pumpAndSettle();
     expect(panel, findsNothing);
   });
+
+  for (final list in [false, true]) {
+    testWidgets(
+      'short Android ${list ? 'list' : 'scroll view'} lets the sheet drag close',
+      (tester) async {
+        const content = SizedBox(
+          height: 240,
+          child: Center(child: Text('Short content')),
+        );
+        await _openPanel(
+          tester,
+          width: 320,
+          panelBuilder: (_) => list
+              ? ListView(
+                  key: _panel,
+                  primary: false,
+                  shrinkWrap: true,
+                  children: const [content],
+                )
+              : const SingleChildScrollView(key: _panel, child: content),
+        );
+        await tester.pumpAndSettle();
+
+        final panel = find.byKey(_panel);
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        expect(position.maxScrollExtent, 0);
+        expect(position.physics, isA<ClampingScrollPhysics>());
+        expect(position.physics.shouldAcceptUserOffset(position), isFalse);
+        expect(find.byType(StretchingOverscrollIndicator), findsNothing);
+
+        await tester.drag(panel, const Offset(0, 180));
+        await tester.pumpAndSettle();
+        expect(panel, findsNothing);
+      },
+    );
+  }
+
+  testWidgets(
+    'long Android sheet scrolls, then follows a drag from its top edge',
+    (tester) async {
+      await _openPanel(
+        tester,
+        width: 320,
+        panelBuilder: (_) => const SingleChildScrollView(
+          key: _panel,
+          child: SizedBox(height: 1400, child: Text('Long content')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final panel = find.byKey(_panel);
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      final top = tester.getTopLeft(panel).dy;
+      expect(position.maxScrollExtent, greaterThan(0));
+
+      await tester.drag(panel, const Offset(0, -220));
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(0));
+      expect(tester.getTopLeft(panel).dy, top);
+
+      await tester.drag(panel, const Offset(0, 240));
+      await tester.pumpAndSettle();
+      expect(position.pixels, 0);
+      expect(tester.getTopLeft(panel).dy, top);
+
+      final gesture = await tester.startGesture(tester.getCenter(panel));
+      await gesture.moveBy(const Offset(0, 30));
+      await tester.pump();
+      final before = tester.getTopLeft(panel).dy;
+      await gesture.moveBy(const Offset(0, 70));
+      await tester.pump();
+      expect(position.pixels, 0);
+      expect(tester.getTopLeft(panel).dy, closeTo(before + 70, 1));
+      await gesture.moveBy(const Offset(0, 300));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+    },
+  );
 
   testWidgets(
     'wide dialog scales and fades, then removes its barrier on exit',

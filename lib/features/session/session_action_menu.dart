@@ -1,7 +1,6 @@
 import 'package:orbit/core/widgets/statistics_deletion_choice.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
-import 'dart:io';
 import 'package:orbit/features/archive/archive_actions.dart';
 import 'package:orbit/models/orbit_feature_text.dart';
 
@@ -77,7 +76,13 @@ class SessionActionMenu {
     AppLocalizations l10n,
     Offset? position,
   ) async {
-    if (Platform.isWindows && position != null) {
+    final desktop = switch (Theme.of(context).platform) {
+      TargetPlatform.windows ||
+      TargetPlatform.macOS ||
+      TargetPlatform.linux => true,
+      _ => false,
+    };
+    if (desktop && position != null) {
       return showMenu<SessionAction>(
         context: context,
         position: RelativeRect.fromLTRB(
@@ -153,7 +158,13 @@ class SessionActionMenu {
       ),
       PopupMenuItem(
         value: SessionAction.archive,
-        child: Text(OrbitFeatureText.of(context).archive),
+        child: Row(
+          children: [
+            const Icon(Icons.archive_outlined, size: 20),
+            const SizedBox(width: 12),
+            Text(OrbitFeatureText.of(context).archive),
+          ],
+        ),
       ),
       PopupMenuItem(
         value: SessionAction.delete,
