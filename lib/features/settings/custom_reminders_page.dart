@@ -1,4 +1,5 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/widgets/settings_app_bar.dart';
@@ -27,21 +28,35 @@ class CustomRemindersPage extends ConsumerWidget {
     final l = AppLocalizations.of(context)!;
     final locale = Localizations.localeOf(context);
     final rules = ref.watch(reminderSettingsProvider).value?.customRules ?? [];
-    Future<void> save(List<CustomReminderRule> value) async {
-      await ref.read(reminderSettingsProvider.notifier).setCustomRules(value);
+    Future<void> save(
+      CustomReminderRule? before,
+      CustomReminderRule? after,
+    ) async {
+      if (!context.mounted) return;
+      try {
+        await ref
+            .read(reminderSettingsProvider.notifier)
+            .setCustomRules([?after], previousRules: [?before]);
+      } catch (error) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showAppSnackBar(
+          SnackBar(
+            content: Text(l.sessionSaveFailed(l.errorDetail(error))),
+            action: SnackBarAction(
+              label: l.actionRetry,
+              onPressed: () => save(before, after),
+            ),
+          ),
+          isError: true,
+        );
+      }
     }
 
     Future<void> edit(CustomReminderRule? rule) async {
       final updated = await Navigator.of(context).push<CustomReminderRule>(
         MaterialPageRoute(builder: (_) => CustomReminderEditor(rule: rule)),
       );
-      if (updated == null) return;
-      final latest = ref.read(reminderSettingsProvider).value!.customRules;
-      await save(
-        latest.any((r) => r.id == updated.id)
-            ? [for (final r in latest) r.id == updated.id ? updated : r]
-            : [...latest, updated],
-      );
+      if (updated != null) await save(rule, updated);
     }
 
     return BackgroundScaffold(
@@ -128,46 +143,25 @@ class CustomRemindersPage extends ConsumerWidget {
                       label: rule.name,
                       child: Switch(
                         value: rule.enabled,
-                        onChanged: (enabled) async {
-                          await save([
-                            for (final r
-                                in ref
-                                    .read(reminderSettingsProvider)
-                                    .value!
-                                    .customRules)
-                              r.id == rule.id
-                                  ? r.copyWith(
-                                      enabled: enabled,
-                                      activeFrom: enabled
-                                          ? DateTime.now()
-                                          : r.activeFrom,
-                                    )
-                                  : r,
-                          ]);
-                        },
+                        onChanged: (enabled) =>
+                            save(rule, rule.copyWith(enabled: enabled)),
                       ),
                     ),
                     trailing: PopupMenuButton<String>(
                       onSelected: (action) async {
-                        final latest = ref
-                            .read(reminderSettingsProvider)
-                            .value!
-                            .customRules;
                         if (action == 'copy') {
-                          await save([
-                            ...latest,
+                          await save(
+                            null,
                             rule.copyWith(
                               enabled: true,
                               id: newReminderId(),
                               name: '${rule.name} (${l.reminderCopy})',
                               activeFrom: DateTime.now(),
                             ),
-                          ]);
+                          );
                         }
                         if (action == 'delete') {
-                          await save(
-                            latest.where((r) => r.id != rule.id).toList(),
-                          );
+                          await save(rule, null);
                         }
                       },
                       itemBuilder: (_) => [
@@ -217,8 +211,8 @@ class _CustomReminderEditorState extends ConsumerState<CustomReminderEditor> {
           _memberships = memberships;
         });
       }
-    } catch (error) {
-      debugPrint("Reminder identity preview unavailable: $error");
+    } catch (_) {
+      debugPrint('Reminder identity preview unavailable');
     }
   }
 

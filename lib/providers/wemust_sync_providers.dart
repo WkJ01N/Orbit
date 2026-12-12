@@ -7,6 +7,8 @@ import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/services/cloud_sync_queue.dart';
 import 'package:orbit/services/moodle_deadline_client.dart';
 import 'package:orbit/services/moodle_deadline_sync_service.dart';
+import 'package:orbit/services/must_cas_client.dart' show SchoolSyncRequest;
+import 'package:orbit/services/secure_key_value_store.dart';
 import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/wemust_schedule_sync_service.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
@@ -25,6 +27,10 @@ final wemustCredentialStoreProvider = Provider<WemustCredentialStore>(
   (ref) => FlutterWemustCredentialStore(now: ref.watch(wemustClockProvider)),
 );
 
+final wemustOwnershipStorageProvider = Provider<SecureKeyValueStore>(
+  (ref) => FlutterSecureKeyValueStore(),
+);
+
 final wemustTimetableClientProvider = Provider<WemustTimetableClient>((ref) {
   final client = WemustTimetableClient();
   ref.onDispose(client.close);
@@ -36,6 +42,7 @@ final wemustScheduleSyncServiceProvider = Provider<WemustScheduleSyncService>((
 ) {
   return WemustScheduleSyncService(
     credentialStore: ref.watch(wemustCredentialStoreProvider),
+    ownershipStorage: ref.watch(wemustOwnershipStorageProvider),
     client: ref.watch(wemustTimetableClientProvider),
     repository: ref.watch(scheduleRepositoryProvider),
     now: ref.watch(wemustClockProvider),
@@ -115,10 +122,11 @@ class WemustSyncState {
   );
 }
 
-class _SyncRequest {
+class _SyncRequest extends SchoolSyncRequest {
   _SyncRequest(this.termCode);
 
   final String? termCode;
+  WemustRemovalPrompt? confirmRemoval;
   bool manualSchedule = false;
   bool manualMoodle = false;
   bool get manual => manualSchedule || manualMoodle;
@@ -135,19 +143,27 @@ class _SyncRequest {
 }
 
 class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
+  static const _retryKey = 'wemust_reminder_retry_v1';
   final _operations = SyncOperationQueue();
   Future<void>? _signOut;
   _SyncRequest? _pending;
+  _SyncRequest? _running;
+  bool _reminderRetryPending = false;
   bool _disposed = false;
 
   @override
   Future<WemustSyncState> build() async {
     _disposed = false;
-    ref.onDispose(() => _disposed = true);
+    ref.onDispose(() {
+      _disposed = true;
+      _running?.cancel();
+      _pending?.cancel();
+    });
     final store = ref.read(wemustCredentialStoreProvider);
-    final settings = await ref
-        .read(settingsServiceProvider)
-        .loadWemustSyncSettings();
+    final service = ref.read(settingsServiceProvider);
+    final settings = await service.loadWemustSyncSettings();
+    final retry = await service.loadLocalJson(_retryKey);
+    _reminderRetryPending = retry['pending'] == true;
     final credentials = await store.readCredentials();
     final student = credentials == null
         ? null
@@ -158,6 +174,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         studentNo: student?.studentNo ?? credentials?.username.trim(),
       ),
       isSignedIn: credentials != null,
+      reminderFailures: _reminderRetryPending ? 1 : 0,
     );
   }
 
@@ -178,6 +195,17 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       _startSync(manual: manual, moodleOnly: true);
 
   Future<void> maybeAutoSync() => syncNow(manual: false);
+
+  /// Bind the dialog only to the request started (or joined) by this tap.
+  /// A background sync without a dialog can never approve removals.
+  Future<void> withRemovalPrompt(
+    WemustRemovalPrompt prompt,
+    Future<void> Function() start,
+  ) {
+    final operation = start();
+    _pending?.confirmRemoval = prompt;
+    return operation;
+  }
 
   Future<void> _startSync({
     required bool manual,
@@ -200,7 +228,8 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     _pending = request;
     request.done = _operations
         .run(() async {
-          if (_signOut != null || _disposed) return;
+          if (_signOut != null || _disposed || request.isCancelled) return;
+          _running = request;
           final current = await future;
           if (_signOut != null || _disposed) return;
           if (credentials == null && !current.isSignedIn) return;
@@ -209,12 +238,14 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
 
           final clock = ref.read(wemustClockProvider);
           if (!(moodleOnly ? request.manual : request.manualSchedule)) {
-            final allowed = await _autoSyncAllowed(
-              settings,
-              clock(),
-              moodleOnly
-                  ? settings.moodleLastCheckedAt
-                  : settings.lastCheckedAt,
+            final allowed = await request.waitFor(
+              _autoSyncAllowed(
+                settings,
+                clock(),
+                moodleOnly
+                    ? settings.moodleLastCheckedAt
+                    : settings.lastCheckedAt,
+              ),
             );
             if (!allowed && !request.manualSchedule) {
               // Pulling just the deadlines never overrides a Wi-Fi-only
@@ -237,6 +268,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
           }
         })
         .whenComplete(() {
+          if (identical(_running, request)) _running = null;
           if (identical(_pending, request)) _pending = null;
         });
     return _waitForSync(request, manual);
@@ -246,7 +278,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     try {
       await request.done;
     } catch (_) {
-      if (manual) rethrow;
+      if (manual && !request.isCancelled) rethrow;
       // Background failures are surfaced through the notifier state.
     }
   }
@@ -305,87 +337,136 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
 
     try {
       await settingsService.saveWemustSyncSettings(settings);
-      if (_disposed) return;
+      if (_disposed || request.isCancelled) return;
       final WemustScheduleSyncResult result;
-      String? validatedToken;
+      Future<WemustRemovalChoice?> confirm(int removed, int replaced) async =>
+          request.confirmRemoval?.call(removed, replaced);
       if (credentials == null) {
-        result = await service.sync(
-          settings: settings,
-          preferEnglish: preferEnglish,
-          overrideTerm: termCode,
+        result = await request.waitFor(
+          service.sync(
+            settings: settings,
+            preferEnglish: preferEnglish,
+            overrideTerm: termCode,
+            request: request,
+            confirmRemoval: confirm,
+          ),
         );
       } else {
-        final signedInImport = await service.signInAndImport(
-          username: credentials.username,
-          password: credentials.password,
-          settings: settings,
-          preferEnglish: preferEnglish,
-          overrideTerm: termCode,
-        );
-        result = signedInImport.syncResult;
-        validatedToken = signedInImport.token;
-      }
-
-      final studentName =
-          result.studentName ??
-          (credentials == null ? settings.studentName : null);
-      final studentNo =
-          result.studentNo ??
-          (credentials?.username.trim() ?? settings.studentNo);
-      try {
-        if (credentials != null) {
-          final oldUsername = (await store.readCredentials())?.username.trim();
-          if (oldUsername != credentials.username.trim()) {
-            // Remembered events belong to the account that returned them.
-            settings = settings.copyWith(
-              moodleLastCheckedAt: null,
-              moodleLastUpdatedAt: null,
-              moodleLastSummary: null,
-              moodleKnownActionableIds: const [],
-            );
-            active = active._copyWith(
-              moodleLastError: null,
-              moodleLastErrorWasManual: false,
-            );
-            await settingsService.saveWemustSyncSettings(settings);
-          }
-          signedIn = false;
-          await store.saveCredentials(
-            credentials.username,
-            credentials.password,
+        final previous = await store.readCredentials();
+        final previousIdentity = await store.readStudentIdentity();
+        request.checkActive();
+        var startedSaving = false;
+        try {
+          final signedInImport = await request.waitFor(
+            service.signInAndImport(
+              username: credentials.username,
+              password: credentials.password,
+              settings: settings,
+              preferEnglish: preferEnglish,
+              overrideTerm: termCode,
+              request: request,
+              confirmRemoval: confirm,
+              beforeCommit: (validated) async {
+                request.checkActive();
+                final student = validated.syncResult;
+                final number = student.studentNo ?? credentials.username.trim();
+                if (previous?.username.trim() != credentials.username.trim() ||
+                    (previousIdentity?.studentNo != null &&
+                        previousIdentity?.studentNo != number)) {
+                  settings = settings.copyWith(
+                    moodleLastCheckedAt: null,
+                    moodleLastUpdatedAt: null,
+                    moodleLastSummary: null,
+                    moodleKnownActionableIds: const [],
+                  );
+                  active = active._copyWith(
+                    moodleLastError: null,
+                    moodleLastErrorWasManual: false,
+                  );
+                  await settingsService.saveWemustSyncSettings(settings);
+                  request.checkActive();
+                }
+                startedSaving = true;
+                await store.saveCredentials(
+                  credentials.username,
+                  credentials.password,
+                );
+                request.checkActive();
+                await store.saveToken(validated.token);
+                request.checkActive();
+                await store.saveStudentIdentity(
+                  studentName: student.studentName,
+                  studentNo: number,
+                );
+              },
+            ),
           );
           signedIn = true;
-          await store.saveToken(validatedToken!);
-        }
-        if (studentName != settings.studentName ||
-            studentNo != settings.studentNo ||
-            credentials != null) {
-          await store.saveStudentIdentity(
-            studentName: studentName,
-            studentNo: studentNo,
-          );
-        }
-        final summary = result.summary;
-        settings = settings.copyWith(
-          availableTerms: result.terms,
-          autoUpdatePausedReason: credentials == null
-              ? settings.autoUpdatePausedReason
-              : null,
-          lastUpdatedAt: summary.hasChanges
-              ? summary.syncedAt
-              : settings.lastUpdatedAt,
-          lastSummary: summary,
-          studentName: studentName,
-          studentNo: studentNo,
-        );
-        await settingsService.saveWemustSyncSettings(settings);
-      } finally {
-        if (result.summary.hasChanges && !_disposed) {
-          scheduleChanged = true;
-          _refreshSchedule(result.identityChanges);
+          result = signedInImport.syncResult;
+        } catch (_) {
+          if (request.isCancelled) rethrow;
+          // The credential store commits several keys. Restore the old login
+          // on partial failure, or fall back to an explicit signed-out retry.
+          settings = current.settings.copyWith(lastCheckedAt: checkedAt);
+          active = current._copyWith(isSyncing: true);
+          if (startedSaving) {
+            signedIn = false;
+            try {
+              if (previous == null) {
+                await store.clearAll();
+              } else {
+                await store.saveCredentials(
+                  previous.username,
+                  previous.password,
+                );
+                await store.saveStudentIdentity(
+                  studentName: previousIdentity?.studentName,
+                  studentNo: previousIdentity?.studentNo,
+                );
+                signedIn = true;
+              }
+            } catch (_) {
+              settings = settings.copyWith(studentName: null, studentNo: null);
+              await store.clearAll();
+            }
+            await settingsService.saveWemustSyncSettings(settings);
+          }
+          rethrow;
         }
       }
+      final summary = result.summary;
+      scheduleChanged = summary.hasChanges;
+      if (scheduleChanged) {
+        _refreshSchedule(result.identityChanges);
+        // A combined sync can be cancelled while Moodle is still downloading.
+        await _markRemindersPending();
+      }
+      if (_disposed || request.isCancelled) return;
+      settings = settings.copyWith(
+        availableTerms: result.terms,
+        autoUpdatePausedReason: credentials == null
+            ? settings.autoUpdatePausedReason
+            : null,
+        lastUpdatedAt: scheduleChanged
+            ? summary.syncedAt
+            : settings.lastUpdatedAt,
+        lastSummary: summary,
+        studentName:
+            result.studentName ??
+            (credentials == null ? settings.studentName : null),
+        studentNo:
+            result.studentNo ??
+            credentials?.username.trim() ??
+            settings.studentNo,
+      );
+      await settingsService.saveWemustSyncSettings(settings);
+    } on WemustImportCancelled {
+      if (!_disposed && !request.isCancelled) {
+        state = AsyncData(current._copyWith(settings: settings));
+      }
+      return;
     } catch (error) {
+      if (_disposed || request.isCancelled) return;
       // Storage and plugin errors can contain input values. Only expose errors
       // classified by the WeMUST client or a generic local failure.
       final failure = error is WemustClientException
@@ -417,7 +498,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       throw failure;
     }
 
-    if (_disposed) return;
+    if (_disposed || request.isCancelled) return;
     final timetable = active._copyWith(
       settings: settings,
       isSignedIn: signedIn,
@@ -455,13 +536,17 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     var pauseSaveFailed = false;
     try {
       await settingsService.saveWemustSyncSettings(settings);
-      if (_disposed) return;
+      if (_disposed || request.isCancelled) return;
       if (_signOut == null) {
-        final result = await ref
-            .read(moodleDeadlineSyncServiceProvider)
-            .sync(settings: settings);
+        final result = await request.waitFor(
+          ref
+              .read(moodleDeadlineSyncServiceProvider)
+              .sync(settings: settings, request: request),
+        );
         final summary = result.summary;
         deadlinesChanged = summary.hasChanges;
+        if (deadlinesChanged) await _markRemindersPending();
+        if (_disposed || request.isCancelled) return;
         settings = settings.copyWith(
           moodleLastSummary: summary,
           moodleLastUpdatedAt: deadlinesChanged
@@ -472,6 +557,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         await settingsService.saveWemustSyncSettings(settings);
       }
     } catch (error) {
+      if (_disposed || request.isCancelled) return;
       failure = error is WemustClientException
           ? error
           : const WemustClientException(
@@ -522,6 +608,18 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     ref.read(scheduleRefreshProvider.notifier).state++;
   }
 
+  Future<void> _markRemindersPending() async {
+    if (_reminderRetryPending) return;
+    _reminderRetryPending = true;
+    try {
+      await ref.read(settingsServiceProvider).saveLocalJson(_retryKey, {
+        'pending': true,
+      });
+    } catch (_) {
+      // Keep the in-memory retry even if local preferences are unavailable.
+    }
+  }
+
   Future<void> _finishSync(
     WemustSyncState result, {
     required bool scheduleChanged,
@@ -529,19 +627,29 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
   }) async {
     if (_disposed) return;
     var failures = result.reminderFailures;
+    final changed = scheduleChanged || deadlinesChanged;
+    final settings = ref.read(settingsServiceProvider);
+    final request = _running;
     try {
       if (deadlinesChanged) ref.read(deadlinesRefreshProvider.notifier).state++;
-      if (scheduleChanged || deadlinesChanged || failures > 0) {
-        failures = await ref
+      if (changed || _reminderRetryPending || failures > 0) {
+        await _markRemindersPending();
+        if (_disposed || request?.isCancelled == true) return;
+        final refresh = ref
             .read(reminderSettingsProvider.notifier)
             .resyncReminders();
+        failures = await (request?.waitFor(refresh) ?? refresh);
+        if (failures == 0) {
+          await settings.saveLocalJson(_retryKey, {'pending': false});
+          _reminderRetryPending = false;
+        }
       }
     } catch (_) {
       // The import already committed. Report a refresh failure without
       // exposing platform exceptions or leaving either busy flag set.
       if (failures == 0) failures = 1;
     }
-    if (!_disposed) {
+    if (!_disposed && request?.isCancelled != true) {
       state = AsyncData(
         result._copyWith(
           isSyncing: false,
@@ -567,9 +675,18 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
   Future<void> signOut() {
     final pending = _signOut;
     if (pending != null) return pending;
+    // Invalidate the operation before closing its sockets. A late transport
+    // response must never cache another token or enqueue a local change.
+    _running?.cancel();
+    _pending?.cancel();
+    ref.invalidate(wemustTimetableClientProvider);
+    ref.invalidate(moodleDeadlineClientProvider);
     final operation = _operations.run(() async {
       final current = await future;
       if (_disposed) return;
+      state = AsyncData(
+        current._copyWith(isSyncing: false, isMoodleSyncing: false),
+      );
       final settingsService = ref.read(settingsServiceProvider);
       final store = ref.read(wemustCredentialStoreProvider);
       var incomplete = false;
@@ -588,7 +705,17 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         moodleSyncEnabled: current.settings.moodleSyncEnabled,
         shiftMidnightDeadlines: current.settings.shiftMidnightDeadlines,
       );
-      if (!_disposed) state = AsyncData(WemustSyncState(settings: next));
+      if (!_disposed) {
+        state = AsyncData(
+          WemustSyncState(
+            settings: next,
+            reminderFailures:
+                _reminderRetryPending && current.reminderFailures == 0
+                ? 1
+                : current.reminderFailures,
+          ),
+        );
+      }
       await settingsService.saveWemustSyncSettings(next);
       if (incomplete) throw StateError('Incomplete WeMUST sign-out.');
     });

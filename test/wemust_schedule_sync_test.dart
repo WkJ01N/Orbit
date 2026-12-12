@@ -5,13 +5,19 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/data/repositories/schedule_repository.dart';
 import 'package:orbit/models/course_session.dart';
+import 'package:orbit/models/deadline.dart';
+import 'package:orbit/models/notification_copy.dart';
 import 'package:orbit/models/reminder_settings.dart';
+import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/models/wemust_sync.dart';
+import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/reminder_scheduler.dart';
 import 'package:orbit/services/secure_key_value_store.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/settings_sync_codec.dart';
@@ -112,6 +118,10 @@ class _Repository implements ScheduleRepository {
       sessions.values.toList();
 
   @override
+  Future<List<CourseSession>> getUpcomingSessions({DateTime? from}) =>
+      getAllSessions();
+
+  @override
   Future<void> applyWemustIncrementalSync({
     required List<String> deleteIds,
     required List<CourseSession> upsert,
@@ -135,6 +145,7 @@ class _Client implements WemustTimetableClient {
     : lessons = incoming.map(_lesson).toList();
 
   final List<Map<String, dynamic>> lessons;
+  String studentNo = _studentNo;
   int loginCalls = 0;
   WemustAuthErrorCode? loginError;
   final termsTokens = <String>[];
@@ -191,7 +202,7 @@ class _Client implements WemustTimetableClient {
     return WemustTermFetchResult(
       lessons: lessons,
       studentName: _studentName,
-      studentNumber: _studentNo,
+      studentNumber: studentNo,
     );
   }
 
@@ -233,13 +244,46 @@ class _Locale extends LocaleNotifier {
   Locale build() => const Locale('en');
 }
 
-class _SyncHarness {
-  _SyncHarness({required this.client, required this.repository});
+class _ReminderDb implements AppDatabase {
+  @override
+  Future<List<Deadline>> getDeadlines({bool includeDeleted = false}) async =>
+      [];
 
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Scheduler extends ReminderScheduler {
+  _Scheduler() : super.forTesting();
+  int attempts = 0;
+
+  @override
+  Future<void> rescheduleAll({
+    required List<CourseSession> upcomingSessions,
+    required List<CourseSession> allSessions,
+    List<Deadline> deadlines = const [],
+    required ReminderSettings settings,
+    required NotificationCopy copy,
+    bool requestPermissions = true,
+    List<PeriodTimePlan> periodPlans = const [],
+  }) async {
+    if (++attempts <= 2) throw const FormatException(_studentName);
+  }
+}
+
+class _SyncHarness {
+  _SyncHarness({
+    required this.client,
+    required this.repository,
+    this.scheduler,
+  });
+
+  final _Scheduler? scheduler;
   final _Client client;
   final _Repository repository;
   final reminders = _Reminders();
   final secure = _MemorySecureStore();
+  final owners = _MemorySecureStore();
   DateTime now = _day;
   List<ConnectivityResult> network = [ConnectivityResult.wifi];
   Future<List<ConnectivityResult>>? connectivity;
@@ -250,7 +294,13 @@ class _SyncHarness {
   late final container = ProviderContainer(
     overrides: [
       scheduleRepositoryProvider.overrideWithValue(repository),
-      reminderSettingsProvider.overrideWith(() => reminders),
+      if (scheduler == null)
+        reminderSettingsProvider.overrideWith(() => reminders)
+      else ...[
+        appDatabaseProvider.overrideWithValue(_ReminderDb()),
+        reminderSchedulerProvider.overrideWithValue(scheduler!),
+      ],
+      wemustOwnershipStorageProvider.overrideWithValue(owners),
       localeProvider.overrideWith(_Locale.new),
       wemustCredentialStoreProvider.overrideWithValue(credentials),
       wemustTimetableClientProvider.overrideWithValue(client),
@@ -485,6 +535,7 @@ void main() {
     WemustScheduleSyncService service(_Repository repository, _Client client) =>
         WemustScheduleSyncService(
           credentialStore: credentials,
+          ownershipStorage: secure,
           client: client,
           repository: repository,
           now: () => _day,
@@ -594,9 +645,18 @@ void main() {
       }
 
       client.lessons.last = {'status': 'CANCELLED'};
+      await expectLater(
+        sync.sync(settings: const WemustSyncSettings(), preferEnglish: false),
+        throwsA(isA<WemustImportCancelled>()),
+      );
+      expect(repository.writes, 0);
       await sync.sync(
         settings: const WemustSyncSettings(),
         preferEnglish: false,
+        confirmRemoval: (removed, replaced) async {
+          expect((removed, replaced), (1, 0));
+          return WemustRemovalChoice.replace;
+        },
       );
       expect(repository.writes, 1);
       expect(repository.sessions.keys, [_course('VALID').id]);
@@ -617,8 +677,12 @@ void main() {
           repository,
           client,
         ).sync(settings: const WemustSyncSettings(), preferEnglish: true);
-        expect(repository.writes, 0);
-        expect(repository.sessions.values, [old]);
+        expect(repository.sessions.keys, [old.id]);
+        expect(repository.sessions.values.single.room, old.room);
+        expect(
+          repository.sessions.values.single.sourceFile,
+          startsWith('$_source:'),
+        );
       },
     );
 
@@ -745,7 +809,233 @@ void main() {
 
   group('WeMUST synchronization provider', () {
     test(
-      'sign-in saves credentials only after import and keeps identity local',
+      'mixed identities and a mismatched cached session fail before import',
+      () async {
+        final client = _Client([_course('FIRST')]);
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start();
+        await notifier.syncNow();
+        final owner = Map.of(harness.owners.values);
+        client.studentNo = 'another-number';
+        await expectLater(
+          notifier.syncNow(),
+          throwsA(_error(WemustAuthErrorCode.tokenExpired)),
+        );
+        expect(await harness.credentials.readCachedToken(), isNull);
+        client.lessons.add({
+          ..._lesson(_course('OTHER')),
+          'currUserno': _studentNo,
+        });
+        await expectLater(
+          notifier.signInAndImport(
+            username: 'another-login',
+            password: _password,
+          ),
+          throwsA(_error(WemustAuthErrorCode.unexpectedResponse)),
+        );
+        expect(harness.state.settings.studentNo, _studentNo);
+        expect(harness.repository.writes, 1);
+        expect(harness.owners.values, owner);
+      },
+    );
+
+    test(
+      'switching after sign-out previews the impact and keeps old classes across syncs',
+      () async {
+        final a = _course('FIRST');
+        final b = _course('SECOND');
+        final client = _Client([a]);
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start();
+        await notifier.syncNow();
+        final original = harness.repository.sessions[a.id]!;
+        await notifier.signOut();
+        expect(harness.secure.values, isEmpty);
+        expect(harness.owners.values, isNotEmpty);
+        for (final value in [_username, _studentNo, _studentName]) {
+          expect(jsonEncode(original.toMap()), isNot(contains(value)));
+          expect(jsonEncode(harness.owners.values), isNot(contains(value)));
+        }
+        client.studentNo = 'student-B';
+        client.lessons
+          ..clear()
+          ..add(_lesson(b));
+        await notifier.withRemovalPrompt(
+          (removed, replaced) async {
+            expect((removed, replaced), (1, 0));
+            expect(harness.repository.writes, 1);
+            expect(await harness.credentials.readCredentials(), isNull);
+            return WemustRemovalChoice.keep;
+          },
+          () => notifier.signInAndImport(
+            username: 'login-B',
+            password: 'password-B',
+          ),
+        );
+        expect(harness.repository.sessions.keys, unorderedEquals([a.id, b.id]));
+        expect(harness.repository.sessions[a.id], same(original));
+        expect(
+          harness.repository.sessions[b.id]!.sourceFile,
+          isNot(original.sourceFile),
+        );
+        expect(harness.state.settings.lastSummary?.removed, 0);
+        await notifier.syncNow();
+        expect(harness.repository.sessions[a.id], same(original));
+        expect(harness.repository.writes, 2);
+      },
+    );
+
+    test(
+      'a failed credential or ownership write never commits a replacement',
+      () async {
+        final a = _course('A');
+        final b = _course('B');
+        final client = _Client([a]);
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start();
+        await notifier.syncNow();
+        final initialOwner = Map.of(harness.owners.values);
+        client.studentNo = 'student-B';
+        client.lessons
+          ..clear()
+          ..add(_lesson(b));
+        var prompts = 0;
+        Future<void> replace() => notifier.withRemovalPrompt(
+          (removed, replaced) async {
+            prompts++;
+            expect((removed, replaced), (1, 0));
+            expect(harness.repository.sessions.keys, [a.id]);
+            expect(
+              (await harness.credentials.readCredentials())?.username,
+              _username,
+            );
+            return WemustRemovalChoice.replace;
+          },
+          () => notifier.signInAndImport(
+            username: 'login-B',
+            password: 'password-B',
+          ),
+        );
+        for (final storage in [harness.secure, harness.owners]) {
+          var writes = 0;
+          storage.beforeWrite = (value) async {
+            if (++writes == (storage == harness.secure ? 2 : 1)) {
+              throw StateError(value);
+            }
+          };
+          await expectLater(
+            replace(),
+            throwsA(_error(WemustAuthErrorCode.unexpectedResponse)),
+          );
+          storage.beforeWrite = null;
+          expect(harness.repository.writes, 1);
+          expect(harness.owners.values, initialOwner);
+          expect(harness.repository.sessions.keys, [a.id]);
+          expect(harness.state.settings.studentNo, _studentNo);
+          expect(harness.state.isSignedIn, isTrue);
+          expect(harness.state.isSyncing, isFalse);
+          expect(
+            (await harness.credentials.readCredentials())?.username,
+            _username,
+          );
+        }
+        await replace();
+        expect(prompts, 3);
+        expect(harness.repository.sessions.keys, [b.id]);
+        expect(harness.state.settings.lastSummary?.removed, 1);
+        expect(harness.state.settings.studentNo, 'student-B');
+        expect(harness.repository.writes, 2);
+      },
+    );
+
+    test(
+      'an unowned term requires fresh consent after a concurrent edit',
+      () async {
+        final original = _course('OLD');
+        final added = _course('EXTRA');
+        final manual = _course('MANUAL', sourceFile: null);
+        final incoming = _course('NEW');
+        final harness = _SyncHarness(
+          client: _Client([incoming]),
+          repository: _Repository([original, manual]),
+        );
+        final notifier = await harness.start();
+        await notifier.maybeAutoSync();
+        expect(harness.repository.writes, 0);
+        final counts = <int>[];
+        await notifier.withRemovalPrompt((removed, replaced) async {
+          counts.add(removed);
+          if (counts.length == 1) {
+            harness.repository.sessions[added.id] = added;
+            return WemustRemovalChoice.replace;
+          }
+          return null;
+        }, notifier.syncNow);
+        expect(counts, [1, 2]);
+        expect(harness.repository.writes, 0);
+        expect(harness.owners.values, isEmpty);
+        expect(harness.state.isSyncing, isFalse);
+      },
+    );
+
+    test(
+      'sign-out preempts a stalled download and rejects late writes',
+      () async {
+        final gate = Completer<void>();
+        final client = _Client([_course('LATE')])
+          ..termsStarted = Completer<void>()
+          ..holdTerms = gate.future;
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start();
+        final first = notifier.syncNow();
+        await client.termsStarted!.future;
+        final queued = notifier.signInAndImport(
+          username: 'queued',
+          password: _password,
+        );
+        await notifier.signOut().timeout(const Duration(seconds: 2));
+        await Future.wait([first, queued]);
+        gate.complete();
+        await Future<void>.delayed(Duration.zero);
+        expect(harness.repository.writes, 0);
+        expect(harness.secure.values, isEmpty);
+        expect(harness.owners.values, isEmpty);
+        expect(harness.state.isSignedIn, isFalse);
+        expect(client.lessonTokens, isEmpty);
+        expect(client.loginCalls, 1);
+      },
+    );
+
+    test(
+      'the real reminder catch retries identical snapshots until success across reloads',
+      () async {
+        final scheduler = _Scheduler();
+        final harness = _SyncHarness(
+          client: _Client([_course('REMINDER')]),
+          repository: _Repository(),
+          scheduler: scheduler,
+        );
+        final notifier = await harness.start();
+        final container = harness.container;
+        await container.read(reminderSettingsProvider.future);
+        await notifier.syncNow();
+        expect(container.read(lastRescheduleErrorProvider), 'schedule');
+        expect(harness.state.reminderFailures, greaterThan(0));
+        container.invalidate(wemustSyncProvider);
+        await container.read(wemustSyncProvider.future);
+        final reloaded = container.read(wemustSyncProvider.notifier);
+        await reloaded.syncNow();
+        expect(harness.state.reminderFailures, greaterThan(0));
+        await reloaded.syncNow();
+        expect(harness.state.reminderFailures, 0);
+        await reloaded.syncNow();
+        expect(scheduler.attempts, 3);
+        expect(harness.repository.writes, 1);
+      },
+    );
+
+    test(
+      'sign-in validates the download before saving and keeps identity local',
       () async {
         final incoming = _course('FIRST');
         final client = _Client([incoming]);
@@ -861,14 +1151,18 @@ void main() {
         );
         final notifier = await harness.start();
 
+        // First sync adopts the untagged row. Replaying is a true no-op.
+        await notifier.syncNow();
+        final adopted = harness.repository.sessions.values.single;
+        expect(adopted.note, existing.note);
         await notifier.syncNow();
 
         expect(harness.state.settings.lastSummary?.hasChanges, isFalse);
         expect(harness.state.settings.lastCheckedAt, _day);
-        expect(harness.repository.writes, 0);
-        expect(harness.reminders.syncs, 0);
-        expect(harness.container.read(scheduleRefreshProvider), 0);
-        expect(harness.repository.sessions.values, [existing]);
+        expect(harness.repository.writes, 1);
+        expect(harness.reminders.syncs, 1);
+        expect(harness.container.read(scheduleRefreshProvider), 1);
+        expect(harness.repository.sessions.values, [adopted]);
       },
     );
 

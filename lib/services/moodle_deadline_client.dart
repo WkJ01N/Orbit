@@ -50,8 +50,12 @@ class MoodleDeadlineFetchResult {
   final DateTime windowStart;
   final DateTime windowEnd;
 
-  /// Whether an absent event can be interpreted within the query window.
+  /// Pagination health only. Even a complete window omits rescheduled work.
   final bool hasCompleteActionEvents;
+
+  /// Only the action API can confirm a transition to non-actionable.
+  bool? confirmedActionable(MoodleDeadlineEvent event) =>
+      usedActionEventsApi && event.hasActionStatus ? event.actionable : null;
 }
 
 typedef _MoodleFunction =
@@ -585,10 +589,6 @@ MoodleDeadlineEvent? _parseEvent(
       false || 0 || '0' || 'false' => false,
       _ => null,
     },
-    null
-        when defaultActionableWhenMissing &&
-            _deadlineTypes.contains(eventType) =>
-      true,
     _ => null,
   };
   final moduleName = _text(event['modulename']) ?? '';
@@ -608,7 +608,11 @@ MoodleDeadlineEvent? _parseEvent(
     dueAt: DateTime.fromMillisecondsSinceEpoch(timestamp * 1000),
     moduleName: moduleName,
     eventType: eventType,
-    actionable: actionable ?? false,
+    actionable:
+        actionable ??
+        (action == null &&
+            defaultActionableWhenMissing &&
+            _deadlineTypes.contains(eventType)),
     hasActionStatus: actionable != null,
     url:
         _text(event['url']) ??

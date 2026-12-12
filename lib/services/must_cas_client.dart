@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'wemust_rsa.dart';
 
@@ -68,14 +69,75 @@ abstract interface class WemustHttpTransport {
   Future<WemustHttpResponse> send(WemustHttpRequest request);
 }
 
-class _IoWemustHttpTransport implements WemustHttpTransport {
-  static const _timeout = Duration(seconds: 30);
+/// Stops waiting even if a platform call never completes. Call [checkActive]
+/// again before committing the result of work which cannot itself be aborted.
+class SchoolSyncRequest {
+  final _cancelled = Completer<void>();
 
-  final _client = HttpClient()..connectionTimeout = _timeout;
+  bool get isCancelled => _cancelled.isCompleted;
 
-  @override
+  void cancel() {
+    if (!isCancelled) _cancelled.complete();
+  }
+
+  void checkActive() {
+    if (isCancelled) throw _networkError;
+  }
+
+  Future<T> waitFor<T>(Future<T> work) async {
+    final result = await Future.any<T>([
+      work,
+      _cancelled.future.then<T>((_) => throw _networkError),
+    ]);
+    checkActive();
+    return result;
+  }
+}
+
+/// A redirect chain owns its connection pool, deadline and decoded byte
+/// allowance. Aborting one exchange must not interrupt another login.
+class _HttpExchange {
+  _HttpExchange(this._transport, this._timeout, this._remainingBytes);
+
+  final WemustHttpTransport? _transport;
+  final Duration _timeout;
+  final _elapsed = Stopwatch()..start();
+  final cancellation = SchoolSyncRequest();
+  int _remainingBytes;
+  HttpClient? _client;
+  HttpClientRequest? _request;
+  StreamIterator<List<int>>? _body;
+
+  void _check() {
+    cancellation.checkActive();
+    if (_elapsed.elapsed >= _timeout) throw _networkError;
+  }
+
+  void _consume(int length) {
+    _check();
+    _remainingBytes -= length;
+    if (_remainingBytes < 0) throw _responseTooLarge;
+  }
+
   Future<WemustHttpResponse> send(WemustHttpRequest input) async {
-    final request = await _client.openUrl(input.method, input.uri);
+    _check();
+    final transport = _transport;
+    if (transport != null) {
+      final response = await transport.send(input);
+      _check();
+      if (response.body.length > _remainingBytes) throw _responseTooLarge;
+      _consume(utf8.encode(response.body).length);
+      return response;
+    }
+
+    final client = _client ??= HttpClient()..connectionTimeout = _timeout;
+    final request = await client.openUrl(input.method, input.uri);
+    if (cancellation.isCancelled) {
+      request.abort();
+      throw _networkError;
+    }
+    _request = request;
+    _check();
     request.followRedirects = false;
     input.headers.forEach(request.headers.set);
     final body = input.body;
@@ -85,33 +147,47 @@ class _IoWemustHttpTransport implements WemustHttpTransport {
       request.add(bytes);
     }
 
-    final response = await request.close().timeout(
-      _timeout,
-      onTimeout: () {
-        request.abort();
-        throw TimeoutException('WeMUST did not respond in time.');
-      },
-    );
+    final response = await request.close();
+    _request = null;
+    _check();
+    if (response.contentLength > _remainingBytes) throw _responseTooLarge;
     final headers = <String, List<String>>{};
     response.headers.forEach((name, values) => headers[name] = values);
+    // Also count chunked and automatically decompressed data before retaining
+    // any of it. The Content-Length may describe a much smaller gzip body.
+    final chunks = _body = StreamIterator<List<int>>(response);
+    final bytes = BytesBuilder();
+    while (await chunks.moveNext()) {
+      _consume(chunks.current.length);
+      bytes.add(chunks.current);
+    }
+    _body = null;
+    _check();
     return WemustHttpResponse(
       statusCode: response.statusCode,
       headers: headers,
-      body: await response
-          .timeout(_timeout)
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .join(),
+      body: utf8.decode(bytes.takeBytes(), allowMalformed: true),
     );
   }
 
-  void close() => _client.close();
+  void close() {
+    cancellation.cancel();
+    // Subscription cleanup may itself wait for the peer to disconnect.
+    _body?.cancel().ignore();
+    _request?.abort();
+    _client?.close(force: true);
+  }
 }
 
 typedef MustCasPage = ({Uri uri, WemustHttpResponse response});
 
 class MustCasClient {
-  MustCasClient({WemustHttpTransport? transport})
-    : _transport = transport ?? _IoWemustHttpTransport();
+  MustCasClient({
+    this._transport,
+    this.timeout = const Duration(seconds: 30),
+    this.maxHtmlBytes = 2 * 1024 * 1024,
+    this.maxJsonBytes = 8 * 1024 * 1024,
+  });
 
   static const casBase = 'https://login.must.edu.mo';
   static const webHeaders = {
@@ -125,11 +201,42 @@ class MustCasClient {
     'WeMUST 登录返回了异常响应。',
   );
 
-  final WemustHttpTransport _transport;
+  final Duration timeout;
+  final int maxHtmlBytes;
+  final int maxJsonBytes;
+  final WemustHttpTransport? _transport;
+  final _active = <SchoolSyncRequest>{};
+  bool _closed = false;
 
   void close() {
-    final transport = _transport;
-    if (transport is _IoWemustHttpTransport) transport.close();
+    _closed = true;
+    for (final request in _active) {
+      request.cancel();
+    }
+  }
+
+  Future<T> _run<T>(
+    int byteLimit,
+    Future<T> Function(_HttpExchange) action,
+  ) async {
+    if (_closed) throw _networkError;
+    final exchange = _HttpExchange(_transport, timeout, byteLimit);
+    final request = exchange.cancellation;
+    _active.add(request);
+    final timer = Timer(timeout, request.cancel);
+    try {
+      final result = await request.waitFor(action(exchange));
+      exchange._check();
+      return result;
+    } on IOException {
+      throw _networkError;
+    } on TimeoutException {
+      throw _networkError;
+    } finally {
+      timer.cancel();
+      _active.remove(request);
+      exchange.close();
+    }
   }
 
   static bool isCasUri(Uri uri) =>
@@ -159,6 +266,23 @@ class MustCasClient {
     MustCasCookieJar cookies, {
     Set<String> stopOnSchemes = const {},
     Set<String>? allowedOrigins,
+  }) => _run(
+    maxHtmlBytes,
+    (exchange) => _followRedirects(
+      exchange,
+      request,
+      cookies,
+      stopOnSchemes: stopOnSchemes,
+      allowedOrigins: allowedOrigins,
+    ),
+  );
+
+  Future<MustCasPage> _followRedirects(
+    _HttpExchange exchange,
+    WemustHttpRequest request,
+    MustCasCookieJar cookies, {
+    required Set<String> stopOnSchemes,
+    required Set<String>? allowedOrigins,
   }) async {
     var method = request.method;
     var uri = request.uri;
@@ -174,7 +298,7 @@ class MustCasClient {
         throw unexpectedWebResponse;
       }
       final cookie = cookies.headerFor(uri);
-      final response = await send(
+      final response = await exchange.send(
         WemustHttpRequest(
           method: method,
           uri: uri,
@@ -271,16 +395,15 @@ class MustCasClient {
   static WemustClientException loginFailure(String html) =>
       _classifyLoginFailure(html);
 
-  Future<WemustHttpResponse> send(WemustHttpRequest request) async {
-    try {
-      return await _transport.send(request);
-    } on IOException {
-      throw _networkError;
-    } on TimeoutException {
-      throw _networkError;
-    }
-  }
+  /// Sends a single timetable or Moodle API request without following redirects.
+  Future<WemustHttpResponse> send(WemustHttpRequest request) =>
+      _run(maxJsonBytes, (exchange) => exchange.send(request));
 }
+
+const _responseTooLarge = WemustClientException(
+  WemustAuthErrorCode.unexpectedResponse,
+  '校方响应超出大小限制，已停止同步。',
+);
 
 const _changedLoginPage = WemustClientException(
   WemustAuthErrorCode.pageStructureChanged,

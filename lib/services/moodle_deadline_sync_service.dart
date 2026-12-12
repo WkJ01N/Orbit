@@ -34,10 +34,12 @@ class MoodleDeadlineSyncService {
 
   Future<MoodleDeadlineSyncResult> sync({
     required WemustSyncSettings settings,
+    SchoolSyncRequest? request,
   }) async {
-    final (:fetched, :validatedToken) = await _fetchDeadlines();
+    final (:fetched, :validatedToken) = await _fetchDeadlines(request);
+    request?.checkActive();
     return serializeSyncChanges(
-      () => _apply(settings, fetched, validatedToken),
+      () => _apply(settings, fetched, validatedToken, request),
     );
   }
 
@@ -45,7 +47,9 @@ class MoodleDeadlineSyncService {
     WemustSyncSettings settings,
     MoodleDeadlineFetchResult fetched,
     String? validatedToken,
+    SchoolSyncRequest? request,
   ) async {
+    request?.checkActive();
     final sessions = await _database.getAllSessions();
     final existing = await _database.getDeadlines(includeDeleted: true);
     final now = _now();
@@ -54,29 +58,28 @@ class MoodleDeadlineSyncService {
         if (isMoodleDeadlineId(deadline.id)) deadline.id: deadline,
     };
     final events = {for (final event in fetched.events) event.eventId: event};
-    final previouslyActionable = settings.moodleKnownActionableIds.toSet();
-    final canDetectMissingEvents =
-        fetched.usedActionEventsApi && fetched.hasCompleteActionEvents;
-    final nextKnownActionable = canDetectMissingEvents
-        ? <String>{}
-        : {...previouslyActionable};
+    // A deadline can move outside the query window. Keep its last observed
+    // status until the action API explicitly reports a change.
+    final nextKnownActionable = {
+      for (final id in settings.moodleKnownActionableIds)
+        if (existingById[moodleDeadlineId(id)]?.deleted == false) id,
+    };
 
     final toSave = <Deadline>[];
     var added = 0;
     var updated = 0;
     var completed = 0;
     for (final event in events.values) {
-      if (fetched.usedActionEventsApi && event.hasActionStatus) {
-        if (event.actionable) {
-          nextKnownActionable.add(event.eventId);
-        } else {
-          nextKnownActionable.remove(event.eventId);
-        }
-      }
-
       final old = existingById[moodleDeadlineId(event.eventId)];
       if (old?.deleted == true || (old == null && !event.actionable)) {
         continue;
+      }
+      final actionable = fetched.confirmedActionable(event);
+      final wasActionable = nextKnownActionable.contains(event.eventId);
+      if (actionable == true) {
+        nextKnownActionable.add(event.eventId);
+      } else if (actionable == false) {
+        nextKnownActionable.remove(event.eventId);
       }
       final mapped = mapMoodleEventToNewDeadline(
         event,
@@ -102,11 +105,7 @@ class MoodleDeadlineSyncService {
           !mapped.dueAt.isAtSameMomentAs(old.dueAt) ||
           courseKey != old.courseKey;
       final shouldComplete =
-          fetched.usedActionEventsApi &&
-          event.hasActionStatus &&
-          !event.actionable &&
-          !old.completed &&
-          previouslyActionable.contains(event.eventId);
+          actionable == false && wasActionable && !old.completed;
       if (!hasRemoteChanges && !shouldComplete) continue;
 
       if (hasRemoteChanges) updated++;
@@ -132,27 +131,7 @@ class MoodleDeadlineSyncService {
       );
     }
 
-    if (canDetectMissingEvents) {
-      for (final old in existingById.values) {
-        final eventId = old.id.substring(kMoodleDeadlineIdPrefix.length);
-        if (old.deleted ||
-            old.completed ||
-            !previouslyActionable.contains(eventId) ||
-            events.containsKey(eventId) ||
-            old.dueAt.isBefore(fetched.windowStart) ||
-            old.dueAt.isAfter(fetched.windowEnd)) {
-          continue;
-        }
-        toSave.add(
-          old.copyWith(
-            completedAt: now,
-            autoArchivePaused: old.autoArchivePaused,
-          ),
-        );
-        completed++;
-      }
-    }
-
+    request?.checkActive();
     if (toSave.isNotEmpty) await _database.saveDeadlines(toSave);
     return MoodleDeadlineSyncResult(
       summary: MoodleSyncSummary(
@@ -172,8 +151,9 @@ class MoodleDeadlineSyncService {
   }
 
   Future<({MoodleDeadlineFetchResult fetched, String? validatedToken})>
-  _fetchDeadlines() async {
+  _fetchDeadlines(SchoolSyncRequest? request) async {
     final cached = await _credentialStore.readCachedMoodleToken();
+    request?.checkActive();
     if (cached != null && cached.trim().isNotEmpty) {
       try {
         return (
@@ -185,8 +165,10 @@ class MoodleDeadlineSyncService {
       }
     }
 
+    request?.checkActive();
     await _credentialStore.clearMoodleToken();
     final credentials = await _credentialStore.readCredentials();
+    request?.checkActive();
     if (credentials == null) {
       throw const WemustClientException(
         WemustAuthErrorCode.missingCredentials,
@@ -201,6 +183,7 @@ class MoodleDeadlineSyncService {
         password: credentials.password,
       );
     } on WemustClientException catch (error) {
+      request?.checkActive();
       if (error.code != WemustAuthErrorCode.pageStructureChanged &&
           error.code != WemustAuthErrorCode.tokenMissing) {
         rethrow;
@@ -214,7 +197,9 @@ class MoodleDeadlineSyncService {
       );
     }
 
+    request?.checkActive();
     final fetched = await _client.fetchDeadlinesWithToken(token);
+    request?.checkActive();
     await _credentialStore.saveMoodleToken(token);
     return (fetched: fetched, validatedToken: token);
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -250,12 +251,17 @@ final lastReminderScheduleReportProvider =
 class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
   Timer? _deferredResync;
   bool _disposed = false;
+  int _saveGeneration = 0;
+  int _rescheduleGeneration = 0;
+  ReminderSettings? _lastSaved;
   ReminderSettings? _latestSelection;
   Future<void> _saveQueue = Future.value();
 
   @override
   Future<ReminderSettings> build() async {
     _disposed = false;
+    final generation = ++_saveGeneration;
+    final initialSchedule = _rescheduleGeneration;
     if (Platform.isWindows) {
       WindowsReminderMaintenance.onStatus = (error) {
         if (!_disposed) {
@@ -265,51 +271,118 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
     }
     ref.onDispose(() {
       _disposed = true;
+      _saveGeneration++;
+      _rescheduleGeneration++;
       _deferredResync?.cancel();
     });
-    final settings = await ref.read(settingsServiceProvider).load();
-    if (!_disposed) {
-      ref.read(reminderConfigurationRevisionProvider.notifier).state++;
+    final service = ref.read(settingsServiceProvider);
+    await _saveQueue;
+    final settings = await service.load();
+    if (_disposed || generation != _saveGeneration) {
+      return _latestSelection ?? settings;
     }
-    if (!_disposed && Platform.isAndroid) {
+    _latestSelection = _lastSaved = settings;
+    ref.read(reminderConfigurationRevisionProvider.notifier).state++;
+    // An explicit resync can already be waiting for this initial load.
+    if (initialSchedule != _rescheduleGeneration) return settings;
+    if (Platform.isAndroid) {
       await _rescheduleReminders(settings: settings);
-    } else if (!_disposed && Platform.isWindows) {
+    } else if (Platform.isWindows) {
       // Preferences can render immediately; OS scheduling is maintenance work.
       scheduleResync();
     }
     return _latestSelection ?? settings;
   }
 
-  Future<int> _saveAndReschedule(ReminderSettings updated) async {
-    _deferredResync?.cancel();
-    _latestSelection = updated;
-    state = AsyncData(updated);
-    final service = ref.read(settingsServiceProvider);
-    _saveQueue = _saveQueue
-        .catchError((Object error) {
-          debugPrint('Previous reminder save failed: $error');
-        })
-        .then((_) => service.save(updated));
-    await _saveQueue;
-    ref.read(reminderConfigurationRevisionProvider.notifier).state++;
-    return _rescheduleReminders();
+  void _select(ReminderSettings settings) {
+    _latestSelection = settings;
+    state = AsyncData(settings);
   }
 
-  Future<int> setCustomRules(List<CustomReminderRule> rules) {
-    final current = state.value ?? const ReminderSettings();
-    final previous = {for (final rule in current.customRules) rule.id: rule};
+  Future<int> _saveAndReschedule(
+    ReminderSettings Function(ReminderSettings) edit,
+  ) async {
+    _lastSaved ??= state.valueOrNull ?? await future;
+    if (_disposed) return 1;
+    final before = _latestSelection ?? _lastSaved!;
+    final preview = edit(before);
+    final generation = ++_saveGeneration;
+    _select(preview);
+    final service = ref.read(settingsServiceProvider);
+    final write = _saveQueue.then((_) async {
+      // An earlier optimistic edit may have failed while this one waited.
+      try {
+        final updated = identical(before, _lastSaved)
+            ? preview
+            : edit(_lastSaved!);
+        if (!_disposed && generation == _saveGeneration && updated != preview) {
+          _select(updated);
+        }
+        await service.save(updated);
+        _lastSaved = updated;
+      } catch (_) {
+        if (!_disposed && generation == _saveGeneration) _select(_lastSaved!);
+        // SharedPreferences updates its in-memory cache before writing to disk.
+        // A subsequent reload or backup must not pick up the rejected value.
+        try {
+          await SharedPreferences.getInstance()
+              .then((prefs) => prefs.reload())
+              .timeout(const Duration(seconds: 3));
+        } catch (_) {
+          debugPrint('Reminder preferences reload failed');
+        }
+        rethrow;
+      }
+    });
+    _saveQueue = write.catchError((Object _) {});
+    await write;
+    if (_disposed) return 1;
+    _deferredResync?.cancel();
+    ref.read(reminderConfigurationRevisionProvider.notifier).state++;
+    return _rescheduleReminders(settings: _lastSaved);
+  }
+
+  /// Pass the original rules when retrying a change or editing a subset.
+  Future<int> setCustomRules(
+    List<CustomReminderRule> rules, {
+    List<CustomReminderRule>? previousRules,
+  }) {
+    final baseline =
+        previousRules ?? state.valueOrNull?.customRules ?? const [];
+    final previous = {for (final rule in baseline) rule.id: rule};
     final now = DateTime.now();
-    return _saveAndReschedule(
-      current.copyWith(
+    final next = {
+      for (final rule in rules)
+        rule.id: rule.enabled && previous[rule.id]?.enabled != true
+            ? rule.copyWith(activeFrom: now)
+            : rule,
+    };
+    final deleted = previous.keys.toSet().difference(next.keys.toSet());
+    CustomReminderRule apply(CustomReminderRule saved) {
+      final old = previous[saved.id];
+      final changed = next[saved.id];
+      if (old == null || changed == null || old == changed) return saved;
+      if (old == saved) return changed;
+      // A queued rename, for example, must not also repeat a rejected toggle.
+      final original = old.toJson();
+      final delta = changed.toJson()
+        ..removeWhere(
+          (key, value) => jsonEncode(value) == jsonEncode(original[key]),
+        );
+      return CustomReminderRule.fromJson({...saved.toJson(), ...delta});
+    }
+
+    return _saveAndReschedule((current) {
+      final ids = current.customRules.map((rule) => rule.id).toSet();
+      return current.copyWith(
         customRules: [
-          for (final rule in rules)
-            rule.enabled &&
-                    (previous[rule.id] == null || !previous[rule.id]!.enabled)
-                ? rule.copyWith(activeFrom: now)
-                : rule,
+          for (final rule in current.customRules)
+            if (!deleted.contains(rule.id)) apply(rule),
+          for (final rule in next.values)
+            if (!previous.containsKey(rule.id) && !ids.contains(rule.id)) rule,
         ],
-      ),
-    );
+      );
+    });
   }
 
   Future<int> setStrong(StrongReminderSettings strong) async {
@@ -317,30 +390,28 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
       'sync_sound_reselect',
       {'required': false},
     );
-    return _saveAndReschedule(
-      (state.value ?? const ReminderSettings()).copyWith(strong: strong),
-    );
+    return _saveAndReschedule((current) => current.copyWith(strong: strong));
   }
 
   Future<int> updateLeadMinutes(int minutes) async {
-    final current = state.value ?? const ReminderSettings();
-    return _saveAndReschedule(current.copyWith(leadMinutes: minutes));
+    return _saveAndReschedule(
+      (current) => current.copyWith(leadMinutes: minutes),
+    );
   }
 
   Future<int> setEnabled(bool enabled) async {
-    final current = state.value ?? const ReminderSettings();
-    return _saveAndReschedule(current.copyWith(enabled: enabled));
+    return _saveAndReschedule((current) => current.copyWith(enabled: enabled));
   }
 
   Future<int> setNextDaySummaryEnabled(bool enabled) async {
-    final current = state.value ?? const ReminderSettings();
-    return _saveAndReschedule(current.copyWith(nextDaySummaryEnabled: enabled));
+    return _saveAndReschedule(
+      (current) => current.copyWith(nextDaySummaryEnabled: enabled),
+    );
   }
 
   Future<int> setNextDaySummaryTime(TimeOfDay time) async {
-    final current = state.value ?? const ReminderSettings();
     return _saveAndReschedule(
-      current.copyWith(
+      (current) => current.copyWith(
         nextDaySummaryHour: time.hour,
         nextDaySummaryMinute: time.minute,
       ),
@@ -348,9 +419,8 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
   }
 
   Future<int> setNextDayRemindWhenNoClass(bool enabled) async {
-    final current = state.value ?? const ReminderSettings();
     return _saveAndReschedule(
-      current.copyWith(nextDayRemindWhenNoClass: enabled),
+      (current) => current.copyWith(nextDayRemindWhenNoClass: enabled),
     );
   }
 
@@ -360,13 +430,12 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
     String? noClassTitle,
     String? noClassBody,
   }) async {
-    final current = state.value ?? const ReminderSettings();
     final wt = withClassTitle?.trim() ?? '';
     final wb = withClassBody?.trim() ?? '';
     final nt = noClassTitle?.trim() ?? '';
     final nb = noClassBody?.trim() ?? '';
     return _saveAndReschedule(
-      current.copyWith(
+      (current) => current.copyWith(
         nextDayWithClassTitleTemplate: wt.isEmpty ? null : wt,
         nextDayWithClassBodyTemplate: wb.isEmpty ? null : wb,
         nextDayNoClassTitleTemplate: nt.isEmpty ? null : nt,
@@ -380,11 +449,10 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
   }
 
   Future<int> updateClassLeadTemplates({String? title, String? body}) async {
-    final current = state.value ?? const ReminderSettings();
     final t = title?.trim() ?? '';
     final b = body?.trim() ?? '';
     return _saveAndReschedule(
-      current.copyWith(
+      (current) => current.copyWith(
         classLeadTitleTemplate: t.isEmpty ? null : t,
         classLeadBodyTemplate: b.isEmpty ? null : b,
         clearClassLeadTitleTemplate: t.isEmpty,
@@ -394,11 +462,10 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
   }
 
   Future<int> updateCheckInTemplates({String? title, String? body}) async {
-    final current = state.value ?? const ReminderSettings();
     final t = title?.trim() ?? '';
     final b = body?.trim() ?? '';
     return _saveAndReschedule(
-      current.copyWith(
+      (current) => current.copyWith(
         checkInTitleTemplate: t.isEmpty ? null : t,
         checkInBodyTemplate: b.isEmpty ? null : b,
         clearCheckInTitleTemplate: t.isEmpty,
@@ -408,9 +475,8 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
   }
 
   Future<int> setCheckInReminderEnabled(bool enabled) async {
-    final current = state.value ?? const ReminderSettings();
     return _saveAndReschedule(
-      current.copyWith(checkInReminderEnabled: enabled),
+      (current) => current.copyWith(checkInReminderEnabled: enabled),
     );
   }
 
@@ -423,15 +489,16 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
     final service = ref.read(settingsServiceProvider);
     while (!_disposed) {
       final writes = _saveQueue;
-      await writes.catchError((Object _) {});
+      await writes;
       if (_disposed) return;
       final settings = await service.load();
       if (_disposed) return;
       // An edit made during this read still has to reach storage before the
       // reload can replace the optimistic state.
       if (!identical(writes, _saveQueue)) continue;
-      _latestSelection = settings;
-      state = AsyncData(settings);
+      _saveGeneration++;
+      _lastSaved = settings;
+      _select(settings);
       ref.read(reminderConfigurationRevisionProvider.notifier).state++;
       await resyncReminders();
       return;
@@ -447,83 +514,101 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
   }
 
   Future<int> _rescheduleReminders({ReminderSettings? settings}) async {
+    final generation = ++_rescheduleGeneration;
     try {
-      final effectiveSettings =
-          settings ?? state.value ?? const ReminderSettings();
-      final locale = ref.read(localeProvider);
-      final copy = notificationCopyFor(locale);
-      final repository = ref.read(scheduleRepositoryProvider);
-      final List<CourseSession> all;
-      final List<CourseSession> upcoming;
-      final sessionsAsync = ref.read(sessionsProvider);
-      if (sessionsAsync.hasValue && !sessionsAsync.isLoading) {
-        all = sessionsAsync.value!;
-        final now = DateTime.now();
-        upcoming = all.where((session) => session.endAt.isAfter(now)).toList();
-      } else {
-        all = await repository.getAllSessions();
-        upcoming = await repository.getUpcomingSessions();
+      return await _runReschedule(
+        generation,
+        settings,
+      ).timeout(const Duration(seconds: 30));
+    } catch (error) {
+      if (!_disposed && generation == _rescheduleGeneration) {
+        // Invalidate any late reply before publishing the retryable failure.
+        _rescheduleGeneration++;
+        final code = error is TimeoutException ? 'timeout' : 'schedule';
+        debugPrint('Reminder reschedule failed ($code)');
+        ref.read(lastRescheduleErrorProvider.notifier).state = code;
       }
-      final scheduler = ref.read(reminderSchedulerProvider);
-      final database = ref.read(appDatabaseProvider);
-      scheduler.database = database;
-      await scheduler.rescheduleAll(
-        upcomingSessions: upcoming,
-        allSessions: all,
-        deadlines: await database.getDeadlines(),
-        settings: effectiveSettings,
-        copy: copy,
-        periodPlans:
-            (await ref.read(settingsServiceProvider).loadImportConfiguration())
-                .periodTimes,
-      );
-      if (_disposed) return 0;
-      final failures = scheduler.lastScheduleFailureCount;
-      ref.read(lastScheduledCountProvider.notifier).state =
-          scheduler.lastPendingCount;
-      ref.read(lastReminderScheduleReportProvider.notifier).state =
-          scheduler.lastScheduleReport;
-      if (scheduler.lastScheduleVerificationFailed) {
-        ref.read(lastRescheduleErrorProvider.notifier).state = 'verify';
-      } else if (failures > 0) {
-        ref.read(lastRescheduleErrorProvider.notifier).state =
-            'partial:$failures';
-      } else {
-        final prefs = await SharedPreferences.getInstance();
-        if (Platform.isWindows &&
-            prefs.getString('windows_reminder_failure') == 'maintenance') {
-          try {
-            await WindowsReminderMaintenance.register();
-          } catch (error) {
-            debugPrint('Maintenance retry failed: $error');
-          }
-        }
-        if (Platform.isWindows &&
-            prefs.getString('windows_reminder_failure') == 'schedule') {
-          await prefs.remove('windows_reminder_failure');
-        }
-        ref.read(lastRescheduleErrorProvider.notifier).state = prefs.getString(
-          'windows_reminder_failure',
-        );
-        if (Platform.isAndroid &&
-            await AndroidNativeReminderService.instance.runtimeStatus() !=
-                null) {
-          ref.read(lastRescheduleErrorProvider.notifier).state = 'strong';
-        }
-      }
-      if (!scheduler.lastScheduleReport.isBlocked &&
-          !scheduler.lastScheduleReport.verificationFailed) {
-        scheduler.markRescheduleSuccess();
-      }
-      return failures;
-    } catch (error, stackTrace) {
-      debugPrint('Reminder reschedule failed: $error');
-      debugPrint('$stackTrace');
-      if (!_disposed) {
-        ref.read(lastRescheduleErrorProvider.notifier).state = '$error';
-      }
-      return 0;
+      return 1;
     }
+  }
+
+  Future<int> _runReschedule(int generation, ReminderSettings? settings) async {
+    bool stale() => _disposed || generation != _rescheduleGeneration;
+    final effectiveSettings = settings ?? _lastSaved ?? await future;
+    if (stale()) return 1;
+    final locale = ref.read(localeProvider);
+    final copy = notificationCopyFor(locale);
+    final repository = ref.read(scheduleRepositoryProvider);
+    final List<CourseSession> all;
+    final List<CourseSession> upcoming;
+    final sessionsAsync = ref.read(sessionsProvider);
+    if (sessionsAsync.hasValue && !sessionsAsync.isLoading) {
+      all = sessionsAsync.value!;
+      final now = DateTime.now();
+      upcoming = all.where((session) => session.endAt.isAfter(now)).toList();
+    } else {
+      all = await repository.getAllSessions();
+      upcoming = await repository.getUpcomingSessions();
+    }
+    if (stale()) return 1;
+    final scheduler = ref.read(reminderSchedulerProvider);
+    final database = ref.read(appDatabaseProvider);
+    final service = ref.read(settingsServiceProvider);
+    final deadlines = await database.getDeadlines();
+    final periodPlans = (await service.loadImportConfiguration()).periodTimes;
+    if (stale()) return 1;
+    scheduler.database = database;
+    await scheduler.rescheduleAll(
+      upcomingSessions: upcoming,
+      allSessions: all,
+      deadlines: deadlines,
+      settings: effectiveSettings,
+      copy: copy,
+      periodPlans: periodPlans,
+    );
+    if (stale()) return 1;
+    final report = scheduler.lastScheduleReport;
+    final failures = scheduler.lastScheduleFailureCount;
+    ref.read(lastScheduledCountProvider.notifier).state =
+        scheduler.lastPendingCount;
+    ref.read(lastReminderScheduleReportProvider.notifier).state = report;
+    if (report.isBlocked) {
+      ref.read(lastRescheduleErrorProvider.notifier).state = 'schedule';
+      return failures > 0 ? failures : 1;
+    } else if (scheduler.lastScheduleVerificationFailed || report.pending < 0) {
+      ref.read(lastRescheduleErrorProvider.notifier).state = 'verify';
+      return failures > 0 ? failures : 1;
+    } else if (failures > 0) {
+      ref.read(lastRescheduleErrorProvider.notifier).state =
+          'partial:$failures';
+    } else {
+      final prefs = await SharedPreferences.getInstance();
+      if (Platform.isWindows &&
+          prefs.getString('windows_reminder_failure') == 'maintenance') {
+        try {
+          await WindowsReminderMaintenance.register();
+        } catch (_) {
+          debugPrint('Reminder maintenance retry failed');
+        }
+      }
+      if (Platform.isWindows &&
+          prefs.getString('windows_reminder_failure') == 'schedule') {
+        await prefs.remove('windows_reminder_failure');
+      }
+      if (stale()) return 1;
+      ref.read(lastRescheduleErrorProvider.notifier).state = prefs.getString(
+        'windows_reminder_failure',
+      );
+      if (Platform.isAndroid &&
+          await AndroidNativeReminderService.instance.runtimeStatus() != null &&
+          !stale()) {
+        ref.read(lastRescheduleErrorProvider.notifier).state = 'strong';
+      }
+    }
+    if (!stale() && failures == 0) {
+      scheduler.markRescheduleSuccess();
+    }
+    return failures;
   }
 }
 

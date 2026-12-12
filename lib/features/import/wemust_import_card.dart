@@ -8,6 +8,7 @@ import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/navigation_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/wemust_schedule_sync_service.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
 
 class WemustImportCard extends ConsumerStatefulWidget {
@@ -53,7 +54,11 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
       _manualError = null;
     });
     try {
-      await ref.read(wemustSyncProvider.notifier).syncNow();
+      final notifier = ref.read(wemustSyncProvider.notifier);
+      await notifier.withRemovalPrompt(
+        (removed, replaced) => _confirmRemoval(context, removed, replaced),
+        notifier.syncNow,
+      );
       if (!mounted) return;
       final result = ref.read(wemustSyncProvider).valueOrNull;
       if (result != null &&
@@ -115,9 +120,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
   }
 
   Future<void> _signOut() async {
-    if (_accountAction || _syncing(ref.read(wemustSyncProvider).valueOrNull)) {
-      return;
-    }
+    if (_accountAction) return;
     setState(() => _accountAction = true);
     try {
       final confirmed = await showDialog<bool>(
@@ -441,7 +444,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                   ),
                   OutlinedButton(
                     key: const Key('wemust-switch-account'),
-                    onPressed: enabled ? _signOut : null,
+                    onPressed: _accountAction ? null : _signOut,
                     child: Text(
                       l.wemustSwitchAccount,
                       textAlign: TextAlign.center,
@@ -938,9 +941,11 @@ class _WemustLoginDialogState extends ConsumerState<_WemustLoginDialog> {
       _failure = null;
     });
     try {
-      await ref
-          .read(wemustSyncProvider.notifier)
-          .signInAndImport(username: username, password: password);
+      final notifier = ref.read(wemustSyncProvider.notifier);
+      await notifier.withRemovalPrompt(
+        (removed, replaced) => _confirmRemoval(context, removed, replaced),
+        () => notifier.signInAndImport(username: username, password: password),
+      );
       if (!mounted) return;
       final result = ref.read(wemustSyncProvider).valueOrNull;
       if (result != null &&
@@ -1053,6 +1058,48 @@ class _WemustLoginDialogState extends ConsumerState<_WemustLoginDialog> {
       ),
     );
   }
+}
+
+Future<WemustRemovalChoice?> _confirmRemoval(
+  BuildContext context,
+  int removed,
+  int replaced,
+) async {
+  if (!context.mounted) return null;
+  final l = AppLocalizations.of(context)!;
+  final (message, keep, replace) = switch (l.localeName) {
+    'en' => (
+      'Existing classes may belong to another account. Replacing them will remove $removed and overwrite $replaced.',
+      'Keep old classes',
+      'Replace',
+    ),
+    'zh_Hant' => ('舊課可能來自其他帳號。替換將移除 $removed 節、覆蓋 $replaced 節。', '保留舊課', '替換'),
+    _ => ('旧课可能来自其他账号。替换将移除 $removed 节、覆盖 $replaced 节。', '保留旧课', '替换'),
+  };
+  return showDialog<WemustRemovalChoice>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(l.wemustImportTitle),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l.actionCancel),
+        ),
+        OutlinedButton(
+          onPressed: () => Navigator.pop(context, WemustRemovalChoice.keep),
+          child: Text(keep),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+          onPressed: () => Navigator.pop(context, WemustRemovalChoice.replace),
+          child: Text(replace),
+        ),
+      ],
+    ),
+  );
 }
 
 class _WemustDialog extends StatelessWidget {

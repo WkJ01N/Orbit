@@ -16,6 +16,7 @@ import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/moodle_deadline_client.dart';
 import 'package:orbit/services/moodle_deadline_sync_service.dart';
+import 'package:orbit/services/must_cas_client.dart' show SchoolSyncRequest;
 import 'package:orbit/services/secure_key_value_store.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/settings_sync_codec.dart';
@@ -87,16 +88,19 @@ class _Database implements AppDatabase {
 }
 
 class _ActionTransport implements WemustHttpTransport {
-  _ActionTransport(this.events);
+  _ActionTransport(List<Object?> rows) : this.filtered((_) => rows);
 
-  final List<Object?> events;
+  _ActionTransport.filtered(this.events);
+
+  final List<Object?> Function(Map<String, String> form) events;
 
   @override
   Future<WemustHttpResponse> send(WemustHttpRequest request) async {
-    expect(Uri.splitQueryString(request.body!)['wsfunction'], _actionFunction);
+    final form = Uri.splitQueryString(request.body!);
+    expect(form['wsfunction'], _actionFunction);
     return WemustHttpResponse(
       statusCode: 200,
-      body: jsonEncode({'events': events}),
+      body: jsonEncode({'events': events(form)}),
     );
   }
 }
@@ -220,9 +224,17 @@ class _TimetableService implements WemustScheduleSyncService {
     required WemustSyncSettings settings,
     required bool preferEnglish,
     String? overrideTerm,
+    SchoolSyncRequest? request,
+    WemustRemovalPrompt? confirmRemoval,
+    Future<void> Function(WemustSignInResult)? beforeCommit,
   }) async {
     signInCalls++;
-    return WemustSignInResult(syncResult: _result(), token: _timetableToken);
+    final result = WemustSignInResult(
+      syncResult: _result(),
+      token: _timetableToken,
+    );
+    await beforeCommit?.call(result);
+    return result;
   }
 
   @override
@@ -230,6 +242,8 @@ class _TimetableService implements WemustScheduleSyncService {
     required WemustSyncSettings settings,
     required bool preferEnglish,
     String? overrideTerm,
+    SchoolSyncRequest? request,
+    WemustRemovalPrompt? confirmRemoval,
   }) async {
     syncCalls++;
     return _result();
@@ -779,7 +793,73 @@ void main() {
     });
 
     test(
-      'marks submitted work once and preserves a subsequent manual undo',
+      'a deferral beyond 180 days preserves pending work until it returns',
+      () async {
+        var due = _now.add(const Duration(days: 5));
+        var submitted = false;
+        final transport = _ActionTransport.filtered((form) {
+          final timestamp = due.millisecondsSinceEpoch ~/ 1000;
+          if (timestamp > int.parse(form['timesortto']!)) return [];
+          return [
+            for (final id in [1, 2, 3, 4])
+              {
+                'id': id,
+                'name': 'Exercise $id',
+                'timesort': timestamp,
+                'eventtype': 'due',
+                'action': {'actionable': id != 2 || !submitted},
+              },
+          ];
+        });
+        late final _Harness harness;
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => harness.now,
+        );
+        addTearDown(client.close);
+        final database = _Database();
+        harness = _Harness(client: client, database: database);
+        final notifier = await harness.start();
+        await harness.store.saveMoodleToken(_cachedMoodleToken);
+        await notifier.syncMoodleOnly();
+        expect(harness.state.settings.moodleLastSummary?.added, 4);
+        final original = database.deadlines['moodle:1']!;
+        database.deadlines['moodle:3'] = database.deadlines['moodle:3']!
+            .copyWith(completedAt: _now);
+        final deleted = database.deadlines['moodle:4']!.copyWith(
+          deletedAt: _now,
+        );
+        database.deadlines[deleted.id] = deleted;
+
+        due = _now.add(const Duration(days: 181));
+        for (var i = 0; i < 2; i++) {
+          await notifier.syncMoodleOnly();
+          expect(harness.state.settings.moodleLastSummary?.hasChanges, isFalse);
+          expect(
+            harness.state.settings.moodleKnownActionableIds,
+            containsAll(['1', '2']),
+          );
+          expect(database.deadlines[original.id], same(original));
+          expect(database.deadlines['moodle:2']!.completedAt, isNull);
+          expect(database.saves, hasLength(1));
+          expect(harness.reminders.refreshes, 1);
+        }
+
+        harness.now = _now.add(const Duration(days: 2));
+        submitted = true;
+        await notifier.syncMoodleOnly();
+        expect(harness.state.settings.moodleLastSummary?.completed, 1);
+        expect(database.deadlines[original.id]!.dueAt, due);
+        expect(database.deadlines[original.id]!.completedAt, isNull);
+        expect(database.deadlines['moodle:2']!.completedAt, harness.now);
+        expect(database.deadlines['moodle:3']!.completedAt, _now);
+        expect(database.deadlines[deleted.id], same(deleted));
+        expect(harness.reminders.refreshes, 2);
+      },
+    );
+
+    test(
+      'marks only explicit submissions once and preserves a manual undo',
       () async {
         final database = _Database(
           deadlines: [
@@ -809,18 +889,21 @@ void main() {
           ),
         );
 
-        expect(result.summary.completed, 2);
-        expect(result.nextKnownActionableIds, ['a-first', 'z-last']);
-        expect(database.deadlines['moodle:missing']?.completedAt, _now);
+        expect(result.summary.completed, 1);
+        expect(result.nextKnownActionableIds, [
+          'a-first',
+          'missing',
+          'outside',
+          'z-last',
+        ]);
+        expect(database.deadlines['moodle:missing']?.completedAt, isNull);
         expect(database.deadlines['moodle:submitted']?.completedAt, _now);
         expect(database.deadlines['moodle:outside']?.completedAt, isNull);
         expect(database.saves, hasLength(1));
 
-        for (final id in ['moodle:missing', 'moodle:submitted']) {
-          database.deadlines[id] = database.deadlines[id]!.copyWith(
-            clearCompleted: true,
-          );
-        }
+        database.deadlines['moodle:submitted'] = database
+            .deadlines['moodle:submitted']!
+            .copyWith(clearCompleted: true);
         final next = await harness.service.sync(
           settings: WemustSyncSettings(
             moodleKnownActionableIds: result.nextKnownActionableIds,
@@ -925,6 +1008,33 @@ void main() {
   });
 
   group('Moodle sync provider', () {
+    test(
+      'sign-out frees a blocked refresh and rejects late deadlines and tokens',
+      () async {
+        final release = Completer<void>();
+        final client = _MoodleClient(_fetchResult(events: [_event('late')]))
+          ..fetchStarted = Completer<void>()
+          ..holdFetch = release.future;
+        final harness = _Harness(client: client, database: _Database());
+        final notifier = await harness.start();
+        final pending = notifier.syncMoodleOnly();
+        try {
+          await client.fetchStarted!.future;
+          await notifier.signOut().timeout(const Duration(seconds: 2));
+          await pending.timeout(const Duration(seconds: 2));
+          expect(harness.state.isSignedIn, isFalse);
+          expect(await harness.store.readCredentials(), isNull);
+        } finally {
+          release.complete();
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(await harness.store.readCachedMoodleToken(), isNull);
+        expect(harness.database.saves, isEmpty);
+        expect(harness.state.settings.moodleLastSummary, isNull);
+        expect(harness.reminders.refreshes, 0);
+      },
+    );
+
     test(
       'manual DDL refresh cannot override the timetable Wi-Fi policy',
       () async {
