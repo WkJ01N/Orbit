@@ -170,7 +170,15 @@ class WebDavClient {
       headers: const {'Depth': '0', 'Content-Type': _xmlType},
       body: _probeProperties,
     );
-    _requireStatus(response, const {200, 207, 404});
+    _requireStatus(response.statusCode, const {200, 207, 404});
+    if (response.statusCode == 404 || response.body.isEmpty) return;
+    // A 207 is only the envelope. A failed Depth: 0 response must not
+    // make the caller persist credentials as if the probe had succeeded.
+    final resources = _resources(response);
+    if (resources.isEmpty) throw _invalidData;
+    for (final resource in resources) {
+      _checkCollectionStatus(resource);
+    }
   }
 
   /// Creates the configured directory and each additional segment in order.
@@ -191,7 +199,17 @@ class WebDavClient {
         pathSegments: [...path.take(length), ''],
       );
       final response = await _send(creds, 'MKCOL', directory);
-      _requireStatus(response, const {200, 201, 204, 301, 405});
+      _requireStatus(response.statusCode, const {200, 201, 204, 301, 405});
+      final location = response.header('Location');
+      if (response.statusCode == 301 && location != null) {
+        final redirect = Uri.tryParse(location);
+        if (redirect == null) _throwStatus(301);
+        final destination = directory.resolveUri(redirect);
+        if (!_isLocalResource(directory, destination) ||
+            !_sameCollectionPath(directory, destination)) {
+          _throwStatus(301);
+        }
+      }
     }
   }
 
@@ -207,9 +225,13 @@ class WebDavClient {
       headers: {'If-None-Match': ?ifNoneMatch},
     );
     if (response.statusCode == 404) return null;
-    final etag = response.header('ETag');
+    final etag = _entityTag(response);
     if (response.statusCode == 304) {
-      if (ifNoneMatch == null) {
+      if (ifNoneMatch == null ||
+          (etag == null && response.header('ETag') != null) ||
+          (etag != null &&
+              _singleTag.hasMatch(ifNoneMatch) &&
+              _opaqueTag(etag) != _opaqueTag(ifNoneMatch))) {
         throw const WebDavException(
           WebDavErrorCode.invalidData,
           'The WebDAV server returned an unexpected Not Modified response.',
@@ -218,7 +240,7 @@ class WebDavClient {
       }
       return WebDavGetResult(etag: etag ?? ifNoneMatch, notModified: true);
     }
-    _requireStatus(response, const {200});
+    _requireStatus(response.statusCode, const {200});
     return WebDavGetResult(bytes: response.body, etag: etag);
   }
 
@@ -242,8 +264,8 @@ class WebDavClient {
       },
       body: bytes,
     );
-    _requireStatus(response, const {200, 201, 204});
-    return response.header('ETag');
+    _requireStatus(response.statusCode, const {200, 201, 204});
+    return _entityTag(response);
   }
 
   Future<void> deleteFile(WebDavCredentials creds, String relativeFile) async {
@@ -252,7 +274,7 @@ class WebDavClient {
       'DELETE',
       _fileUri(creds, relativeFile),
     );
-    _requireStatus(response, const {200, 204, 404});
+    _requireStatus(response.statusCode, const {200, 204, 404});
   }
 
   Future<List<WebDavDirectoryEntry>> listDirectory(
@@ -268,19 +290,44 @@ class WebDavClient {
       body: _directoryProperties,
     );
     if (response.statusCode == 404) return const [];
-    _requireStatus(response, const {200, 207});
+    _requireStatus(response.statusCode, const {200, 207});
+    final entries = <String, WebDavDirectoryEntry>{};
+    for (final resource in _resources(response)) {
+      final href = _child(resource, 'href')?.innerText.trim();
+      if (href == null || href.isEmpty) continue;
+      try {
+        final uri = directory.resolve(href);
+        if (!_isLocalResource(directory, uri)) continue;
+        if (_sameCollectionPath(directory, uri)) {
+          _checkCollectionStatus(resource);
+          continue;
+        }
+        final entry = _directoryEntry(resource, directory, uri);
+        if (entry == null) continue;
+        // Retention counts distinct files. If aliases disagree on type,
+        // never offer a possible collection for snapshot deletion.
+        if (entry.isDirectory || !entries.containsKey(entry.fileName)) {
+          entries[entry.fileName] = entry;
+        }
+      } on FormatException {
+        throw _invalidData;
+      } on ArgumentError {
+        throw _invalidData;
+      }
+    }
+    return entries.values.toList();
+  }
+
+  List<XmlElement> _resources(WebDavHttpResponse response) {
     try {
       final doc = XmlDocument.parse(utf8.decode(response.body));
       final root = doc.rootElement;
       if (doc.doctypeElement != null || _localName(root) != 'multistatus') {
         throw _invalidData;
       }
-      return [
-        for (final child in root.childElements.where(
-          (node) => _localName(node) == 'response',
-        ))
-          ?_directoryEntry(child, directory),
-      ];
+      return root.childElements
+          .where((node) => _localName(node) == 'response')
+          .toList();
     } on XmlException {
       throw _invalidData;
     } on FormatException {
@@ -305,7 +352,13 @@ class WebDavClient {
   }) {
     try {
       creds.config.validate();
-      return creds.config.resolvePath(relativePath, directory: directory);
+      // Uri.decodeComponent accepts escaped bytes only alongside ASCII.
+      // Leave existing escapes intact for the model's traversal checks.
+      final path = relativePath.replaceAllMapped(
+        RegExp(r'[^\x00-\x7f]+'),
+        (match) => Uri.encodeComponent(match[0]!),
+      );
+      return creds.config.resolvePath(path, directory: directory);
     } on FormatException {
       throw _invalidConfig;
     } on ArgumentError {
@@ -340,9 +393,28 @@ class WebDavClient {
     }
   }
 
-  void _requireStatus(WebDavHttpResponse response, Set<int> accepted) {
-    final status = response.statusCode;
+  void _checkCollectionStatus(XmlElement resource) {
+    final status = _davStatus(resource);
+    if (status != null && !_successful(status) && status != 404) {
+      _throwStatus(status);
+    }
+    int? failure;
+    for (final part in resource.childElements) {
+      if (_localName(part) != 'propstat') continue;
+      final code = _davStatus(part);
+      // Some servers do not implement every requested property.
+      if (_successful(code)) return;
+      if (code != 404) failure ??= code;
+    }
+    if (failure != null) _throwStatus(failure);
+  }
+
+  void _requireStatus(int status, Set<int> accepted) {
     if (accepted.contains(status)) return;
+    _throwStatus(status);
+  }
+
+  Never _throwStatus(int status) {
     final code = switch (status) {
       401 => WebDavErrorCode.unauthorized,
       403 => WebDavErrorCode.forbidden,
@@ -368,20 +440,78 @@ XmlElement? _child(XmlElement element, String localName) {
   return null;
 }
 
-bool _isSuccessful(XmlElement element) {
-  final status = _child(element, 'status')?.innerText;
-  return status == null || RegExp(r'\s2\d\d(?:\s|$)').hasMatch(status);
-}
+// A response ETag denotes one representation. Replaying a joined header as
+// If-Match would allow *any* of the listed versions to be overwritten.
+final _singleTag = RegExp(r'^(?:W/)?"[\x21\x23-\x7e\x80-\xff]*"$');
 
-WebDavDirectoryEntry? _directoryEntry(XmlElement response, Uri directory) {
-  final href = _child(response, 'href')?.innerText.trim();
-  if (href == null || href.isEmpty || !_isSuccessful(response)) return null;
-  final uri = directory.resolve(href);
-  if (!uri.hasAuthority ||
-      uri.scheme != directory.scheme ||
-      uri.origin != directory.origin) {
+String _opaqueTag(String value) =>
+    value.startsWith('W/') ? value.substring(2) : value;
+
+String? _entityTag(WebDavHttpResponse response) {
+  final values = response.headers.entries.where(
+    (entry) => entry.key.toLowerCase() == 'etag',
+  );
+  if (values.length != 1) return null;
+  final value = values.single.value.trim();
+  if (_singleTag.hasMatch(value)) return value;
+  // Preserve legacy servers' unquoted, single-token validators.
+  if (value.isEmpty ||
+      value == '*' ||
+      value.toLowerCase().startsWith('w/') ||
+      value.contains(RegExp(r'[\x00-\x20",\x7f]'))) {
     return null;
   }
+  return value;
+}
+
+bool _isLocalResource(Uri directory, Uri uri) =>
+    uri.hasAuthority &&
+    uri.scheme == directory.scheme &&
+    uri.host == directory.host &&
+    uri.port == directory.port &&
+    uri.userInfo.isEmpty &&
+    !uri.hasQuery &&
+    !uri.hasFragment;
+
+bool _sameCollectionPath(Uri directory, Uri uri) {
+  // Compare segments so a literal '+' and its encoded form agree without
+  // allowing an escaped slash to become a path separator.
+  try {
+    return uri
+            .replace(
+              pathSegments: [
+                ...uri.pathSegments,
+                if (!uri.path.endsWith('/')) '',
+              ],
+            )
+            .path ==
+        directory.path;
+  } on FormatException {
+    throw WebDavClient._invalidData;
+  }
+}
+
+final _statusLine = RegExp(
+  r'^(?:HTTP/\d+(?:\.\d+)?\s+)?([1-5]\d\d)(?:\s|$)',
+  caseSensitive: false,
+);
+
+int? _davStatus(XmlElement element) {
+  final status = _child(element, 'status')?.innerText.trim();
+  if (status == null) return null;
+  final match = _statusLine.firstMatch(status);
+  if (match == null) throw WebDavClient._invalidData;
+  return int.parse(match[1]!);
+}
+
+bool _successful(int? code) => code == null || (code >= 200 && code < 300);
+
+WebDavDirectoryEntry? _directoryEntry(
+  XmlElement response,
+  Uri directory,
+  Uri uri,
+) {
+  if (!_successful(_davStatus(response))) return null;
 
   final parent = directory.pathSegments
       .where((part) => part.isNotEmpty)
@@ -400,12 +530,21 @@ WebDavDirectoryEntry? _directoryEntry(XmlElement response, Uri directory) {
     return null;
   }
 
-  final properties = [
-    response,
-    for (final child in response.childElements)
-      if (_localName(child) == 'propstat' && _isSuccessful(child))
-        ?_child(child, 'prop'),
-  ];
+  final properties = [response];
+  var hasPropstat = false;
+  var failedType = false;
+  for (final part in response.childElements) {
+    if (_localName(part) != 'propstat') continue;
+    hasPropstat = true;
+    final prop = _child(part, 'prop');
+    if (prop == null) continue;
+    if (_successful(_davStatus(part))) {
+      properties.add(prop);
+    } else if (_child(prop, 'resourcetype') != null) {
+      failedType = true;
+    }
+  }
+  if (hasPropstat && properties.length == 1) return null;
   XmlElement? property(String localName) {
     for (final element in properties) {
       final value = _child(element, localName);
@@ -419,6 +558,7 @@ WebDavDirectoryEntry? _directoryEntry(XmlElement response, Uri directory) {
   );
   final modified = property('getlastmodified')?.innerText.trim();
   final kind = property('resourcetype');
+  if (failedType && kind == null && !uri.path.endsWith('/')) return null;
   return WebDavDirectoryEntry(
     fileName: name,
     path: uri.path,

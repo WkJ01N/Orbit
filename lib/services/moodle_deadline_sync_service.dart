@@ -1,6 +1,7 @@
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/wemust_sync.dart';
+import 'package:orbit/services/cloud_sync_queue.dart';
 import 'package:orbit/services/moodle_deadline_client.dart';
 import 'package:orbit/services/moodle_deadline_mapper.dart';
 import 'package:orbit/services/must_cas_client.dart';
@@ -35,6 +36,16 @@ class MoodleDeadlineSyncService {
     required WemustSyncSettings settings,
   }) async {
     final (:fetched, :validatedToken) = await _fetchDeadlines();
+    return serializeSyncChanges(
+      () => _apply(settings, fetched, validatedToken),
+    );
+  }
+
+  Future<MoodleDeadlineSyncResult> _apply(
+    WemustSyncSettings settings,
+    MoodleDeadlineFetchResult fetched,
+    String? validatedToken,
+  ) async {
     final sessions = await _database.getAllSessions();
     final existing = await _database.getDeadlines(includeDeleted: true);
     final now = _now();
@@ -55,7 +66,7 @@ class MoodleDeadlineSyncService {
     var updated = 0;
     var completed = 0;
     for (final event in events.values) {
-      if (fetched.usedActionEventsApi) {
+      if (fetched.usedActionEventsApi && event.hasActionStatus) {
         if (event.actionable) {
           nextKnownActionable.add(event.eventId);
         } else {
@@ -78,13 +89,21 @@ class MoodleDeadlineSyncService {
         continue;
       }
 
+      // Some Moodle views omit the course entirely. Keep a local association
+      // until the server provides enough information to replace it.
+      final missingCourse =
+          event.courseName.trim().isEmpty &&
+          event.courseShortName.trim().isEmpty;
+      final subject = missingCourse ? old.subject : mapped.subject;
+      final courseKey = missingCourse ? old.courseKey : mapped.courseKey;
       final hasRemoteChanges =
           mapped.title != old.title ||
-          mapped.subject != old.subject ||
+          subject != old.subject ||
           !mapped.dueAt.isAtSameMomentAs(old.dueAt) ||
-          mapped.courseKey != old.courseKey;
+          courseKey != old.courseKey;
       final shouldComplete =
           fetched.usedActionEventsApi &&
+          event.hasActionStatus &&
           !event.actionable &&
           !old.completed &&
           previouslyActionable.contains(event.eventId);
@@ -95,10 +114,10 @@ class MoodleDeadlineSyncService {
       toSave.add(
         Deadline(
           id: old.id,
-          subject: mapped.subject,
+          subject: subject,
           title: mapped.title,
           dueAt: mapped.dueAt,
-          courseKey: mapped.courseKey,
+          courseKey: courseKey,
           leadMinutes: old.leadMinutes,
           strongReminderEnabled: old.strongReminderEnabled,
           strongLeadMinutes: old.strongLeadMinutes,
@@ -155,7 +174,7 @@ class MoodleDeadlineSyncService {
   Future<({MoodleDeadlineFetchResult fetched, String? validatedToken})>
   _fetchDeadlines() async {
     final cached = await _credentialStore.readCachedMoodleToken();
-    if (cached != null) {
+    if (cached != null && cached.trim().isNotEmpty) {
       try {
         return (
           fetched: await _client.fetchDeadlinesWithToken(cached),
@@ -195,17 +214,8 @@ class MoodleDeadlineSyncService {
       );
     }
 
+    final fetched = await _client.fetchDeadlinesWithToken(token);
     await _credentialStore.saveMoodleToken(token);
-    try {
-      return (
-        fetched: await _client.fetchDeadlinesWithToken(token),
-        validatedToken: token,
-      );
-    } on WemustClientException catch (error) {
-      if (error.code == WemustAuthErrorCode.tokenExpired) {
-        await _credentialStore.clearMoodleToken();
-      }
-      rethrow;
-    }
+    return (fetched: fetched, validatedToken: token);
   }
 }

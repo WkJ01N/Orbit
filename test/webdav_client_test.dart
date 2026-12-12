@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/models/webdav_sync.dart';
@@ -16,6 +18,28 @@ class _Transport implements WebDavHttpTransport {
     return respond(request);
   }
 }
+
+class _StalledClient implements HttpClient {
+  final pending = Completer<HttpClientRequest>();
+  bool forceClosed = false;
+
+  @override
+  Duration? connectionTimeout;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) => pending.future;
+
+  @override
+  void close({bool force = false}) => forceClosed = force;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+WebDavHttpResponse _multistatus(String resources) => WebDavHttpResponse(
+  statusCode: 207,
+  body: utf8.encode('<multistatus xmlns="DAV:">$resources</multistatus>'),
+);
 
 const _credentials = WebDavCredentials(
   config: WebDavConfig(serverUrl: 'https://cloud.example/dav/', username: '用户'),
@@ -185,6 +209,65 @@ void main() {
   );
 
   test(
+    'rejects HTML and reports embedded DAV errors without retrying',
+    () async {
+      for (final (response, code) in [
+        (
+          WebDavHttpResponse(statusCode: 200, body: utf8.encode('<html/>')),
+          WebDavErrorCode.invalidData,
+        ),
+        (
+          _multistatus('''
+<response><href>/dav/Orbit</href>
+  <status>HTTP/1.1 401 Unauthorized</status>
+</response>'''),
+          WebDavErrorCode.unauthorized,
+        ),
+        (
+          _multistatus('''
+<response><href>/dav/Orbit/</href><propstat>
+  <prop><resourcetype/></prop><status>HTTP/2 429 Too Many Requests</status>
+</propstat></response>'''),
+          WebDavErrorCode.rateLimited,
+        ),
+      ]) {
+        final transport = _Transport((_) => response);
+        final client = WebDavClient(transport: transport);
+        await expectLater(
+          client.testConnection(_credentials),
+          throwsA(_hasError(code)),
+        );
+        await expectLater(
+          client.listDirectory(_credentials, ''),
+          throwsA(_hasError(code)),
+        );
+        expect(transport.requests, hasLength(2));
+      }
+    },
+  );
+
+  test(
+    'a timed out connection force closes its client and ignores late errors',
+    () async {
+      final stalled = _StalledClient();
+      const timeout = Duration(milliseconds: 5);
+      await HttpOverrides.runZoned(() async {
+        final client = WebDavClient(
+          transport: const IoWebDavHttpTransport(timeout: timeout),
+        );
+        await expectLater(
+          client.testConnection(_credentials),
+          throwsA(_hasError(WebDavErrorCode.networkError)),
+        );
+        expect(stalled.connectionTimeout, timeout);
+        expect(stalled.forceClosed, isTrue);
+        stalled.pending.completeError(StateError('late transport failure'));
+        await Future<void>.value();
+      }, createHttpClient: (_) => stalled);
+    },
+  );
+
+  test(
     'creates each remote collection below the server base in order',
     () async {
       final statuses = [201, 405, 301, 200, 204].iterator;
@@ -247,6 +330,70 @@ void main() {
     expect(cached.bytes, isEmpty);
     expect(cached.etag, '"v1"');
     expect(await client.getFile(_credentials, 'missing.json'), isNull);
+  });
+
+  test(
+    'accepts slash redirects but stops at an unrelated MKCOL location',
+    () async {
+      final transport = _Transport(
+        (request) => WebDavHttpResponse(
+          statusCode: 301,
+          headers: {
+            'location': switch (request.uri.path) {
+              '/dav/Orbit/' => '/dav/Orbit',
+              '/dav/Orbit/%E8%AF%BE%E8%A1%A8%20%23+100%25/' =>
+                '/dav/Orbit/%E8%AF%BE%E8%A1%A8%20%23%2B100%25',
+              _ => 'https://other.example/login',
+            },
+          },
+        ),
+      );
+      await expectLater(
+        WebDavClient(
+          transport: transport,
+        ).ensureDirectory(_credentials, ['课表%20%23+100%', 'nested', 'later']),
+        throwsA(_hasError(WebDavErrorCode.serverError, statusCode: 301)),
+      );
+      expect(transport.requests.map((r) => r.uri.toString()), [
+        'https://cloud.example/dav/Orbit/',
+        'https://cloud.example/dav/Orbit/%E8%AF%BE%E8%A1%A8%20%23+100%25/',
+        'https://cloud.example/dav/Orbit/%E8%AF%BE%E8%A1%A8%20%23+100%25/nested/',
+      ]);
+    },
+  );
+
+  test('never replays merged ETags as a set of permissible versions', () async {
+    for (final headers in const [
+      {'ETag': '"one", "two"'},
+      {'ETag': '"one"', 'etag': '"two"'},
+      {'ETag': '*'},
+      {'ETag': 'one,two'},
+    ]) {
+      final transport = _Transport(
+        (_) => WebDavHttpResponse(statusCode: 200, headers: headers),
+      );
+      final client = WebDavClient(transport: transport);
+      expect((await client.getFile(_credentials, 'a.json'))!.etag, isNull);
+      expect(await client.putFile(_credentials, 'a.json', [1]), isNull);
+    }
+
+    final transport = _Transport(
+      (_) => const WebDavHttpResponse(
+        statusCode: 304,
+        headers: {'ETag': 'W/"one,two"'},
+      ),
+    );
+    final client = WebDavClient(transport: transport);
+    final match = await client.getFile(
+      _credentials,
+      'a.json',
+      ifNoneMatch: '"one,two"',
+    );
+    expect(match!.etag, 'W/"one,two"');
+    await expectLater(
+      client.getFile(_credentials, 'a.json', ifNoneMatch: '"other"'),
+      throwsA(_hasError(WebDavErrorCode.invalidData, statusCode: 304)),
+    );
   });
 
   test('rejects an unsolicited 304 response', () async {
@@ -397,6 +544,40 @@ void main() {
           ),
         );
       }
+    },
+  );
+
+  test(
+    'retention sees unique children and skips failed or ambiguous files',
+    () async {
+      final transport = _Transport(
+        (_) => _multistatus('''
+<response><href>one.json</href></response>
+<response><href>/dav/Orbit/snapshots/%6Fne.json</href></response>
+<response><href>folder.json</href></response>
+<response><href>folder.json/</href></response>
+<response><href>folder.json</href></response>
+<response><href>denied.json</href>
+  <propstat><prop><getcontentlength/></prop><status>HTTP/1.1 403 Forbidden</status></propstat>
+</response>
+<response><href>unknown.json</href>
+  <propstat><prop><resourcetype/></prop><status>HTTP/1.1 403 Forbidden</status></propstat>
+  <propstat><prop><getcontentlength>123</getcontentlength></prop><status>HTTP/1.1 200 OK</status></propstat>
+</response>
+<response><href>gone.json</href><status>HTTP/1.1 404 Not Found 200 ignored</status></response>
+<response><href>query.json?view=1</href></response>
+<response><href>fragment.json#name</href></response>
+<response><href>https:///dav/Orbit/snapshots/bad.json</href></response>
+<response><href>%E8%AF%BE%E8%A1%A8%20%23+100%25.json</href></response>'''),
+      );
+      final entries = await WebDavClient(
+        transport: transport,
+      ).listDirectory(_credentials, 'snapshots');
+      expect(entries.map((e) => (e.fileName, e.isDirectory)), [
+        ('one.json', false),
+        ('folder.json', true),
+        ('课表 #+100%.json', false),
+      ]);
     },
   );
 }

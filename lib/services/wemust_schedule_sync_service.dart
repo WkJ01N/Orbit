@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:orbit/data/repositories/schedule_repository.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/wemust_sync.dart';
+import 'package:orbit/services/cloud_sync_queue.dart';
 import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/wemust_lesson_mapper.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
@@ -34,13 +35,6 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
     for (final session in fetched)
       if (!session.isExam && session.sourceFile == source) session.id: session,
   };
-  if (fetchedById.isEmpty && owned.isNotEmpty) {
-    throw const WemustClientException(
-      WemustAuthErrorCode.unexpectedResponse,
-      'WeMUST 返回空课表，已保留此前导入的课程。',
-    );
-  }
-
   final upsert = <String, CourseSession>{};
   final addedByMeeting = <_MeetingKey, List<CourseSession>>{};
   var added = 0;
@@ -48,7 +42,14 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
   var imported = 0;
   for (final incoming in fetchedById.values) {
     final old = existingById[incoming.id];
-    if (old?.isExam == true) continue;
+    // Session IDs omit both the source and the term. Keep manual courses
+    // and other terms independent, while still upgrading matching imports.
+    if (old != null &&
+        (old.isExam ||
+            (old.sourceFile?.trim().isEmpty ?? true) ||
+            (isWemustSource(old.sourceFile) && old.sourceFile != source))) {
+      continue;
+    }
     imported++;
     if (old == null) {
       added++;
@@ -56,25 +57,17 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
       (addedByMeeting[_meetingKey(incoming)] ??= []).add(incoming);
     } else if (_hasLessonChanges(old, incoming)) {
       updated++;
-      // Start from the local row to retain optional metadata and its nulls.
-      upsert[incoming.id] = old.copyWith(
-        classType: incoming.classType,
-        room: incoming.room,
-        date: incoming.date,
-        weekday: incoming.weekday,
-        courseName: incoming.courseName,
-        courseCode: incoming.courseCode,
-        section: incoming.section,
-        startAt: incoming.startAt,
-        endAt: incoming.endAt,
-        teachers: incoming.teachers,
-        faculty: incoming.faculty,
-        semester: incoming.semester,
-        sourceFile: source,
-        autoArchivePaused: old.autoArchivePaused,
-        startPeriod: old.startPeriod,
-      );
+      upsert[incoming.id] = _mergeLesson(old, incoming);
     }
+  }
+
+  // A snapshot containing only collisions is no more authoritative than
+  // an empty snapshot for removing a previously imported term.
+  if (imported == 0 && owned.isNotEmpty) {
+    throw const WemustClientException(
+      WemustAuthErrorCode.unexpectedResponse,
+      'WeMUST 未返回可导入课程，已保留此前导入的课程。',
+    );
   }
 
   final deleteIds = <String>[];
@@ -92,10 +85,7 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
     final old = entry.value.single;
     final incoming = candidates!.single;
     identityChanges[old.id] = incoming.id;
-    upsert[incoming.id] = incoming.copyWith(
-      note: old.note,
-      clearNote: old.note == null,
-    );
+    upsert[incoming.id] = _mergeLesson(old, incoming);
   }
 
   return WemustIncrementalSyncPlan(
@@ -113,9 +103,31 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
   );
 }
 
+// Keep local metadata on a unique move as on an in-place edit. copyWith
+// clears the old period index when the meeting moves to a different time.
+CourseSession _mergeLesson(CourseSession old, CourseSession incoming) =>
+    old.copyWith(
+      id: incoming.id,
+      classType: incoming.classType,
+      room: incoming.room,
+      date: incoming.date,
+      weekday: incoming.weekday,
+      courseName: incoming.courseName,
+      courseCode: incoming.courseCode,
+      section: incoming.section,
+      startAt: incoming.startAt,
+      endAt: incoming.endAt,
+      teachers: incoming.teachers,
+      faculty: incoming.faculty,
+      semester: incoming.semester,
+      sourceFile: incoming.sourceFile,
+      autoArchivePaused: old.autoArchivePaused,
+    );
+
 bool _hasLessonChanges(CourseSession old, CourseSession incoming) =>
     old.courseName != incoming.courseName ||
     old.room != incoming.room ||
+    old.startAt != incoming.startAt ||
     old.endAt != incoming.endAt ||
     !listEquals(old.teachers, incoming.teachers) ||
     old.faculty != incoming.faculty ||
@@ -271,19 +283,23 @@ class WemustScheduleSyncService {
   Future<WemustScheduleSyncResult> _apply(
     _Download fetched,
     bool preferEnglish,
-  ) async {
+  ) => serializeSyncChanges(() async {
     // The date endpoint can overlap neighboring terms. Filter before mapping
     // so an adjacent term cannot win the mapper's session ID deduplication.
     final sameTerm = fetched.lessons.lessons.where((lesson) {
-      final termCode = lesson['termCode'];
-      return termCode is! String ||
-          termCode.trim().isEmpty ||
-          termCode.trim() == fetched.termCode;
+      final termCode = lesson['termCode']?.toString().trim();
+      return termCode == null ||
+          termCode.isEmpty ||
+          termCode == fetched.termCode;
     });
     final sessions = mapWemustLessonsToSessions(
       sameTerm.toList(),
       termCode: fetched.termCode,
       preferEnglish: preferEnglish,
+      onMalformedLesson: () => throw const WemustClientException(
+        WemustAuthErrorCode.unexpectedResponse,
+        'WeMUST 课程时间无效，已停止同步。',
+      ),
     );
     final plan = planWemustIncrementalSync(
       termCode: fetched.termCode,
@@ -305,5 +321,5 @@ class WemustScheduleSyncService {
       studentNo: fetched.lessons.studentNumber,
       identityChanges: plan.identityChanges,
     );
-  }
+  });
 }

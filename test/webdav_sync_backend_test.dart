@@ -36,6 +36,7 @@ void main() {
       'GET',
       'MKCOL',
       'PUT',
+      'GET',
     ]);
     expect(server.mainPuts.single.uri.path, _documentPath);
     expect(_header(server.mainPuts.single, 'If-None-Match'), '*');
@@ -222,6 +223,164 @@ void main() {
     expect(server.document, beforeEdit);
   });
 
+  test(
+    'invalid mixed encoding in stored config is not reported as configured',
+    () {
+      final backend = WebDavSyncBackend(
+        client: WebDavClient(transport: server),
+        credentials: const WebDavCredentials(
+          config: WebDavConfig(
+            serverUrl: 'https://dav.example/',
+            remotePath: '/中文%20同步',
+            username: 'fixture',
+          ),
+          password: 'fixture',
+        ),
+      );
+      expect(backend.configured, isFalse);
+      expect(server.requests, isEmpty);
+    },
+  );
+
+  test('a lost PUT reply is acknowledged only after exact readback', () async {
+    server.dropReply = true;
+    final mutation = _update('lesson', 'Mathematics');
+    final first = await device.exchange([mutation], 0);
+    expect(first.push.accepted, {'edit-lesson': 1});
+    final replay = await device.exchange([mutation], 0);
+    expect(replay.push.accepted, first.push.accepted);
+    expect(server.mainPuts, hasLength(1));
+    expect(server.document['cursor'], 1);
+  });
+
+  test(
+    'a partial first creation is completed once with its new ETag',
+    () async {
+      server.truncate = true;
+      server.dropReply = true;
+      final result = await device.push([_update('lesson', 'New')], 0);
+      expect(result.accepted, {'edit-lesson': 1});
+      expect(server.mainPuts, hasLength(2));
+      expect(_header(server.mainPuts.first, 'If-None-Match'), '*');
+      expect(_header(server.mainPuts.last, 'If-Match'), '"etag-1"');
+      expect((await device.snapshot()).single.payload, {'title': 'New'});
+    },
+  );
+
+  test('a conditional repair stops after a concurrent write', () async {
+    await device.exchange([_update('lesson', 'Before')], 0);
+    final winner = {...server.document, 'cursor': 7};
+    server.requests.clear();
+    server.truncate = true;
+    server.afterPut = () {
+      server.beforeMainPut = () => server.seedJson(_documentPath, winner);
+    };
+    await expectLater(
+      device.push([_update('lesson', 'Next', baseRevision: 1)], 1),
+      throwsA(isA<WebDavException>()),
+    );
+    expect(server.mainPuts, hasLength(2));
+    expect(server.document, winner);
+  });
+
+  test(
+    'transient verification failure retries GET without repeating PUT',
+    () async {
+      server.afterPut = () => server.failGet = true;
+      final result = await device.push([_update('lesson', 'Current')], 0);
+      expect(server.mainPuts, hasLength(1));
+      expect(result.accepted, {'edit-lesson': 1});
+    },
+  );
+
+  test(
+    'an empty replacement with our own validator restores the prior bytes',
+    () async {
+      await device.exchange([_update('lesson', 'Before')], 0);
+      final original = server.document;
+      server.emptyWrite = true;
+      await expectLater(
+        device.push([_update('lesson', 'After', baseRevision: 1)], 1),
+        throwsA(isA<WebDavException>()),
+      );
+      expect(server.document, original);
+    },
+  );
+
+  for (final lostReply in [true, false]) {
+    test(
+      'a truncated replacement is rolled back by ETag (lost reply: $lostReply)',
+      () async {
+        await device.exchange([_update('lesson', 'Before')], 0);
+        final before = server.document;
+        server.requests.clear();
+        server.truncate = true;
+        server.dropReply = lostReply;
+        final edit = _update('lesson', 'After', baseRevision: 1);
+        await expectLater(
+          device.push([edit], 1),
+          throwsA(isA<WebDavException>()),
+        );
+        expect(server.document, before);
+        expect(server.mainPuts, hasLength(2));
+        expect(_header(server.mainPuts.last, 'If-Match'), '"etag-2"');
+        final retry = await device.push([edit], 1);
+        expect(retry.accepted, {'edit-lesson': 2});
+      },
+    );
+  }
+
+  test('verification never rolls back a concurrent complete write', () async {
+    await device.exchange([_update('lesson', 'Before')], 0);
+    final before = server.document;
+    server.requests.clear();
+    server.afterPut = () =>
+        server.seedJson(_documentPath, {...before, 'cursor': 9});
+    await expectLater(
+      device.push([_update('lesson', 'After', baseRevision: 1)], 1),
+      throwsA(
+        isA<WebDavException>().having(
+          (e) => e.code,
+          'code',
+          WebDavErrorCode.conflict,
+        ),
+      ),
+    );
+    expect(server.mainPuts, hasLength(1));
+    expect(server.document['cursor'], 9);
+  });
+
+  test(
+    'mismatched payload IDs fail before a corrupt document can be merged',
+    () async {
+      await device.exchange([], 0);
+      server.seedJson(_documentPath, {
+        ...server.document,
+        'cursor': 1,
+        'entities': {
+          'courseSession|first': const SyncEntity(
+            type: SyncEntityType.courseSession,
+            id: 'first',
+            payload: {'id': 'second'},
+            revision: 1,
+          ).toJson(),
+        },
+      });
+      server.requests.clear();
+      await expectLater(
+        device.push([_update('other', 'Other')], 0),
+        throwsA(
+          isA<WebDavException>().having(
+            (e) => e.code,
+            'code',
+            WebDavErrorCode.invalidData,
+          ),
+        ),
+      );
+      expect(server.mainPuts, isEmpty);
+    },
+  );
+
   test('ETag caching keeps unread revisions available across pages', () async {
     await device.exchange([
       _update('updated', 'Original'),
@@ -336,6 +495,72 @@ void main() {
     );
     expect(await device.listSnapshotBackups(), hasLength(2));
   });
+
+  test(
+    'a partial rollback snapshot prevents both rotation and restore',
+    () async {
+      await device.exchange([_update('lesson', 'Before')], 0);
+      final first = await device.createSnapshotBackup();
+      for (var i = 0; i < 4; i++) {
+        await device.createSnapshotBackup();
+      }
+      await device.exchange([_update('lesson', 'New', baseRevision: 1)], 1);
+      final original = server.document;
+      server.requests.clear();
+      server.truncate = true;
+      await expectLater(
+        device.restoreSnapshotBackup(first.fileName),
+        throwsA(isA<WebDavException>()),
+      );
+      expect(server.document, original);
+      expect(server.mainPuts, isEmpty);
+      expect(server.requests.where((r) => r.method == 'DELETE'), isEmpty);
+      final good = await device.createSnapshotBackup();
+      expect(server.requests.where((r) => r.method == 'DELETE'), hasLength(1));
+      expect(server.readJson('$_snapshotPath/${good.fileName}'), original);
+      final files = await device.listSnapshotBackups();
+      expect(
+        files.where((file) {
+          try {
+            return server.readJson(
+                  '$_snapshotPath/${file.fileName}',
+                )['schemaVersion'] ==
+                1;
+          } on FormatException {
+            return false;
+          }
+        }),
+        hasLength(5),
+      );
+    },
+  );
+
+  test(
+    'a racing restore retains the selected snapshot and the winning edit',
+    () async {
+      await device.exchange([_update('lesson', 'Original')], 0);
+      final first = await device.createSnapshotBackup();
+      for (var i = 0; i < 4; i++) {
+        await device.createSnapshotBackup();
+      }
+      final other = {...server.document, 'cursor': 7};
+      server.beforeMainPut = () {
+        server.beforeMainPut = null;
+        server.seedJson(_documentPath, other);
+      };
+      server.requests.clear();
+      await expectLater(
+        device.restoreSnapshotBackup(first.fileName),
+        throwsA(
+          isA<WebDavException>().having((e) => e.statusCode, 'status', 412),
+        ),
+      );
+      expect(server.document, other);
+      expect(server.mainPuts, hasLength(1));
+      expect(server.fileExists('$_snapshotPath/${first.fileName}'), isTrue);
+      expect(await device.listSnapshotBackups(), hasLength(5));
+    },
+  );
 
   test(
     'restore advances revisions and makes a usable rollback backup',
@@ -490,6 +715,11 @@ class _MemoryDav implements WebDavHttpTransport {
   final _files = <String, _File>{};
   DateTime now = _initialTime;
   void Function()? beforeMainPut;
+  void Function()? afterPut;
+  bool truncate = false;
+  bool emptyWrite = false;
+  bool failGet = false;
+  bool dropReply = false;
   int getBytes = 0;
   bool omitGetEtags = false;
   bool denyDeletes = false;
@@ -536,6 +766,10 @@ class _MemoryDav implements WebDavHttpTransport {
         _directories.add(path);
         return const WebDavHttpResponse(statusCode: 201);
       case 'GET':
+        if (failGet) {
+          failGet = false;
+          throw const SocketException('transient read failure');
+        }
         final file = _files[path];
         if (file == null) return const WebDavHttpResponse(statusCode: 404);
         if (_header(request, 'If-None-Match') == file.etag) {
@@ -561,7 +795,22 @@ class _MemoryDav implements WebDavHttpTransport {
             (_header(request, 'If-None-Match') == '*' && original != null)) {
           return const WebDavHttpResponse(statusCode: 412);
         }
-        final file = _saveFile(path, request.body);
+        final file = _saveFile(
+          path,
+          emptyWrite
+              ? []
+              : truncate
+              ? request.body.sublist(0, request.body.length ~/ 2)
+              : request.body,
+        );
+        emptyWrite = false;
+        truncate = false;
+        afterPut?.call();
+        afterPut = null;
+        if (dropReply) {
+          dropReply = false;
+          throw const SocketException('lost response');
+        }
         return WebDavHttpResponse(
           statusCode: original == null ? 201 : 204,
           headers: {'ETag': file.etag},

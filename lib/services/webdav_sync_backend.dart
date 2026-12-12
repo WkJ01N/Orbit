@@ -2,11 +2,17 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/sync_content.dart';
 import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/services/account_sync_service.dart';
 import 'package:orbit/services/webdav_client.dart';
+
+extension WebDavAccountBinding on WebDavSyncBackend {
+  bool belongsTo(String uid) =>
+      configured && _credentials.config.accountUid == uid;
+}
 
 class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
   WebDavSyncBackend({
@@ -31,6 +37,8 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
       _credentials.config.validate();
       return true;
     } on FormatException {
+      return false;
+    } on ArgumentError {
       return false;
     }
   }
@@ -66,6 +74,9 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
 
       for (final mutation in mutations) {
         final local = mutation.entity;
+        if (!_consistentIdentity(local)) {
+          throw const AccountSyncException('invalid_entity');
+        }
         final key = _entityKey(local);
         final existing = entities[key];
         final deleted = mutation.operation == SyncOperation.delete;
@@ -192,9 +203,12 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
     return remote.exists ? _backupAndTrim(remote) : null;
   }
 
-  Future<WebDavSnapshotInfo> _backupAndTrim(_RemoteDocument remote) async {
+  Future<WebDavSnapshotInfo> _backupAndTrim(
+    _RemoteDocument remote, {
+    String? keep,
+  }) async {
     final backup = await _writeSnapshot(remote);
-    await _trimSnapshotBackups();
+    await _trimSnapshotBackups(keep: keep, newest: backup.fileName);
     return backup;
   }
 
@@ -231,10 +245,11 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
     }
     final backup = _WebDavDocument.decode(file.bytes);
 
+    // Do not replay a destructive restore on a concurrent edit after a 412.
     await _update((remote) async {
       _requireWriteValidator(remote);
       final current = remote.document;
-      await _backupAndTrim(remote);
+      await _backupAndTrim(remote, keep: fileName);
       final restored = {...current.entities};
       var cursor = math.max(current.cursor, backup.cursor);
 
@@ -265,7 +280,7 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
         ),
         null,
       );
-    });
+    }, retries: 0);
   }
 
   Future<_RemoteDocument> _readCurrent() async => (await _readRemote())!;
@@ -295,6 +310,7 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
   Future<T> _update<T>(
     FutureOr<(_WebDavDocument, T)> Function(_RemoteDocument) update, {
     _RemoteDocument? first,
+    int retries = _conflictRetries,
   }) async {
     var remote = first ?? await _readCurrent();
     for (var attempt = 0; ; attempt++) {
@@ -304,21 +320,94 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
       final bytes = document.encode();
       await _client.ensureDirectory(_credentials, const []);
       try {
-        final etag = await _client.putFile(
-          _credentials,
-          _mainFile,
-          bytes,
-          contentType: 'application/json; charset=utf-8',
-          ifMatch: remote.etag,
-          ifNoneMatch: remote.exists ? null : '*',
-        );
+        final etag = await _putVerified(_mainFile, bytes, previous: remote);
         _remember(etag, document);
         return value;
       } on WebDavException catch (error) {
-        if (error.statusCode != 412 || attempt == _conflictRetries) rethrow;
+        if (error.statusCode != 412 || attempt == retries) rethrow;
       }
       remote = await _readCurrent();
     }
+  }
+
+  Future<String?> _putVerified(
+    String path,
+    List<int> bytes, {
+    _RemoteDocument? previous,
+  }) async {
+    const jsonType = 'application/json; charset=utf-8';
+    String? writtenTag;
+    WebDavException? interrupted;
+    try {
+      writtenTag = await _client.putFile(
+        _credentials,
+        path,
+        bytes,
+        contentType: jsonType,
+        ifMatch: previous?.etag,
+        ifNoneMatch: previous?.exists == true ? null : '*',
+      );
+    } on WebDavException catch (error) {
+      if (error.code != WebDavErrorCode.networkError) rethrow;
+      // The connection may have dropped after the server committed the PUT.
+      interrupted = error;
+    }
+
+    // Neither a 2xx nor a newly issued ETag proves that all bytes arrived.
+    // Never acknowledge mutations or rotate backups on an unverified write.
+    WebDavGetResult? stored;
+    try {
+      stored = await _client.getFile(_credentials, path);
+    } on WebDavException catch (error) {
+      // Retry only the read, never a restore PUT whose outcome is unknown.
+      if (error.code != WebDavErrorCode.networkError || interrupted != null) {
+        rethrow;
+      }
+      stored = await _client.getFile(_credentials, path);
+    }
+    if (stored != null && listEquals(stored.bytes, bytes)) return stored.etag;
+    final tag = stored?.etag;
+    if (stored != null &&
+        previous != null &&
+        tag != null &&
+        !tag.startsWith('W/') &&
+        tag != previous.etag &&
+        (writtenTag == tag ||
+            (interrupted != null && stored.bytes.isNotEmpty)) &&
+        stored.bytes.length < bytes.length &&
+        listEquals(stored.bytes, bytes.sublist(0, stored.bytes.length))) {
+      // Repair an exact, incomplete prefix once under its strong validator.
+      // Restore an existing file, or finish a first creation with no prior
+      // bytes to recover. A racing editor must always win.
+      final original = previous.bytes;
+      try {
+        await _client.putFile(
+          _credentials,
+          path,
+          original ?? bytes,
+          contentType: jsonType,
+          ifMatch: tag,
+        );
+        if (original == null) {
+          final repaired = await _client.getFile(_credentials, path);
+          if (repaired != null && listEquals(repaired.bytes, bytes)) {
+            return repaired.etag;
+          }
+        }
+      } on WebDavException {
+        // Do not replay the original operation on a rollback race.
+        throw _invalidDocument;
+      }
+      throw _invalidDocument;
+    }
+    if (interrupted != null) throw interrupted;
+    if (writtenTag != null && tag != null && writtenTag != tag) {
+      throw const WebDavException(
+        WebDavErrorCode.conflict,
+        'WebDAV content changed during verification.',
+      );
+    }
+    throw _invalidDocument;
   }
 
   void _remember(String? etag, _WebDavDocument document) {
@@ -361,13 +450,7 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
       }
       final fileName = _snapshotName(createdAt);
       try {
-        await _client.putFile(
-          _credentials,
-          '$_snapshots/$fileName',
-          bytes,
-          contentType: 'application/json; charset=utf-8',
-          ifNoneMatch: '*',
-        );
+        await _putVerified('$_snapshots/$fileName', bytes);
         return WebDavSnapshotInfo(
           fileName: fileName,
           createdAt: createdAt,
@@ -379,9 +462,37 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
     }
   }
 
-  Future<void> _trimSnapshotBackups() async {
+  Future<void> _trimSnapshotBackups({
+    required String newest,
+    String? keep,
+  }) async {
     final backups = await listSnapshotBackups();
-    for (final backup in backups.skip(_snapshotLimit)) {
+    if (backups.length <= _snapshotLimit ||
+        !backups.any((backup) => backup.fileName == newest)) {
+      return;
+    }
+    // A failed PUT may leave a file that still matches the naming pattern.
+    // Count only readable documents towards the five retained versions.
+    final retained = {
+      newest,
+      if (keep != null && backups.any((b) => b.fileName == keep)) keep,
+    };
+    for (final backup in backups) {
+      if (retained.contains(backup.fileName)) continue;
+      if (retained.length < _snapshotLimit) {
+        final file = await _client.getFile(
+          _credentials,
+          '$_snapshots/${backup.fileName}',
+        );
+        if (file == null) continue;
+        try {
+          _WebDavDocument.decode(file.bytes);
+          retained.add(backup.fileName);
+        } on WebDavException catch (error) {
+          if (error.code != WebDavErrorCode.invalidData) rethrow;
+        }
+        continue;
+      }
       await _client.deleteFile(_credentials, '$_snapshots/${backup.fileName}');
     }
   }
@@ -454,7 +565,8 @@ class _WebDavDocument {
       final revisions = <int>{};
       for (final entry in rawEntities.entries) {
         final entity = _decodeEntity(entry.value, cursor);
-        if (_entityKey(entity) != entry.key ||
+        if (!_consistentIdentity(entity) ||
+            _entityKey(entity) != entry.key ||
             !revisions.add(entity.revision)) {
           throw _invalidDocument;
         }
@@ -514,6 +626,16 @@ const _invalidDocument = WebDavException(
 );
 
 String _entityKey(SyncEntity entity) => '${entity.type.name}|${entity.id}';
+
+bool _consistentIdentity(SyncEntity entity) {
+  if (entity.id.isEmpty || entity.schemaVersion < 1) return false;
+  // SQLite and the import settings decode their row ID from the payload.
+  // It must never refer to a different row than the revision/tombstone key.
+  return entity.type == SyncEntityType.settingGroup ||
+      entity.type == SyncEntityType.statistic ||
+      !entity.payload.containsKey('id') ||
+      entity.payload['id'] == entity.id;
+}
 
 int _byRevision(SyncEntity a, SyncEntity b) => a.revision.compareTo(b.revision);
 

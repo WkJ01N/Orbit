@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:orbit/models/webdav_sync.dart';
+import 'package:orbit/services/cloud_sync_queue.dart';
 import 'package:orbit/services/secure_key_value_store.dart';
 
 class WebDavCredentialStore {
@@ -16,13 +19,21 @@ class WebDavCredentialStore {
   final SecureKeyValueStore _storage;
   // All instances use the same credential keys, including after a provider is
   // recreated while a write is still running.
-  static Future<void> _tail = Future<void>.value();
+  static final _operations = SyncOperationQueue();
 
-  Future<T> _serialized<T>(Future<T> Function() operation) {
-    final result = _tail.then((_) => operation());
-    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return result;
-  }
+  Future<T> _serialized<T>(Future<T> Function() operation) =>
+      _operations.run(() async {
+        try {
+          return await operation();
+        } on FormatException {
+          throw const FormatException('Invalid WebDAV credentials.');
+        } on TimeoutException {
+          throw TimeoutException('WebDAV credential storage timed out.');
+        } catch (_) {
+          // Platform errors may include the key's value or other account data.
+          throw StateError('WebDAV credential storage failed.');
+        }
+      });
 
   Future<WebDavCredentials?> readCredentials() => _serialized(() async {
     final username = await _storage.read(_usernameKey);
@@ -43,6 +54,8 @@ class WebDavCredentialStore {
     try {
       config.validate();
     } on FormatException {
+      return null;
+    } on ArgumentError {
       return null;
     }
     return WebDavCredentials(config: config, password: password);
@@ -69,6 +82,7 @@ class WebDavCredentialStore {
       });
 
   Future<void> clearAll() => _serialized(() async {
+    Object? failure;
     for (final key in [
       _usernameKey,
       _passwordKey,
@@ -77,7 +91,13 @@ class WebDavCredentialStore {
       _presetKey,
       _allowInsecureHttpKey,
     ]) {
-      await _storage.delete(key);
+      try {
+        await _storage.delete(key);
+      } catch (error) {
+        // A failed username deletion must not leave a readable password.
+        failure ??= error;
+      }
     }
+    if (failure != null) throw failure;
   });
 }

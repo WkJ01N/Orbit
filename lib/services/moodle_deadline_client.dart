@@ -17,6 +17,7 @@ class MoodleDeadlineEvent {
     required this.moduleName,
     required this.eventType,
     required this.actionable,
+    this.hasActionStatus = true,
     this.url,
   });
 
@@ -29,6 +30,9 @@ class MoodleDeadlineEvent {
   final String moduleName;
   final String eventType;
   final bool actionable;
+
+  /// Missing or malformed action metadata cannot confirm submission.
+  final bool hasActionStatus;
   final String? url;
 }
 
@@ -155,6 +159,19 @@ class MoodleDeadlineClient {
     required String username,
     required String password,
   }) async {
+    try {
+      return await _fetchWebSession(username, password);
+    } on WemustClientException catch (error) {
+      if (error.code != WemustAuthErrorCode.tokenExpired) rethrow;
+      // Restart pagination once with a new cookie jar and matching sesskey.
+      return _fetchWebSession(username, password);
+    }
+  }
+
+  Future<MoodleDeadlineFetchResult> _fetchWebSession(
+    String username,
+    String password,
+  ) async {
     final cookies = MustCasCookieJar();
     final page = await _login(
       _webLogin,
@@ -253,6 +270,8 @@ class MoodleDeadlineClient {
     var usedActionEventsApi = true;
     var hasCompleteActionEvents = false;
     try {
+      final seenCursors = <int>{};
+      var intact = true;
       var after = 0;
       for (var page = 0; page < _maxPages; page++) {
         final payload = await call(_actionEvents, {
@@ -260,13 +279,21 @@ class MoodleDeadlineClient {
           if (after > 0) 'aftereventid': after,
         });
         final items = _eventItems(payload);
-        _appendEvents(events, items);
+        final valid = _appendEvents(events, items);
+        final warnings = payload['warnings'];
+        if (!valid ||
+            (warnings != null && (warnings is! List || warnings.isNotEmpty))) {
+          intact = false;
+        }
         if (items.length < _pageSize) {
-          hasCompleteActionEvents = true;
+          hasCompleteActionEvents = intact;
           break;
         }
+        // Pages are sorted by time. Event IDs can decrease between pages.
         final lastId = _positiveInt(payload['lastid']);
-        if (items.length != _pageSize || lastId == null || lastId <= after) {
+        if (items.length != _pageSize ||
+            lastId == null ||
+            !seenCursors.add(lastId)) {
           break;
         }
         after = lastId;
@@ -382,7 +409,9 @@ final _mobileLink = RegExp(
   caseSensitive: false,
 );
 final _base64Token = RegExp(r'^[A-Za-z0-9+/_-]+={0,2}$');
-final _sesskeyPattern = RegExp(r'"sesskey"\s*:\s*"([A-Za-z0-9]+)"');
+final _sesskeyPattern = RegExp(
+  r'''["']sesskey["']\s*:\s*["']([A-Za-z0-9]+)["']''',
+);
 
 String _newPassport() {
   final random = Random.secure();
@@ -408,6 +437,7 @@ const _expiredSessionCodes = {
   'invalidtoken',
   'expiredtoken',
   'requireloginerror',
+  'servicerequireslogin',
   'invalidsesskey',
 };
 final _accessTokenFailure = RegExp(
@@ -419,8 +449,9 @@ final _accessTokenFailure = RegExp(
 );
 
 Object? _decodeResponse(WemustHttpResponse response) {
+  if (response.statusCode == 401) _checkHttpStatus(response);
   try {
-    return jsonDecode(response.body);
+    return jsonDecode(response.body.trim());
   } on FormatException {
     _checkHttpStatus(response);
     throw _unexpectedResponse;
@@ -461,11 +492,15 @@ void _checkServiceError(Map<String, dynamic> envelope) {
   final expired =
       _expiredSessionCodes.contains(code) ||
       (code == 'accessexception' && _accessTokenFailure.hasMatch(errorMessage));
-  // Moodle messages can echo private request parameters. Retain only the code.
+  // A server can echo private request parameters even in the error code.
   throw WemustClientException(
     expired ? WemustAuthErrorCode.tokenExpired : WemustAuthErrorCode.apiError,
     expired ? _expiredSession : _serviceError,
-    serverCode: serverCode,
+    serverCode:
+        _expiredSessionCodes.contains(code) ||
+            _unavailableFunctionCodes.contains(code)
+        ? serverCode
+        : null,
   );
 }
 
@@ -475,18 +510,42 @@ List<dynamic> _eventItems(Map<String, dynamic> payload) {
   throw _unexpectedResponse;
 }
 
-void _appendEvents(
+bool _appendEvents(
   Map<String, MoodleDeadlineEvent> events,
   List<dynamic> items, {
   bool defaultActionableWhenMissing = false,
 }) {
-  for (final item in items.whereType<Map<String, dynamic>>()) {
+  var intact = true;
+  for (final item in items) {
+    if (item is! Map<String, dynamic>) {
+      intact = false;
+      continue;
+    }
     final event = _parseEvent(
       item,
       defaultActionableWhenMissing: defaultActionableWhenMissing,
     );
-    if (event != null) events.putIfAbsent(event.eventId, () => event);
+    if (event == null) {
+      intact = false;
+      continue;
+    }
+    if (_nonDeadlineTypes.contains(event.eventType)) continue;
+    if (!event.hasActionStatus) intact = false;
+    if (!_deadlineTypes.contains(event.eventType) &&
+        (!event.actionable ||
+            _nonDeadlineTypes.contains(event.moduleName.toLowerCase()) ||
+            _openingTitle.hasMatch(event.title))) {
+      continue;
+    }
+    final old = events[event.eventId];
+    if (old != null) intact = false;
+    // Overlapping pages can disagree. Prefer pending or unknown to completed.
+    if (old == null ||
+        (!old.actionable && (event.actionable || !event.hasActionStatus))) {
+      events[event.eventId] = event;
+    }
   }
+  return intact;
 }
 
 const _deadlineTypes = {'due', 'close', 'expectcompletionon'};
@@ -519,25 +578,20 @@ MoodleDeadlineEvent? _parseEvent(
   if (eventId == null || title == null || timestamp == null) return null;
 
   final eventType = _text(event['eventtype'])?.toLowerCase() ?? '';
-  if (_nonDeadlineTypes.contains(eventType)) return null;
-
-  final isDeadline = _deadlineTypes.contains(eventType);
   final action = event['action'];
   final actionable = switch (action) {
     Map metadata => switch (metadata['actionable']) {
       true || 1 || '1' || 'true' => true,
-      _ => false,
+      false || 0 || '0' || 'false' => false,
+      _ => null,
     },
-    null => defaultActionableWhenMissing && isDeadline,
-    _ => false,
+    null
+        when defaultActionableWhenMissing &&
+            _deadlineTypes.contains(eventType) =>
+      true,
+    _ => null,
   };
   final moduleName = _text(event['modulename']) ?? '';
-  if (!isDeadline &&
-      (!actionable ||
-          _nonDeadlineTypes.contains(moduleName.toLowerCase()) ||
-          _openingTitle.hasMatch(title))) {
-    return null;
-  }
 
   final course = event['course'] is Map ? event['course'] as Map : const {};
   return MoodleDeadlineEvent(
@@ -554,7 +608,8 @@ MoodleDeadlineEvent? _parseEvent(
     dueAt: DateTime.fromMillisecondsSinceEpoch(timestamp * 1000),
     moduleName: moduleName,
     eventType: eventType,
-    actionable: actionable,
+    actionable: actionable ?? false,
+    hasActionStatus: actionable != null,
     url:
         _text(event['url']) ??
         (action is Map ? _text(action['url']) : null) ??

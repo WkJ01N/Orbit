@@ -16,6 +16,7 @@ List<CourseSession> mapWemustLessonsToSessions(
   List<Map<String, dynamic>> rawLessons, {
   required String termCode,
   required bool preferEnglish,
+  void Function()? onMalformedLesson,
 }) {
   final sessions = <CourseSession>[];
   final seenIds = <String>{};
@@ -24,10 +25,16 @@ List<CourseSession> mapWemustLessonsToSessions(
     if (status.contains('CANCEL') || status.contains('DELETE')) continue;
 
     final date = _parseLessonDate(_text(lesson['lessonDate']));
-    if (date == null) continue;
+    if (date == null) {
+      onMalformedLesson?.call();
+      continue;
+    }
     final startAt = _parseLessonTime(date, _text(lesson['lessonStartTime']));
     final endAt = _parseLessonTime(date, _text(lesson['lessonEndTime']));
-    if (startAt == null || endAt == null || !endAt.isAfter(startAt)) continue;
+    if (startAt == null || endAt == null || !endAt.isAfter(startAt)) {
+      onMalformedLesson?.call();
+      continue;
+    }
 
     final section = _text(lesson['classCode']);
     final courseName = _firstText(

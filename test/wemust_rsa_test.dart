@@ -76,6 +76,30 @@ void main() {
     );
   });
 
+  test('rejects invalid public modulus and exponent parameters', () {
+    final key = base64Decode(_pkcs1Key);
+    final exponentStart = key.length - 5;
+    final evenModulus = Uint8List.fromList(key)..[exponentStart - 1] = 2;
+    for (final invalid in [
+      evenModulus,
+      for (final exponent in [1, 2])
+        [
+          key[0],
+          key[1],
+          key[2] - 2,
+          ...key.sublist(3, exponentStart),
+          2,
+          1,
+          exponent,
+        ],
+    ]) {
+      expect(
+        () => encryptWemustRsaPkcs1v15('sample', base64Encode(invalid)),
+        throwsFormatException,
+      );
+    }
+  });
+
   test('rejects invalid Base64 and incomplete or trailing DER data', () {
     final keyBytes = base64Decode(_spkiKey);
     final invalidKeys = [

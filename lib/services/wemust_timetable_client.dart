@@ -34,6 +34,11 @@ class WemustTimetableClient {
   static const coesApiBase = 'https://api.must.edu.mo/classtimetable-coes';
 
   static final _appUri = Uri.parse('$timetableAppBase/');
+  static final _loginOrigins = {
+    casBase,
+    timetableAppBase,
+    Uri.parse(coesApiBase).origin,
+  };
   static const _expiredTokenCodes = {
     'ACCESS_CHECK',
     'AUTHORIZATION_NULL_AND_VOID',
@@ -58,6 +63,7 @@ class WemustTimetableClient {
         headers: MustCasClient.webHeaders,
       ),
       cookies,
+      allowedOrigins: _loginOrigins,
     );
     if (!loginPage.response.isSuccessful) {
       throw MustCasClient.unexpectedWebResponse;
@@ -68,6 +74,7 @@ class WemustTimetableClient {
         cookies,
         username: username,
         password: password,
+        allowedOrigins: _loginOrigins,
       );
       if (!result.response.isSuccessful) {
         throw MustCasClient.unexpectedWebResponse;
@@ -172,15 +179,26 @@ class WemustTimetableClient {
       );
       for (final lesson in _lessons(model)) {
         final id = _nonemptyText(lesson['id']);
+        final code = _nonemptyText(lesson['courseCode']);
+        // Without a code the mapper derives identity from localized fields.
+        // It is too early to deduplicate these meetings by time alone.
+        if (id == null && code == null) {
+          lessons.add(lesson);
+          continue;
+        }
         final key =
             id ??
             (
               _nonemptyText(lesson['lessonDate']),
-              _nonemptyText(lesson['courseCode']),
+              code,
               _nonemptyText(lesson['classCode']),
               _nonemptyText(lesson['lessonStartTime']),
             );
-        if (seen.add(key)) lessons.add(lesson);
+        // Windows overlap neighboring terms. A row from a different term
+        // must not shadow the selected term before the service filters it.
+        if (seen.add((_nonemptyText(lesson['termCode']), key))) {
+          lessons.add(lesson);
+        }
       }
       windowStart = windowEnd.add(const Duration(days: 1));
     }
@@ -215,24 +233,38 @@ class WemustTimetableClient {
         body: payload == null ? null : jsonEncode(payload),
       ),
     );
+    final location = response
+        .headerValues(HttpHeaders.locationHeader)
+        .firstOrNull;
+    final redirect = location == null ? null : Uri.tryParse(location);
+    final unauthorized =
+        response.statusCode == HttpStatus.unauthorized ||
+        (const {301, 302, 303, 307, 308}.contains(response.statusCode) &&
+            redirect != null &&
+            MustCasClient.isCasUri(redirect));
     final Object? data;
     try {
       data = jsonDecode(response.body);
     } on FormatException {
+      if (unauthorized) throw _expiredToken;
       throw WemustClientException(
         WemustAuthErrorCode.unexpectedResponse,
         'WeMUST 课表接口返回了无法解析的响应（HTTP ${response.statusCode}）。',
       );
     }
-    if (data is Map && data['success'] == false) {
-      final serverCode = _nonemptyText(data['errorCode']);
-      final expired = _expiredTokenCodes.contains(serverCode);
+    final serverCode = data is Map ? _nonemptyText(data['errorCode']) : null;
+    if (_expiredTokenCodes.contains(serverCode)) {
       throw WemustClientException(
-        expired
-            ? WemustAuthErrorCode.tokenExpired
-            : WemustAuthErrorCode.apiError,
-        expired ? 'WeMUST 课表访问令牌已失效。' : 'WeMUST 课表接口请求失败。',
+        _expiredToken.code,
+        _expiredToken.message,
         serverCode: serverCode,
+      );
+    }
+    if (unauthorized) throw _expiredToken;
+    if (data is Map && data['success'] == false) {
+      throw const WemustClientException(
+        WemustAuthErrorCode.apiError,
+        'WeMUST 课表接口请求失败。',
       );
     }
     if (!response.isSuccessful) {
@@ -244,6 +276,11 @@ class WemustTimetableClient {
     return data is Map && data.containsKey('model') ? data['model'] : data;
   }
 }
+
+const _expiredToken = WemustClientException(
+  WemustAuthErrorCode.tokenExpired,
+  'WeMUST 课表访问令牌已失效。',
+);
 
 final _termPattern = RegExp(r'^\d{4}$');
 
@@ -326,6 +363,7 @@ DateTime? _parseDate(Object? value) {
 ({DateTime start, DateTime end})? _dateRange(Object? data) {
   DateTime? start;
   DateTime? end;
+  var dates = 0;
   void collect(Object? value) {
     if (value is List) {
       value.forEach(collect);
@@ -335,13 +373,17 @@ DateTime? _parseDate(Object? value) {
     } else {
       final date = _parseDate(value);
       if (date == null) return;
+      dates++;
       if (start == null || date.isBefore(start!)) start = date;
       if (end == null || date.isAfter(end!)) end = date;
     }
   }
 
   collect(data);
-  return start == null ? null : (start: start!, end: end!);
+  // A lone boundary is not a term, and unrelated dates in metadata must
+  // not cause unbounded 42-day requests. Try the next source of dates.
+  if (dates < 2 || end!.difference(start!).inDays > 366) return null;
+  return (start: start!, end: end!);
 }
 
 String _dateString(DateTime date) =>
@@ -354,6 +396,7 @@ Iterable<Map<String, dynamic>> _lessons(Object? value) sync* {
       yield* _lessons(item);
     }
   } else if (value is Map<String, dynamic>) {
+    if (value.isEmpty) return;
     const wrappers = {'lesson', 'list', 'records', 'items', 'data'};
     var hasChildren = false;
     for (final entry in value.entries) {
@@ -363,17 +406,28 @@ Iterable<Map<String, dynamic>> _lessons(Object? value) sync* {
         yield* _lessons(entry.value);
       }
     }
-    if (!hasChildren &&
-        const {
-          'id',
-          'lessonDate',
-          'lessonStartTime',
-          'courseCode',
-        }.any(value.containsKey)) {
+    if (hasChildren) return;
+    if (const {
+      'id',
+      'lessonDate',
+      'lessonStartTime',
+      'courseCode',
+    }.any(value.containsKey)) {
       yield value;
+      return;
     }
+    throw _invalidLessonWindow;
+  } else {
+    throw _invalidLessonWindow;
   }
 }
+
+// Treating an unrecognized window as empty would delete previously imported
+// sessions when another window in the same term has valid lessons.
+const _invalidLessonWindow = WemustClientException(
+  WemustAuthErrorCode.unexpectedResponse,
+  'WeMUST 课表数据不完整，已停止同步。',
+);
 
 String? _nonemptyText(Object? value) {
   if (value is! String && value is! num) return null;

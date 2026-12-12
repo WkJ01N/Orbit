@@ -57,6 +57,7 @@ class _Database implements AppDatabase {
   final List<CourseSession> sessions;
   final readsWithDeleted = <bool>[];
   final saves = <List<Deadline>>[];
+  Future<void> Function()? beforeSave;
 
   @override
   Future<List<Deadline>> getDeadlines({bool includeDeleted = false}) async {
@@ -73,6 +74,7 @@ class _Database implements AppDatabase {
 
   @override
   Future<void> saveDeadlines(List<Deadline> values) async {
+    if (beforeSave != null) await beforeSave!();
     saves.add(List.of(values));
     for (final value in values) {
       deadlines[value.id] = value;
@@ -82,6 +84,21 @@ class _Database implements AppDatabase {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError(invocation.memberName.toString());
+}
+
+class _ActionTransport implements WemustHttpTransport {
+  _ActionTransport(this.events);
+
+  final List<Object?> events;
+
+  @override
+  Future<WemustHttpResponse> send(WemustHttpRequest request) async {
+    expect(Uri.splitQueryString(request.body!)['wsfunction'], _actionFunction);
+    return WemustHttpResponse(
+      statusCode: 200,
+      body: jsonEncode({'events': events}),
+    );
+  }
 }
 
 class _UpcomingViewTransport implements WemustHttpTransport {
@@ -245,6 +262,7 @@ class _Harness {
   final secure = _MemorySecureStore();
   final timetable = _TimetableService();
   final reminders = _Reminders();
+  Future<List<ConnectivityResult>>? network;
   DateTime now = _now;
   late final store = FlutterWemustCredentialStore(
     storage: secure,
@@ -263,7 +281,7 @@ class _Harness {
       reminderSettingsProvider.overrideWith(() => reminders),
       wemustClockProvider.overrideWithValue(() => now),
       wemustConnectivityCheckProvider.overrideWithValue(
-        () async => [ConnectivityResult.wifi],
+        () => network ?? Future.value([ConnectivityResult.wifi]),
       ),
       wemustCredentialStoreProvider.overrideWithValue(store),
       wemustScheduleSyncServiceProvider.overrideWithValue(timetable),
@@ -477,6 +495,25 @@ void main() {
       expect(await harness.store.readCachedMoodleToken(), isNull);
     });
 
+    test(
+      'refetches a blank cache and never caches an unverified replacement',
+      () async {
+        final client = _MoodleClient()
+          ..fetchError = WemustAuthErrorCode.networkError;
+        final harness = _Harness(client: client, database: _Database());
+        await harness.store.saveCredentials(_username, _password);
+        await harness.store.saveMoodleToken('  ');
+
+        await expectLater(
+          harness.service.sync(settings: const WemustSyncSettings()),
+          throwsA(_error(WemustAuthErrorCode.networkError)),
+        );
+        expect(client.requestedTokens, [_freshMoodleToken]);
+        expect(await harness.store.readCachedMoodleToken(), isNull);
+        expect(harness.database.saves, isEmpty);
+      },
+    );
+
     for (final code in [
       WemustAuthErrorCode.pageStructureChanged,
       WemustAuthErrorCode.tokenMissing,
@@ -570,6 +607,112 @@ void main() {
         expect(database.readsWithDeleted, [true]);
         expect(database.saves, isEmpty);
         expect(database.deadlines.values, [removed, manual]);
+      },
+    );
+
+    test(
+      'partial action data preserves pending state and local course links',
+      () async {
+        final due = _now.add(const Duration(hours: 1));
+        final old = Deadline(
+          id: 'moodle:1',
+          subject: 'Local subject',
+          title: 'Old title',
+          dueAt: due,
+          leadMinutes: const [30],
+          archivedAt: _now,
+          courseKey: 'local-course',
+        );
+        final database = _Database(
+          deadlines: [
+            old,
+            for (final id in [2, 3, 4, 5]) _deadline('moodle:$id'),
+          ],
+        );
+        Map<String, Object?> row(int id) => {
+          'id': id,
+          'name': 'Exercise',
+          'timesort': due.millisecondsSinceEpoch ~/ 1000,
+          'eventtype': 'due',
+        };
+        final transport = _ActionTransport([
+          row(1),
+          {
+            ...row(2),
+            'action': {'actionable': 'unrecognized'},
+          },
+          {...row(3), 'timesort': null},
+          {
+            ...row(5),
+            'action': {'actionable': false},
+          },
+          {
+            ...row(6),
+            'action': {'actionable': true},
+          },
+        ]);
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => _now,
+        );
+        addTearDown(client.close);
+        final harness = _Harness(client: client, database: database);
+        await harness.store.saveMoodleToken(_cachedMoodleToken);
+        const settings = WemustSyncSettings(
+          moodleKnownActionableIds: ['1', '2', '3', '4', '5'],
+        );
+        final result = await harness.service.sync(settings: settings);
+        expect(result.nextKnownActionableIds, ['1', '2', '3', '4', '6']);
+        expect(result.summary.completed, 1);
+        expect(database.deadlines[old.id]!.toMap(), {
+          ...old.toMap(),
+          'title': 'Exercise',
+        });
+        for (final id in [2, 3, 4]) {
+          expect(database.deadlines['moodle:$id']!.completed, isFalse);
+        }
+        expect(database.deadlines['moodle:5']!.completed, isTrue);
+        expect(database.deadlines['moodle:6']!.subject, 'Moodle');
+        final replay = await harness.service.sync(
+          settings: settings.copyWith(
+            moodleKnownActionableIds: result.nextKnownActionableIds,
+          ),
+        );
+        expect(replay.summary.hasChanges, isFalse);
+        expect(database.saves, hasLength(1));
+      },
+    );
+
+    test(
+      'a failed save releases the merge queue and the next replay writes once',
+      () async {
+        final started = Completer<void>();
+        final release = Completer<void>();
+        final database = _Database();
+        database.beforeSave = () async {
+          database.beforeSave = null;
+          started.complete();
+          await release.future;
+          throw StateError('fixture database failure');
+        };
+        final client = _MoodleClient(_fetchResult(events: [_event('new')]));
+        final harness = _Harness(client: client, database: database);
+        await harness.store.saveMoodleToken(_cachedMoodleToken);
+        Future<MoodleDeadlineSyncResult> run() =>
+            harness.service.sync(settings: const WemustSyncSettings());
+        final failed = expectLater(run(), throwsStateError);
+        await started.future;
+        final retry = run();
+        try {
+          await Future<void>.delayed(Duration.zero);
+          expect(database.readsWithDeleted, [true]);
+        } finally {
+          release.complete();
+        }
+        await failed;
+        expect((await retry).summary.added, 1);
+        expect((await run()).summary.hasChanges, isFalse);
+        expect(database.saves.single.single.id, 'moodle:new');
       },
     );
 
@@ -782,6 +925,27 @@ void main() {
   });
 
   group('Moodle sync provider', () {
+    test(
+      'manual DDL refresh cannot override the timetable Wi-Fi policy',
+      () async {
+        final client = _MoodleClient(_fetchResult());
+        final harness = _Harness(client: client, database: _Database());
+        final notifier = await harness.start();
+        await harness.store.saveMoodleToken(_cachedMoodleToken);
+        await notifier.updateSettings((s) => s.copyWith(wifiOnly: true));
+        final check = Completer<List<ConnectivityResult>>();
+        harness.network = check.future;
+        final auto = notifier.maybeAutoSync();
+        await Future<void>.delayed(Duration.zero);
+        final manual = notifier.syncMoodleOnly();
+        check.complete([ConnectivityResult.mobile]);
+        await Future.wait([manual, auto]);
+        expect(harness.timetable.syncCalls, 0);
+        expect(client.requestedTokens, [_cachedMoodleToken]);
+        expect(harness.state.settings.lastCheckedAt, isNull);
+      },
+    );
+
     const authReasons = {
       WemustAuthErrorCode.invalidCredentials: 'invalid_credentials',
       WemustAuthErrorCode.accountLocked: 'account_locked',

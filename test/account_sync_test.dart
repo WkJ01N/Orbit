@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +11,7 @@ import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/models/statistics.dart';
 import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/services/account_sync_service.dart';
+import 'package:orbit/services/cloud_sync_queue.dart';
 import 'package:orbit/services/schedule_sync_coordinator.dart';
 import 'package:orbit/services/secure_key_value_store.dart';
 import 'package:orbit/services/settings_service.dart';
@@ -61,6 +63,244 @@ void main() {
   tearDown(() async {
     await database.close();
     await directory.delete(recursive: true);
+  });
+
+  group('coordinator ordering and failure recovery', () {
+    const account = SyncAccount(uid: 'local-fixture', email: '');
+    late _MemoryBackend backend;
+    late ScheduleSyncCoordinator coordinator;
+    setUp(() async {
+      await database.setActiveSyncAccount(account);
+      backend = _MemoryBackend();
+      coordinator = ScheduleSyncCoordinator(
+        database: database,
+        backend: backend,
+        loadConfiguration: () async => const ImportConfiguration(),
+        saveConfiguration: (_) async {},
+        onCoursesChanged: () async {},
+      );
+    });
+
+    test(
+      'a concurrent import survives a pull and drains without another trigger',
+      () async {
+        final download = Completer<SyncPullResult>();
+        final started = Completer<void>();
+        backend.onPull = (cursor) {
+          started.complete();
+          return download.future;
+        };
+        final first = coordinator.synchronize();
+        final joined = coordinator.synchronize();
+        await started.future;
+        final editing = Completer<void>();
+        final release = Completer<void>();
+        final imported = serializeSyncChanges(() async {
+          editing.complete();
+          await release.future;
+          await database.upsertSessions([_session(room: 'Local import')]);
+        });
+        await editing.future;
+        download.complete(
+          const SyncPullResult(
+            cursor: 3,
+            entities: [
+              SyncEntity(
+                type: SyncEntityType.courseSession,
+                id: 'course-1',
+                revision: 3,
+                deleted: true,
+                payload: {},
+              ),
+            ],
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        release.complete();
+        await imported;
+        final statuses = await Future.wait([first, joined]);
+        expect(statuses.map((s) => s.phase), everyElement(SyncPhase.idle));
+        expect(statuses.map((s) => s.pendingCount), everyElement(0));
+        expect(backend.pullCursors, [0]);
+        expect(
+          backend.pushedMutations.single.entity.payload['room'],
+          'Local import',
+        );
+        expect(backend.pushedMutations.single.baseRevision, 0);
+        expect(
+          (await database.getSessionById('course-1'))?.room,
+          'Local import',
+        );
+        expect(await database.syncCursor(account.uid), 3);
+      },
+    );
+
+    test(
+      'restore, queued synchronization and cursor commits stay ordered',
+      () async {
+        final started = Completer<void>();
+        final release = Completer<void>();
+        backend.onPull = (cursor) async {
+          if (backend.pullCursors.length == 1) {
+            started.complete();
+            await release.future;
+          }
+          return SyncPullResult(cursor: cursor + 1);
+        };
+        final first = coordinator.synchronize();
+        await started.future;
+        final restore = coordinator.pullRestoredSnapshot();
+        final after = coordinator.synchronize();
+        release.complete();
+        await Future.wait([first, restore, after]);
+        expect(backend.pullCursors, [0, 1, 2]);
+        expect(await database.syncCursor(account.uid), 3);
+      },
+    );
+
+    test(
+      'a previous WebDAV backend cannot receive the new binding outbox',
+      () async {
+        final transport = _StatisticsDavTransport();
+        final stale = ScheduleSyncCoordinator(
+          database: database,
+          backend: WebDavSyncBackend(
+            client: WebDavClient(transport: transport),
+            credentials: const WebDavCredentials(
+              config: WebDavConfig(
+                serverUrl: 'https://old.example/',
+                username: 'old',
+              ),
+              password: 'fixture',
+            ),
+          ),
+          loadConfiguration: () async => const ImportConfiguration(),
+          saveConfiguration: (_) async {},
+          onCoursesChanged: () async {},
+        );
+        await database.upsertSessions([_session()]);
+        expect((await stale.synchronize()).message, 'invalid_account');
+        expect((await stale.pullRestoredSnapshot()).message, 'invalid_account');
+        expect(transport.writes, 0);
+        expect(await database.pendingSyncMutationCount(), 1);
+      },
+    );
+
+    test(
+      'an import during review invalidates the preview before outbox reset',
+      () async {
+        await database.upsertSessions([_session(room: 'Before')]);
+        final preview = await coordinator.previewInitialMerge(account);
+        await database.upsertSessions([_session(room: 'New local room')]);
+        final before = await database.pendingSyncMutations();
+        await expectLater(
+          coordinator.confirmInitialMerge(
+            account: account,
+            preview: preview,
+            useLocalForConflict: const {},
+          ),
+          throwsA(
+            isA<AccountSyncException>().having(
+              (error) => error.code,
+              'code',
+              'stale_sync_preview',
+            ),
+          ),
+        );
+        expect(
+          (await database.pendingSyncMutations()).map((m) => m.mutationId),
+          before.map((m) => m.mutationId),
+        );
+        expect(backend.pushedMutations, isEmpty);
+        expect((await coordinator.synchronize()).pendingCount, 0);
+        expect(
+          backend.pushedMutations
+              .singleWhere((m) => m.entity.id == 'course-1')
+              .entity
+              .payload['room'],
+          'New local room',
+        );
+      },
+    );
+
+    test('a late response cannot apply rows to another account', () async {
+      backend.onPull = (cursor) async {
+        await database.setActiveSyncAccount(
+          const SyncAccount(uid: 'other', email: ''),
+        );
+        return SyncPullResult(
+          cursor: 1,
+          entities: [
+            SyncEntity(
+              type: SyncEntityType.courseSession,
+              id: 'course-1',
+              revision: 1,
+              payload: courseSessionSyncPayload(_session()),
+            ),
+          ],
+        );
+      };
+      expect((await coordinator.synchronize()).message, 'invalid_account');
+      expect(await database.getSessionById('course-1'), isNull);
+      expect(await database.syncCursor(account.uid), 0);
+    });
+
+    test(
+      'unknown acknowledgements cannot remove unsent work or spin',
+      () async {
+        await database.upsertSessions([_session()]);
+        backend.onPush = (batch, cursor) async {
+          if (backend.pushBatchSizes.length > 1) throw StateError('loop');
+          await database.upsertSessions([_session(id: 'next')]);
+          final other = (await database.pendingSyncMutations()).singleWhere(
+            (m) => m.entity.id == 'next',
+          );
+          return SyncPushResult(cursor: 1, accepted: {other.mutationId: 1});
+        };
+        final failed = await coordinator.synchronize();
+        expect(failed.message, 'invalid_sync_response');
+        expect(failed.pendingCount, 2);
+        expect(backend.pushBatchSizes, [1]);
+        backend.onPush = null;
+        expect((await coordinator.synchronize()).pendingCount, 0);
+      },
+    );
+
+    test(
+      'cycling cursors leave the checkpoint intact and release the queue',
+      () async {
+        backend.onPull = (cursor) async {
+          if (backend.pullCursors.length > 3) throw StateError('loop');
+          return SyncPullResult(cursor: cursor == 1 ? 2 : 1, hasMore: true);
+        };
+        expect(
+          (await coordinator.synchronize()).message,
+          'invalid_sync_response',
+        );
+        expect(backend.pullCursors, [0, 1, 2]);
+        expect(await database.syncCursor(account.uid), 0);
+        backend.onPull = (cursor) async =>
+            SyncPullResult(cursor: cursor, hasMore: true);
+        expect(
+          (await coordinator.pullRestoredSnapshot()).message,
+          'invalid_sync_response',
+        );
+        backend.onPull = null;
+        expect((await coordinator.synchronize()).phase, SyncPhase.idle);
+      },
+    );
+
+    test(
+      'unclassified failures never enter status or poison future syncs',
+      () async {
+        backend.onPull = (_) async => throw StateError('private fixture value');
+        final failure = await coordinator.synchronize();
+        expect(failure.phase, SyncPhase.error);
+        expect(failure.message, 'webdav_sync_failed');
+        backend.onPull = null;
+        expect((await coordinator.synchronize()).phase, SyncPhase.idle);
+      },
+    );
   });
 
   test('WebDAV account identity persists with the local binding', () async {
@@ -1327,6 +1567,8 @@ class _MemoryBackend implements SyncBackend {
   final SyncEntity? pulled;
   final List<SyncEntity> snapshotValues;
   final Object? pullError;
+  Future<SyncPullResult> Function(int)? onPull;
+  Future<SyncPushResult> Function(List<SyncMutation>, int)? onPush;
   final List<int> pullCursors = [];
   final List<int> pushBatchSizes = [];
   final List<SyncOperation> pushedOperations = [];
@@ -1342,6 +1584,7 @@ class _MemoryBackend implements SyncBackend {
   @override
   Future<SyncPullResult> pull(int cursor, {int limit = 200}) async {
     pullCursors.add(cursor);
+    if (onPull != null) return onPull!(cursor);
     if (pullError case final error?) throw error;
     if (_returned || pulled == null) {
       return SyncPullResult(cursor: cursor);
@@ -1353,6 +1596,7 @@ class _MemoryBackend implements SyncBackend {
   @override
   Future<SyncPushResult> push(List<SyncMutation> mutations, int cursor) async {
     pushBatchSizes.add(mutations.length);
+    if (onPush != null) return onPush!(mutations, cursor);
     pushedMutations.addAll(mutations);
     pushedOperations.addAll(mutations.map((mutation) => mutation.operation));
     return SyncPushResult(

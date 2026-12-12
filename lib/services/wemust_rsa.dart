@@ -73,6 +73,12 @@ const _rsaEncryptionOid = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 1];
   final modulus = reader.readPositiveInteger();
   final exponent = reader.readPositiveInteger();
   reader.expectEnd();
+  if (modulus.isEven ||
+      exponent.isEven ||
+      exponent <= BigInt.one ||
+      exponent >= modulus) {
+    throw const FormatException('Invalid RSA public key parameters.');
+  }
   return (modulus, exponent);
 }
 

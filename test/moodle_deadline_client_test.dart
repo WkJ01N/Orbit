@@ -377,6 +377,107 @@ void main() {
     });
 
     test(
+      'follows distinct decreasing event IDs in time-sorted pages',
+      () async {
+        final transport = _MockTransport([
+          _json({'events': _page(101), 'lastid': 150}),
+          _json({'events': _page(1), 'lastid': 50}),
+          _json({
+            'events': [_event(51)],
+          }),
+        ]);
+        final result = await _client(transport).fetchDeadlinesWithToken(_token);
+        expect(result.hasCompleteActionEvents, isTrue);
+        expect(result.events, hasLength(101));
+        expect(_form(transport.requests.last)['aftereventid'], '50');
+      },
+    );
+
+    test('an empty feed with a BOM differs from a partial feed', () async {
+      final transport = _MockTransport([
+        const WemustHttpResponse(statusCode: 200, body: '\uFEFF{"events":[]}'),
+        _json({
+          'events': [],
+          'warnings': [
+            {'warningcode': 'partial'},
+          ],
+        }),
+        _json({
+          'events': [null, _event(2)],
+        }),
+        _json({
+          'events': [_event(3, timesort: 0, timestart: 0)],
+        }),
+        _json({
+          'events': [_event(4, actionable: null)],
+        }),
+        _json({
+          'events': _page(51),
+          'lastid': 100,
+          'warnings': ['partial'],
+        }),
+        _json({
+          'events': [_event(1)],
+        }),
+      ]);
+      final client = _client(transport);
+      final empty = await client.fetchDeadlinesWithToken(_token);
+      expect(empty.events, isEmpty);
+      expect(empty.hasCompleteActionEvents, isTrue);
+      for (var i = 0; i < 5; i++) {
+        final partial = await client.fetchDeadlinesWithToken(_token);
+        expect(partial.hasCompleteActionEvents, isFalse, reason: 'case $i');
+      }
+    });
+
+    test('a repeated event cannot confirm a conflicting submission', () async {
+      final transport = _MockTransport([
+        _json({
+          'events': [
+            _event(1, actionable: false),
+            _event(1),
+            _event(2),
+            _event(2, actionable: false),
+          ],
+        }),
+      ]);
+      final result = await _client(transport).fetchDeadlinesWithToken(_token);
+      expect(result.hasCompleteActionEvents, isFalse);
+      expect(result.events.map((e) => e.eventId), ['1', '2']);
+      expect(result.events.every((e) => e.actionable), isTrue);
+    });
+
+    test(
+      'HTTP 401 wins over a generic API error and echoed values stay private',
+      () async {
+        final body = _errorBody('wstoken=$_token', 'sesskey=$_sesskey');
+        final transport = _MockTransport([
+          _json(body, statusCode: 401),
+          _json(body),
+        ]);
+        final client = _client(transport);
+        for (final code in [
+          WemustAuthErrorCode.tokenExpired,
+          WemustAuthErrorCode.apiError,
+        ]) {
+          await expectLater(
+            client.fetchDeadlinesWithToken(_token),
+            throwsA(
+              isA<WemustClientException>()
+                  .having((e) => e.code, 'code', code)
+                  .having((e) => e.serverCode, 'serverCode', isNull)
+                  .having(
+                    (e) => e.toString(),
+                    'message',
+                    allOf(isNot(contains(_token)), isNot(contains(_sesskey))),
+                  ),
+            ),
+          );
+        }
+      },
+    );
+
+    test(
       'bounds a sequence of full action-event pages at ten requests',
       () async {
         final transport = _MockTransport([
@@ -546,6 +647,73 @@ void main() {
   });
 
   group('Moodle web session deadlines', () {
+    test(
+      'expired AJAX page starts over with a fresh cookie and sesskey',
+      () async {
+        final transport = _MockTransport([
+          ..._webLogin(),
+          _json([
+            {
+              'error': false,
+              'data': {'events': _page(1), 'lastid': 50},
+            },
+          ]),
+          _json([
+            {'error': true, 'exception': _errorBody('invalidsesskey')},
+          ]),
+          const WemustHttpResponse(
+            statusCode: 200,
+            headers: {
+              'set-cookie': ['MoodleSession=renewed; Secure; Path=/'],
+            },
+            body: "<script>M.cfg = {'sesskey' : 'NewKey'};</script>",
+          ),
+          _json([
+            {
+              'error': false,
+              'data': {
+                'events': [_event(70)],
+              },
+            },
+          ]),
+        ]);
+        final result = await _client(
+          transport,
+        ).fetchDeadlinesViaWebSession(username: _username, password: _password);
+        expect(result.events.single.eventId, '70');
+        expect(
+          _ajaxArgs(transport.requests[5], _actionFunction)['aftereventid'],
+          50,
+        );
+        expect(_header(transport.requests[6], 'cookie'), isNull);
+        final retry = transport.requests.last;
+        expect(_header(retry, 'cookie'), 'MoodleSession=renewed');
+        expect(retry.uri.queryParameters['sesskey'], 'NewKey');
+        expect(
+          (jsonDecode(retry.body!) as List).single['args'],
+          isNot(contains('aftereventid')),
+        );
+      },
+    );
+
+    test('a second invalid sesskey stops without a login loop', () async {
+      final transport = _MockTransport([
+        for (var attempt = 0; attempt < 2; attempt++) ...[
+          ..._webLogin(),
+          _json([
+            {'error': true, 'exception': _errorBody('invalidsesskey')},
+          ]),
+        ],
+      ]);
+      await expectLater(
+        _client(
+          transport,
+        ).fetchDeadlinesViaWebSession(username: _username, password: _password),
+        throwsA(_clientError(WemustAuthErrorCode.tokenExpired)),
+      );
+      expect(transport.requests, hasLength(10));
+    });
+
     test(
       'authenticates through CAS and sends the dashboard cookie and sesskey',
       () async {

@@ -94,6 +94,7 @@ void main() {
         'GET',
         'MKCOL',
         'PUT',
+        'GET', // Read back the write before acknowledging either mutation.
         'GET',
       ]);
       expect(

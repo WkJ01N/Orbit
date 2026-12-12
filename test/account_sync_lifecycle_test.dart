@@ -364,6 +364,7 @@ class _MemoryStore implements SecureKeyValueStore {
 
 class _RecordingDav extends WebDavClient {
   final events = <String>[];
+  final _written = <String, WebDavGetResult>{};
 
   @override
   Future<void> testConnection(WebDavCredentials credentials) async {
@@ -383,25 +384,27 @@ class _RecordingDav extends WebDavClient {
     WebDavCredentials credentials,
     String relativeFile, {
     String? ifNoneMatch,
-  }) async => WebDavGetResult(
-    bytes: utf8.encode(
-      jsonEncode({
-        'schemaVersion': 1,
-        'cursor': 1,
-        'updatedAt': '2026-12-09T15:30:00.000Z',
-        'policy': const SyncScopePolicy().toJson(),
-        'entities': {
-          'courseSession|remote': const SyncEntity(
-            type: SyncEntityType.courseSession,
-            id: 'remote',
-            payload: {'id': 'remote'},
-            revision: 1,
-          ).toJson(),
-        },
-      }),
-    ),
-    etag: '"existing"',
-  );
+  }) async =>
+      _written[relativeFile] ??
+      WebDavGetResult(
+        bytes: utf8.encode(
+          jsonEncode({
+            'schemaVersion': 1,
+            'cursor': 1,
+            'updatedAt': '2026-12-09T15:30:00.000Z',
+            'policy': const SyncScopePolicy().toJson(),
+            'entities': {
+              'courseSession|remote': const SyncEntity(
+                type: SyncEntityType.courseSession,
+                id: 'remote',
+                payload: {'id': 'remote'},
+                revision: 1,
+              ).toJson(),
+            },
+          }),
+        ),
+        etag: '"existing"',
+      );
 
   @override
   Future<List<WebDavDirectoryEntry>> listDirectory(
@@ -419,6 +422,10 @@ class _RecordingDav extends WebDavClient {
     String? ifNoneMatch,
   }) async {
     events.add(relativeFile.startsWith('snapshots/') ? 'backup' : 'restore');
+    _written[relativeFile] = WebDavGetResult(
+      bytes: List.of(bytes),
+      etag: '"updated"',
+    );
     return '"updated"';
   }
 }

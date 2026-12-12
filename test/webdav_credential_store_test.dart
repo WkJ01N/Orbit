@@ -101,11 +101,76 @@ void main() {
     await store.saveCredentials(_replacement);
     expect((await store.readCredentials())?.password, _replacement.password);
   });
+
+  test(
+    'a failed key deletion still clears other credentials and releases the queue',
+    () async {
+      final secure = _MemorySecureStore();
+      final store = WebDavCredentialStore(storage: secure);
+      await store.saveCredentials(_original);
+      secure.onDelete = (key) async {
+        if (key == _usernameKey) throw StateError(_original.password);
+      };
+      await expectLater(
+        store.clearAll(),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.toString(),
+            'message',
+            isNot(contains(_original.password)),
+          ),
+        ),
+      );
+      expect(secure.values.keys, [_usernameKey]);
+      expect(await store.readCredentials(), isNull);
+      secure.onDelete = null;
+      await store.clearAll();
+      expect(secure.values, isEmpty);
+    },
+  );
+
+  test('a timed out save is redacted and a queued save can commit', () async {
+    final secure = _MemorySecureStore();
+    final store = WebDavCredentialStore(storage: secure);
+    secure.onWrite = (key) async {
+      if (key == _passwordKey) {
+        secure.onWrite = null;
+        throw TimeoutException(_original.password);
+      }
+    };
+    final failed = store.saveCredentials(_original);
+    final next = WebDavCredentialStore(
+      storage: secure,
+    ).saveCredentials(_replacement);
+    await expectLater(
+      failed,
+      throwsA(
+        isA<TimeoutException>().having(
+          (e) => e.toString(),
+          'message',
+          isNot(contains(_original.password)),
+        ),
+      ),
+    );
+    await next;
+    expect((await store.readCredentials())?.password, _replacement.password);
+  });
+
+  test('a malformed stored path never restores a partial account', () async {
+    final secure = _MemorySecureStore();
+    final store = WebDavCredentialStore(storage: secure);
+    await store.saveCredentials(_original);
+    secure.values['orbit.webdav.remote_path'] = '/课表%00A';
+    expect(await store.readCredentials(), isNull);
+    await store.saveCredentials(_replacement);
+    expect((await store.readCredentials())?.password, _replacement.password);
+  });
 }
 
 class _MemorySecureStore implements SecureKeyValueStore {
   final values = <String, String>{};
   Future<void> Function(String key)? onWrite;
+  Future<void> Function(String key)? onDelete;
 
   @override
   Future<String?> read(String key) async => values[key];
@@ -118,6 +183,7 @@ class _MemorySecureStore implements SecureKeyValueStore {
 
   @override
   Future<void> delete(String key) async {
+    await onDelete?.call(key);
     values.remove(key);
   }
 }

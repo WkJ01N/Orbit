@@ -71,6 +71,32 @@ Set<String> _cookiePairs(WemustHttpRequest request) =>
 
 void main() {
   group('CAS login', () {
+    test('only visits approved HTTPS origins before and after login', () async {
+      for (final script in [
+        [_redirect(302, 'http://login.must.edu.mo/cas/login')],
+        [_redirect(302, 'https://outside.example/')],
+        [
+          _redirect(302, _casUrl),
+          _casPage(),
+          _redirect(302, 'https://outside.example/'),
+        ],
+        [
+          _redirect(302, _casUrl),
+          _casPage(),
+          _redirect(307, 'https://other.must.edu.mo/'),
+        ],
+      ]) {
+        final transport = _MockTransport(script);
+        await expectLater(
+          WemustTimetableClient(
+            transport: transport,
+          ).loginAndFetchToken(username: _username, password: _password),
+          throwsA(_clientError(WemustAuthErrorCode.unexpectedResponse)),
+        );
+        expect(transport.requests, hasLength(script.length));
+      }
+    });
+
     test(
       'posts encrypted fields and follows redirects with scoped cookies',
       () async {
@@ -334,6 +360,100 @@ void main() {
   });
 
   group('timetable API', () {
+    test('does not fall back to terms when the session expired', () async {
+      for (final response in [
+        const WemustHttpResponse(statusCode: 401, body: '<html>login</html>'),
+        _jsonResponse({'message': _token}, statusCode: 401),
+        _redirect(302, _casUrl),
+        _jsonResponse({'errorCode': 'ACCESS_CHECK'}),
+      ]) {
+        final transport = _MockTransport([response]);
+        await expectLater(
+          WemustTimetableClient(transport: transport).fetchTerms(_token),
+          throwsA(_clientError(WemustAuthErrorCode.tokenExpired)),
+        );
+        expect(transport.requests, hasLength(1));
+      }
+    });
+
+    test('does not expose arbitrary error fields as server codes', () async {
+      final transport = _MockTransport([
+        _jsonResponse({'success': false, 'errorCode': _token}),
+      ]);
+      await expectLater(
+        WemustTimetableClient(transport: transport).fetchTermLessons(
+          token: _token,
+          termCode: '2609',
+          start: DateTime(2026, 9),
+          end: DateTime(2026, 9),
+        ),
+        throwsA(
+          isA<WemustClientException>()
+              .having((e) => e.serverCode, 'serverCode', isNull)
+              .having((e) => e.toString(), 'message', isNot(contains(_token))),
+        ),
+      );
+    });
+
+    test(
+      'rejects unknown or damaged windows following a valid window',
+      () async {
+        for (final malformed in [
+          null,
+          {'unknown': []},
+          ['invalid'],
+        ]) {
+          final transport = _MockTransport([
+            _jsonResponse({
+              'model': [
+                {'id': 1},
+              ],
+            }),
+            _jsonResponse({'model': malformed}),
+          ]);
+          await expectLater(
+            WemustTimetableClient(transport: transport).fetchTermLessons(
+              token: _token,
+              termCode: '2609',
+              start: DateTime(2026, 9),
+              end: DateTime(2026, 10, 13),
+            ),
+            throwsA(_clientError(WemustAuthErrorCode.unexpectedResponse)),
+          );
+          expect(transport.requests, hasLength(2));
+        }
+      },
+    );
+
+    test(
+      'keeps same-ID adjacent terms and independent code-less meetings',
+      () async {
+        final base = {
+          'lessonDate': '2026-09-01',
+          'classCode': 'A',
+          'lessonStartTime': '10:30',
+          'lessonEndTime': '11:30',
+        };
+        final rows = [
+          {...base, 'id': 1, 'termCode': '2606'},
+          {...base, 'id': 1, 'termCode': '2609'},
+          {...base, 'courseName': 'First'},
+          {...base, 'courseName': 'Second'},
+        ];
+        final transport = _MockTransport([
+          _jsonResponse({'model': rows}),
+        ]);
+        final result = await WemustTimetableClient(transport: transport)
+            .fetchTermLessons(
+              token: _token,
+              termCode: '2609',
+              start: DateTime(2026, 9),
+              end: DateTime(2026, 9),
+            );
+        expect(result.lessons, rows);
+      },
+    );
+
     test('returns valid distinct terms without a fallback request', () async {
       final transport = _MockTransport([
         _jsonResponse({
@@ -406,6 +526,27 @@ void main() {
         request.uri.path,
         '/classtimetable-coes/common/weeks/term-code/2609',
       );
+    });
+
+    test('ignores partial or unbounded ranges at a year boundary', () async {
+      for (final end in ['2027-02-30', '9999-12-31']) {
+        final transport = _MockTransport([
+          _jsonResponse({
+            'model': {'startDate': '2026-09-01', 'endDate': end},
+          }),
+          _jsonResponse({
+            'model': {
+              'startDate': '2026-09-01',
+              'endDate': '2027-01-01T00:00:00+08:00',
+            },
+          }),
+        ]);
+        final range = await WemustTimetableClient(
+          transport: transport,
+        ).resolveTermDateRange(_token, '2609');
+        expect(range, (start: DateTime(2026, 9), end: DateTime(2027)));
+        expect(transport.requests, hasLength(2));
+      }
     });
 
     test('uses date endpoint when weeks contain no dates', () async {

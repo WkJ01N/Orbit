@@ -7,10 +7,12 @@ import 'package:orbit/models/portable_settings.dart';
 import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/models/sync_content.dart';
 import 'package:orbit/services/account_sync_service.dart';
+import 'package:orbit/services/cloud_sync_queue.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/settings_sync_codec.dart';
 import 'package:orbit/services/sync_scope_service.dart';
 import 'package:orbit/services/webdav_client.dart';
+import 'package:orbit/services/webdav_sync_backend.dart';
 
 class ScheduleSyncCoordinator {
   ScheduleSyncCoordinator({
@@ -49,7 +51,14 @@ class ScheduleSyncCoordinator {
   final SettingsService? _settings;
   final SyncScopeService? _scope;
   static const _deferredColorBackfillKey = '_deferredColorBackfill';
+  final _operations = SyncOperationQueue();
   Future<SyncStatus>? _running;
+
+  Future<T> _exclusive<T>(Future<T> Function() operation) {
+    // A sync requested after a merge/restore must observe its results.
+    _running = null;
+    return _operations.run(operation);
+  }
 
   Future<SyncSelection?> _loadSelection(
     String uid, {
@@ -108,10 +117,14 @@ class ScheduleSyncCoordinator {
     );
   }
 
-  Future<InitialSyncPreview> previewInitialMerge(SyncAccount account) async {
+  Future<InitialSyncPreview> previewInitialMerge(SyncAccount account) =>
+      _exclusive(() => _previewInitialMerge(account));
+
+  Future<InitialSyncPreview> _previewInitialMerge(SyncAccount account) async {
     if (!_backend.configured) {
       throw const AccountSyncException('webdav_not_configured');
     }
+    _requireBackendAccount(account.uid);
     final sameAccount = await _database.boundSyncAccountUid() == account.uid;
     final selection = await _loadSelection(account.uid, refresh: true);
     if (sameAccount) await _captureSettingsChanges(account.uid, selection);
@@ -162,7 +175,10 @@ class ScheduleSyncCoordinator {
         remoteOnly.add(entry.value);
       }
     }
-    return InitialSyncPreview(
+    return _MergePreview(
+      uid: account.uid,
+      selection: selection,
+      linked: sameAccount,
       localOnly: localOnly,
       remoteOnly: remoteOnly,
       identical: identical,
@@ -179,15 +195,37 @@ class ScheduleSyncCoordinator {
     bool mergeGuestStatistics = false,
     bool resetState = true,
     bool synchronizeAfter = true,
-  }) async {
+  }) => _exclusive(() async {
     if (preview.conflicts.any(
       (conflict) => !useLocalForConflict.containsKey(conflict.id),
     )) {
       throw const AccountSyncException('unresolved_conflicts');
     }
+    final changed = await serializeSyncChanges(
+      () => _merge(account, preview, useLocalForConflict, resetState),
+    );
+    if (changed) await _onCoursesChanged();
+    if (synchronizeAfter) await _synchronize();
+  });
+
+  Future<bool> _merge(
+    SyncAccount account,
+    InitialSyncPreview preview,
+    Map<String, bool> useLocalForConflict,
+    bool resetState,
+  ) async {
+    _requireBackendAccount(account.uid);
+    if (preview is _MergePreview) {
+      if (preview.uid != account.uid) {
+        throw const AccountSyncException('invalid_account');
+      }
+      await _checkReviewedChanges(preview);
+    }
     if (resetState) {
       await _database.setActiveSyncAccount(account, resetState: true);
       await _database.mergeGuestStatistics(account.uid);
+    } else {
+      await _requireActive(account.uid);
     }
     var coursesChanged = false;
     for (final entity in preview.localOnly) {
@@ -217,21 +255,82 @@ class ScheduleSyncCoordinator {
     if (resetState && _scope != null) {
       await _scope.markApplied(await _scope.selection());
     }
-    if (coursesChanged) await _onCoursesChanged();
-    if (synchronizeAfter) await synchronize();
+    return coursesChanged;
   }
 
-  Future<SyncStatus> synchronize() => _startSynchronization();
+  Future<void> _checkReviewedChanges(_MergePreview preview) async {
+    // A school import can finish while the user is reviewing conflicts.
+    // Revalidate before clearing the outbox or applying any reviewed version.
+    final expected = {
+      for (final entity in [
+        ...preview.localOnly,
+        ...preview.identical,
+        for (final conflict in preview.conflicts) conflict.local.entity,
+      ])
+        if (entity.type != SyncEntityType.statistic) _key(entity): entity,
+    };
+    final current = await _localEntities(includeLinkedChanges: preview.linked);
+    for (final entity in current) {
+      if (entity.type == SyncEntityType.statistic ||
+          !_allows(preview.selection, entity)) {
+        continue;
+      }
+      final reviewed = expected.remove(_key(entity));
+      if (reviewed == null ||
+          reviewed.deleted != entity.deleted ||
+          (!entity.deleted &&
+              canonicalSyncPayload(reviewed.payload) !=
+                  canonicalSyncPayload(entity.payload))) {
+        throw const AccountSyncException('stale_sync_preview');
+      }
+    }
+    if (expected.isNotEmpty) {
+      throw const AccountSyncException('stale_sync_preview');
+    }
+  }
 
-  Future<SyncStatus> _startSynchronization({bool batchConflicts = false}) {
+  Future<SyncStatus> synchronize() {
     final existing = _running;
     if (existing != null) return existing;
-    final future = _synchronize(batchConflicts: batchConflicts);
-    _running = future;
-    return future.whenComplete(() => _running = null);
+    late final Future<SyncStatus> run;
+    run = _operations.run(() => _synchronize()).whenComplete(() {
+      if (identical(_running, run)) _running = null;
+    });
+    return _running = run;
   }
 
-  Future<SyncStatus> _synchronize({required bool batchConflicts}) async {
+  void _requireBackendAccount(String uid) {
+    final backend = _backend;
+    if (backend is WebDavSyncBackend && !backend.belongsTo(uid)) {
+      throw const AccountSyncException('invalid_account');
+    }
+  }
+
+  Future<void> _requireActive(String uid) async {
+    if ((await _database.activeSyncAccount())?.uid != uid) {
+      throw const AccountSyncException('invalid_account');
+    }
+  }
+
+  static void _validatePush(List<SyncMutation> batch, SyncPushResult pushed) {
+    final sent = {for (final m in batch) m.mutationId: _key(m.entity)};
+    if (pushed.accepted.isEmpty && pushed.conflicts.isEmpty) {
+      throw const AccountSyncException('invalid_sync_response');
+    }
+    for (final ack in pushed.accepted.entries) {
+      if (sent.remove(ack.key) == null || ack.value <= 0) {
+        throw const AccountSyncException('invalid_sync_response');
+      }
+    }
+    for (final conflict in pushed.conflicts) {
+      final key = sent.remove(conflict.local.mutationId);
+      if (key != _key(conflict.local.entity) || key != _key(conflict.remote)) {
+        throw const AccountSyncException('invalid_sync_response');
+      }
+    }
+  }
+
+  Future<SyncStatus> _synchronize({bool batchConflicts = false}) async {
     final account = await _database.activeSyncAccount();
     if (account == null) {
       return const SyncStatus(phase: SyncPhase.disabled);
@@ -243,12 +342,14 @@ class ScheduleSyncCoordinator {
       );
     }
     try {
+      _requireBackendAccount(account.uid);
       final selection = await _loadSelection(account.uid, refresh: true);
+      await _requireActive(account.uid);
       final filter = _outboxFilter(selection);
       var coursesChanged = await _backfillCourseIcons(account.uid, selection);
       await _captureSettingsChanges(account.uid, selection);
       var cursor = await _database.syncCursor(account.uid);
-      var receivedPull = false;
+      final pages = _PullPages();
       var hasMore = true;
       const normalBatchSize = 100;
       var batchSize = normalBatchSize;
@@ -262,25 +363,38 @@ class ScheduleSyncCoordinator {
         if (queued > batchSize) batchSize = queued;
       }
 
-      Future<void> applyPull(SyncPullResult pulled) async {
-        final conflicts = {
+      Future<void> applyPull(
+        SyncPullResult pulled,
+      ) => serializeSyncChanges(() async {
+        await _requireActive(account.uid);
+        pages.check(cursor, pulled);
+        // A local import can finish during GET, or be waiting in the next
+        // upload batch. Leave its row intact for normal conflict handling.
+        final protected = {
           for (final conflict in await _database.syncConflicts())
             _key(conflict.remote),
+          if (pulled.entities.isNotEmpty)
+            for (final mutation in await _database.pendingSyncMutations(
+              limit: 0x7fffffff,
+              entityTypes: filter.entityTypes,
+              settingGroups: filter.settingGroups,
+            ))
+              _key(mutation.entity),
         };
         for (final entity in pulled.entities) {
-          if (!_allows(selection, entity) || conflicts.contains(_key(entity))) {
+          if (!_allows(selection, entity) || protected.contains(_key(entity))) {
             continue;
           }
           coursesChanged |= await _applyRemote(entity, accountUid: account.uid);
         }
         cursor = pulled.cursor;
         hasMore = pulled.hasMore;
-        receivedPull = true;
-      }
+      });
 
       Future<void> pushBatch(List<SyncMutation> batch) async {
+        final SyncPushResult pushed;
+        SyncPullResult? pulled;
         try {
-          final SyncPushResult pushed;
           final backend = _backend;
           if (backend is OptimizedSyncBackend) {
             final exchanged = await (backend as OptimizedSyncBackend).exchange(
@@ -288,27 +402,15 @@ class ScheduleSyncCoordinator {
               cursor,
             );
             pushed = exchanged.push;
-            await _database.acknowledgeSyncMutations(
-              pushed.accepted,
-              sent: batch,
-            );
-            await _database.storeSyncConflicts(pushed.conflicts);
-            await applyPull(exchanged.pull);
+            pulled = exchanged.pull;
           } else {
             pushed = await backend.push(batch, cursor);
-            await _database.acknowledgeSyncMutations(
-              pushed.accepted,
-              sent: batch,
-            );
-            await _database.storeSyncConflicts(pushed.conflicts);
-          }
-          if (pushed.accepted.isEmpty && pushed.conflicts.isEmpty) {
-            throw const AccountSyncException('invalid_sync_response');
           }
         } on AccountSyncException catch (error) {
           // One oversized or malformed entity must not wedge the queue: bisect
           // until it is alone, then park it so every other change still syncs.
           if (!error.quarantinesEntity) rethrow;
+          await _requireActive(account.uid);
           if (batch.length == 1) {
             await _database.quarantineSyncMutation(batch.single, error.code);
             return;
@@ -316,23 +418,30 @@ class ScheduleSyncCoordinator {
           final middle = batch.length ~/ 2;
           await pushBatch(batch.sublist(0, middle));
           await pushBatch(batch.sublist(middle));
+          return;
         }
+        _validatePush(batch, pushed);
+        await _requireActive(account.uid);
+        await _database.acknowledgeSyncMutations(pushed.accepted, sent: batch);
+        await _database.storeSyncConflicts(pushed.conflicts);
+        if (pulled != null) await applyPull(pulled);
       }
 
       while (true) {
+        await _requireActive(account.uid);
         final pending = await _database.pendingSyncMutations(
           limit: batchSize,
           entityTypes: filter.entityTypes,
           settingGroups: filter.settingGroups,
         );
-        if (pending.isEmpty) break;
-        await pushBatch(pending);
-        batchSize = normalBatchSize;
-      }
-      if (!receivedPull) hasMore = true;
-      while (hasMore) {
-        final pulled = await _backend.pull(cursor);
-        await applyPull(pulled);
+        if (pending.isNotEmpty) {
+          await pushBatch(pending);
+          batchSize = normalBatchSize;
+        } else if (hasMore) {
+          await applyPull(await _backend.pull(cursor));
+        } else {
+          break;
+        }
       }
       // The applied set tracks which categories this device has reconciled.
       // Refresh it after a clean cycle, otherwise a category enabled by another
@@ -364,20 +473,29 @@ class ScheduleSyncCoordinator {
   }
 
   /// Replays the restored remote revisions before any local uploads can run.
-  Future<SyncStatus> pullRestoredSnapshot() async {
+  Future<SyncStatus> pullRestoredSnapshot() =>
+      _exclusive(_pullRestoredSnapshot);
+
+  Future<SyncStatus> _pullRestoredSnapshot() async {
     final account = await _database.activeSyncAccount();
     if (account == null) throw const AccountSyncException('invalid_account');
     try {
+      _requireBackendAccount(account.uid);
       final selection = await _loadSelection(account.uid, refresh: true);
       var cursor = await _database.syncCursor(account.uid);
+      final pages = _PullPages();
       bool hasMore;
       do {
         final page = await _backend.pull(cursor);
-        for (final entity in page.entities.where(
-          (e) => _allows(selection, e),
-        )) {
-          await _applyRemote(entity, accountUid: account.uid, restored: true);
-        }
+        pages.check(cursor, page);
+        await serializeSyncChanges(() async {
+          await _requireActive(account.uid);
+          for (final entity in page.entities.where(
+            (e) => _allows(selection, e),
+          )) {
+            await _applyRemote(entity, accountUid: account.uid, restored: true);
+          }
+        });
         cursor = page.cursor;
         hasMore = page.hasMore;
       } while (hasMore);
@@ -396,7 +514,7 @@ class ScheduleSyncCoordinator {
     message: switch (error) {
       AccountSyncException() => error.code,
       WebDavException() => error.code.name,
-      _ => '$error',
+      _ => 'webdav_sync_failed',
     },
   );
 
@@ -432,34 +550,35 @@ class ScheduleSyncCoordinator {
     }
   }
 
-  Future<void> resolveConflict(SyncConflict conflict, bool useLocal) async {
-    await _resolveConflictDecisions([conflict], useLocal);
-  }
+  Future<void> resolveConflict(SyncConflict conflict, bool useLocal) =>
+      _exclusive(() async {
+        await _resolveConflictDecisions([conflict], useLocal);
+      });
 
   Future<SyncStatus> resolveAllConflicts(
     List<SyncConflict> conflicts,
     bool useLocal,
-  ) async {
+  ) => _exclusive(() async {
     final resolved = await _resolveConflictDecisions(conflicts, useLocal);
     if (resolved == 0) return status();
-    return resolved > 1
-        ? _startSynchronization(batchConflicts: true)
-        : synchronize();
-  }
+    return _synchronize(batchConflicts: resolved > 1);
+  });
 
   Future<int> _resolveConflictDecisions(
     List<SyncConflict> conflicts,
     bool useLocal,
   ) async {
-    await _running;
     final uid = (await _database.activeSyncAccount())?.uid;
     if (uid == null) throw const AccountSyncException('invalid_account');
-    final resolved = await _database.resolveSyncConflicts(
-      conflicts,
-      useLocal: useLocal,
-      accountUid: uid,
-      saveRemotePreferences: (entities) =>
-          _saveRemotePreferences(entities, accountUid: uid),
+    _requireBackendAccount(uid);
+    final resolved = await serializeSyncChanges(
+      () => _database.resolveSyncConflicts(
+        conflicts,
+        useLocal: useLocal,
+        accountUid: uid,
+        saveRemotePreferences: (entities) =>
+            _saveRemotePreferences(entities, accountUid: uid),
+      ),
     );
     if (!useLocal && resolved > 0) await _onCoursesChanged();
     return resolved;
@@ -653,8 +772,9 @@ class ScheduleSyncCoordinator {
     }
   }
 
-  Future<void> captureSettingsChanges(String uid) async =>
-      _captureSettingsChanges(uid, await _loadSelection(uid));
+  Future<void> captureSettingsChanges(String uid) => _exclusive(
+    () async => _captureSettingsChanges(uid, await _loadSelection(uid)),
+  );
 
   Future<void> _captureSettingsChanges(
     String uid,
@@ -778,10 +898,17 @@ class ScheduleSyncCoordinator {
     return changed;
   }
 
-  Future<InitialSyncPreview> previewCategories(SyncSelection target) async {
+  Future<InitialSyncPreview> previewCategories(SyncSelection target) =>
+      _exclusive(() => _previewCategories(target));
+
+  Future<InitialSyncPreview> _previewCategories(SyncSelection target) async {
     final account = await _database.activeSyncAccount();
     if (account == null) throw const AccountSyncException('invalid_account');
-    await captureSettingsChanges(account.uid);
+    _requireBackendAccount(account.uid);
+    await _captureSettingsChanges(
+      account.uid,
+      await _loadSelection(account.uid),
+    );
     // Avoid refreshing policy while previewing a not-yet-enabled range.
     final local = await _localEntities(includeLinkedChanges: true);
     final remote = await _backend.snapshot();
@@ -815,7 +942,10 @@ class ScheduleSyncCoordinator {
         );
       }
     }
-    return InitialSyncPreview(
+    return _MergePreview(
+      uid: account.uid,
+      selection: target,
+      linked: true,
       localOnly: localOnly,
       remoteOnly: clouds.values
           .where((r) => !byKey.containsKey(_key(r)))
@@ -826,4 +956,34 @@ class ScheduleSyncCoordinator {
   }
 
   static String _key(SyncEntity entity) => '${entity.type.name}|${entity.id}';
+}
+
+class _MergePreview extends InitialSyncPreview {
+  const _MergePreview({
+    required this.uid,
+    required this.selection,
+    required this.linked,
+    required super.localOnly,
+    required super.remoteOnly,
+    required super.identical,
+    required super.conflicts,
+  });
+
+  final String uid;
+  final SyncSelection? selection;
+  final bool linked;
+}
+
+class _PullPages {
+  final _seen = <int>{};
+
+  void check(int previous, SyncPullResult page) {
+    // A reinitialized file can have a lower cursor. Only reject cycles.
+    if (page.cursor < 0 ||
+        (page.hasMore &&
+            (page.cursor == previous || !_seen.add(page.cursor)))) {
+      throw const AccountSyncException('invalid_sync_response');
+    }
+    if (!page.hasMore) _seen.clear();
+  }
 }

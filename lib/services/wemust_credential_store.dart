@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'cloud_sync_queue.dart';
 import 'secure_key_value_store.dart';
 
 abstract interface class WemustCredentialStore {
@@ -46,13 +47,19 @@ class FlutterWemustCredentialStore implements WemustCredentialStore {
 
   final SecureKeyValueStore _storage;
   final DateTime Function() _now;
-  Future<void> _tail = Future<void>.value();
+  // Provider recreation can leave another instance committing the same
+  // username, password and token keys.
+  static final _operations = SyncOperationQueue();
 
-  Future<T> _serialized<T>(Future<T> Function() operation) {
-    final result = _tail.then((_) => operation());
-    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return result;
-  }
+  Future<T> _serialized<T>(Future<T> Function() operation) =>
+      _operations.run(() async {
+        try {
+          return await operation();
+        } catch (_) {
+          // Platform exceptions may include the value passed to secure storage.
+          throw StateError('WeMUST secure storage operation failed.');
+        }
+      });
 
   @override
   Future<({String username, String password})?> readCredentials() =>
@@ -65,20 +72,21 @@ class FlutterWemustCredentialStore implements WemustCredentialStore {
       });
 
   @override
-  Future<void> saveCredentials(String username, String password) =>
-      _serialized(() async {
-        if (username.trim().isEmpty || password.isEmpty) {
-          throw ArgumentError('WeMUST credentials are required.');
-        }
-        // Commit the username last so an interrupted write cannot pair an old
-        // username with a new password or a new username with an old password.
-        await _storage.delete(_usernameKey);
-        await _clearToken(_moodleToken);
-        await _clearToken(_timetableToken);
-        await _storage.delete(_studentIdentityKey);
-        await _storage.write(_passwordKey, password);
-        await _storage.write(_usernameKey, username);
-      });
+  Future<void> saveCredentials(String username, String password) async {
+    if (username.trim().isEmpty || password.isEmpty) {
+      throw ArgumentError('WeMUST credentials are required.');
+    }
+    await _serialized(() async {
+      // Commit the username last so an interrupted write cannot pair an old
+      // username with a new password or a new username with an old password.
+      await _storage.delete(_usernameKey);
+      await _clearToken(_moodleToken);
+      await _clearToken(_timetableToken);
+      await _storage.delete(_studentIdentityKey);
+      await _storage.write(_passwordKey, password);
+      await _storage.write(_usernameKey, username);
+    });
+  }
 
   @override
   Future<String?> readCachedToken({
@@ -165,11 +173,24 @@ class FlutterWemustCredentialStore implements WemustCredentialStore {
 
   @override
   Future<void> clearAll() => _serialized(() async {
-    await _storage.delete(_usernameKey);
-    await _clearToken(_moodleToken);
-    await _storage.delete(_passwordKey);
-    await _clearToken(_timetableToken);
-    await _storage.delete(_studentIdentityKey);
+    var failed = false;
+    for (final key in [
+      _usernameKey,
+      _passwordKey,
+      _moodleToken.savedAt,
+      _moodleToken.value,
+      _timetableToken.savedAt,
+      _timetableToken.value,
+      _studentIdentityKey,
+    ]) {
+      try {
+        await _storage.delete(key);
+      } catch (_) {
+        // A single inaccessible key must not prevent the rest of sign-out.
+        failed = true;
+      }
+    }
+    if (failed) throw StateError('Incomplete WeMUST sign-out.');
   });
 }
 

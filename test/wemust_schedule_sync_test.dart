@@ -80,15 +80,23 @@ Map<String, dynamic> _lesson(CourseSession course) => {
 
 class _MemorySecureStore implements SecureKeyValueStore {
   final values = <String, String>{};
+  Future<void> Function(String value)? beforeWrite;
+  String? blockedDelete;
 
   @override
   Future<String?> read(String key) async => values[key];
 
   @override
-  Future<void> write(String key, String value) async => values[key] = value;
+  Future<void> write(String key, String value) async {
+    await beforeWrite?.call(value);
+    values[key] = value;
+  }
 
   @override
-  Future<void> delete(String key) async => values.remove(key);
+  Future<void> delete(String key) async {
+    if (key == blockedDelete) throw Exception(values[key]);
+    values.remove(key);
+  }
 }
 
 class _Repository implements ScheduleRepository {
@@ -207,12 +215,17 @@ class _ScriptedTransport implements WemustHttpTransport {
 
 class _Reminders extends ReminderSettingsNotifier {
   int syncs = 0;
+  bool failRefresh = false;
 
   @override
   Future<ReminderSettings> build() async => const ReminderSettings();
 
   @override
-  Future<int> resyncReminders() async => ++syncs;
+  Future<int> resyncReminders() async {
+    syncs++;
+    if (failRefresh) throw StateError(_studentNo);
+    return 0;
+  }
 }
 
 class _Locale extends LocaleNotifier {
@@ -229,6 +242,7 @@ class _SyncHarness {
   final secure = _MemorySecureStore();
   DateTime now = _day;
   List<ConnectivityResult> network = [ConnectivityResult.wifi];
+  Future<List<ConnectivityResult>>? connectivity;
   late final credentials = FlutterWemustCredentialStore(
     storage: secure,
     now: () => now,
@@ -241,7 +255,9 @@ class _SyncHarness {
       wemustCredentialStoreProvider.overrideWithValue(credentials),
       wemustTimetableClientProvider.overrideWithValue(client),
       wemustClockProvider.overrideWithValue(() => now),
-      wemustConnectivityCheckProvider.overrideWithValue(() async => network),
+      wemustConnectivityCheckProvider.overrideWithValue(
+        () => connectivity ?? Future.value(network),
+      ),
     ],
   );
 
@@ -266,6 +282,77 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('incremental plan', () {
+    test('leaves same-ID manual and neighboring term courses untouched', () {
+      final manual = _course('PERSONAL', sourceFile: null);
+      final other = _course('OTHER', sourceFile: 'wemust:2606');
+      final plan = planWemustIncrementalSync(
+        termCode: _term,
+        existing: [manual, other],
+        fetched: [_course('PERSONAL'), _course('OTHER')],
+        syncedAt: _day,
+      );
+      expect(plan.summary.hasChanges, isFalse);
+      expect(plan.summary.total, 0);
+      expect(plan.upsert, isEmpty);
+    });
+
+    test('collisions alone cannot authorize deleting a whole term', () {
+      expect(
+        () => planWemustIncrementalSync(
+          termCode: _term,
+          existing: [_course('PERSONAL', sourceFile: null), _course('KEEP')],
+          fetched: [_course('PERSONAL')],
+          syncedAt: _day,
+        ),
+        throwsA(_error(WemustAuthErrorCode.unexpectedResponse)),
+      );
+    });
+
+    test('retains local metadata across a move and converges on replay', () {
+      final old = _course('MOVE').copyWith(
+        archivedAt: _day,
+        archiveHidden: true,
+        autoArchivePaused: true,
+        recurrenceSeriesId: 'series',
+        recurrenceMeetingId: 'meeting',
+        semesterId: 'semester',
+        startPeriod: 1,
+        periodTimePlanId: 'plan',
+      );
+      final incoming = _course('MOVE', hour: 11);
+      WemustIncrementalSyncPlan replay(CourseSession session) =>
+          planWemustIncrementalSync(
+            termCode: _term,
+            existing: [session],
+            fetched: [incoming],
+            syncedAt: _day,
+          );
+      final updated = replay(old).upsert.single;
+      expect(updated.id, incoming.id);
+      expect(updated.archivedAt, _day);
+      expect(updated.archiveHidden, isTrue);
+      expect(updated.autoArchivePaused, isTrue);
+      expect(updated.recurrenceSeriesId, 'series');
+      expect(updated.recurrenceMeetingId, 'meeting');
+      expect(updated.semesterId, 'semester');
+      expect(updated.startPeriod, isNull);
+      expect(updated.periodTimePlanId, 'plan');
+      expect(replay(updated).summary.hasChanges, isFalse);
+    });
+
+    test('recognizes start changes within the same ID minute', () {
+      final old = _course('SECONDS');
+      final start = old.startAt.add(const Duration(seconds: 15));
+      final plan = planWemustIncrementalSync(
+        termCode: _term,
+        existing: [old],
+        fetched: [old.copyWith(startAt: start)],
+        syncedAt: _day,
+      );
+      expect(plan.summary.updated, 1);
+      expect(plan.upsert.single.startAt, start);
+    });
+
     test(
       'imports a new class and upgrades Excel while preserving metadata',
       () {
@@ -491,6 +578,50 @@ void main() {
       },
     );
 
+    test('a malformed active lesson never causes partial deletion', () async {
+      final old = _course('KEEP');
+      final repository = _Repository([old]);
+      final client = _Client([_course('VALID'), old]);
+      final sync = service(repository, client);
+      for (final field in ['lessonDate', 'lessonEndTime']) {
+        client.lessons.last = {..._lesson(old), field: 'invalid'};
+        await expectLater(
+          sync.sync(settings: const WemustSyncSettings(), preferEnglish: false),
+          throwsA(_error(WemustAuthErrorCode.unexpectedResponse)),
+        );
+        expect(repository.writes, 0);
+        expect(repository.sessions.values, [old]);
+      }
+
+      client.lessons.last = {'status': 'CANCELLED'};
+      await sync.sync(
+        settings: const WemustSyncSettings(),
+        preferEnglish: false,
+      );
+      expect(repository.writes, 1);
+      expect(repository.sessions.keys, [_course('VALID').id]);
+    });
+
+    test(
+      'filters numeric term codes before mapping or removing rows',
+      () async {
+        final old = _course('SAME');
+        final repository = _Repository([old]);
+        final client = _Client();
+        client.lessons.addAll([
+          {..._lesson(_course('SAME', room: 'Wrong')), 'termCode': 2606},
+          {..._lesson(old), 'termCode': 2609},
+          {..._lesson(_course('OTHER')), 'termCode': 2606},
+        ]);
+        await service(
+          repository,
+          client,
+        ).sync(settings: const WemustSyncSettings(), preferEnglish: true);
+        expect(repository.writes, 0);
+        expect(repository.sessions.values, [old]);
+      },
+    );
+
     test(
       'keeps the local timetable when a managed term comes back empty',
       () async {
@@ -508,6 +639,75 @@ void main() {
         expect(repository.sessions.values, [old]);
       },
     );
+  });
+
+  test('credential writes stay ordered across provider recreation', () async {
+    final secure = _MemorySecureStore();
+    final first = FlutterWemustCredentialStore(storage: secure);
+    final second = FlutterWemustCredentialStore(storage: secure);
+    final blocked = Completer<void>();
+    final resume = Completer<void>();
+    secure.beforeWrite = (value) async {
+      if (value == _username) {
+        blocked.complete();
+        await resume.future;
+      }
+    };
+    final saving = first.saveCredentials(_username, _password);
+    await blocked.future;
+    final replacing = second.saveCredentials('replacement', 'new-password');
+    await Future<void>.delayed(Duration.zero);
+    resume.complete();
+    await Future.wait([saving, replacing]);
+    expect(await first.readCredentials(), (
+      username: 'replacement',
+      password: 'new-password',
+    ));
+  });
+
+  test('sign-out attempts all keys after a deletion failure', () async {
+    final secure = _MemorySecureStore();
+    final store = FlutterWemustCredentialStore(storage: secure);
+    await store.saveCredentials(_username, _password);
+    await store.saveStudentIdentity(studentName: _studentName);
+    await store.saveToken(_cachedToken);
+    await store.saveMoodleToken(_freshToken);
+    secure.blockedDelete = 'orbit.wemust.username';
+    await expectLater(
+      store.clearAll(),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.toString(),
+          'message',
+          isNot(contains(_username)),
+        ),
+      ),
+    );
+    expect(secure.values, {'orbit.wemust.username': _username});
+    expect(await store.readCredentials(), isNull);
+    secure.blockedDelete = null;
+    await store.clearAll();
+    expect(secure.values, isEmpty);
+  });
+
+  test('storage failures hide input and release the queue', () async {
+    final secure = _MemorySecureStore()
+      ..beforeWrite = (value) async => throw Exception(value);
+    final store = FlutterWemustCredentialStore(storage: secure);
+    await expectLater(
+      store.saveCredentials(_username, _password),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.toString(),
+          'message',
+          isNot(contains(_password)),
+        ),
+      ),
+    );
+    secure.beforeWrite = null;
+    expect(await store.readCredentials(), isNull);
+    await store.saveCredentials(_username, _password);
+    expect((await store.readCredentials())?.username, _username);
   });
 
   test(
@@ -681,14 +881,124 @@ void main() {
 
       final first = notifier.syncNow();
       await client.termsStarted!.future;
-      final repeated = notifier.syncNow();
+      var finished = false;
+      final repeated = notifier.syncNow().whenComplete(() => finished = true);
       final lifecycle = notifier.maybeAutoSync();
+      await Future<void>.delayed(Duration.zero);
+      expect(finished, isFalse);
       gate.complete();
       await Future.wait([first, repeated, lifecycle]);
 
       expect(client.termsTokens, [_freshToken]);
       expect(client.loginCalls, 1);
     });
+
+    test(
+      'manual refresh is not lost during an automatic policy check',
+      () async {
+        final client = _Client();
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final check = Completer<List<ConnectivityResult>>();
+        harness.connectivity = check.future;
+        final notifier = await harness.start();
+        final auto = notifier.maybeAutoSync();
+        await Future<void>.delayed(Duration.zero);
+        final manual = notifier.syncNow();
+        check.complete([ConnectivityResult.none]);
+        await Future.wait([auto, manual]);
+        expect(client.termRequests, [_term]);
+      },
+    );
+
+    test('a stalled connectivity check releases the sync queue', () async {
+      final client = _Client();
+      final harness = _SyncHarness(client: client, repository: _Repository());
+      final notifier = await harness.start();
+      harness.connectivity = Completer<List<ConnectivityResult>>().future;
+      await runZoned(
+        notifier.maybeAutoSync,
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) =>
+              parent.createTimer(
+                zone,
+                duration == const Duration(seconds: 10)
+                    ? Duration.zero
+                    : duration,
+                callback,
+              ),
+        ),
+      ).timeout(const Duration(seconds: 2));
+      expect(client.termRequests, isEmpty);
+      await notifier.syncNow();
+      expect(client.termRequests, [_term]);
+    });
+
+    test('new credentials and term wait for the running import', () async {
+      final gate = Completer<void>();
+      final client = _Client()
+        ..termsStarted = Completer<void>()
+        ..holdTerms = gate.future;
+      final harness = _SyncHarness(client: client, repository: _Repository());
+      final notifier = await harness.start();
+      final first = notifier.syncNow();
+      await client.termsStarted!.future;
+      final next = notifier.signInAndImport(
+        username: 'other-account',
+        password: _password,
+        termCode: '2602',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(client.loginCalls, 1);
+      gate.complete();
+      await Future.wait([first, next]);
+      expect(client.termRequests, [_term, '2602']);
+      expect(
+        (await harness.credentials.readCredentials())?.username,
+        'other-account',
+      );
+    });
+
+    test(
+      'post-import refresh failure clears busy flags and allows replay',
+      () async {
+        final client = _Client([_course('REFRESH')]);
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start();
+        harness.reminders.failRefresh = true;
+        await notifier.syncNow();
+        expect(harness.state.isSyncing, isFalse);
+        expect(harness.state.isMoodleSyncing, isFalse);
+        expect(harness.state.reminderFailures, 1);
+        expect(harness.state.lastError, isNull);
+        harness.reminders.failRefresh = false;
+        await notifier.syncNow();
+        expect(harness.reminders.syncs, 2);
+        expect(harness.state.reminderFailures, 0);
+        expect(harness.repository.writes, 1);
+        expect(client.termRequests, [_term, _term]);
+      },
+    );
+
+    test(
+      'partial sign-out clears displayed identity and allows cleanup retry',
+      () async {
+        final harness = _SyncHarness(
+          client: _Client(),
+          repository: _Repository(),
+        );
+        final notifier = await harness.start();
+        await notifier.syncNow();
+        expect(harness.state.settings.studentNo, _studentNo);
+        harness.secure.blockedDelete = 'orbit.wemust.token';
+        await expectLater(notifier.signOut(), throwsStateError);
+        expect(harness.state.isSignedIn, isFalse);
+        expect(harness.state.settings.studentNo, isNull);
+        expect(harness.state.settings.studentName, isNull);
+        harness.secure.blockedDelete = null;
+        await notifier.signOut();
+        expect(harness.secure.values, isEmpty);
+      },
+    );
 
     const pauseReasons = {
       WemustAuthErrorCode.invalidCredentials: 'invalid_credentials',

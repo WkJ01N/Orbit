@@ -4,6 +4,7 @@ import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/providers/schedule_providers.dart';
+import 'package:orbit/services/cloud_sync_queue.dart';
 import 'package:orbit/services/moodle_deadline_client.dart';
 import 'package:orbit/services/moodle_deadline_sync_service.dart';
 import 'package:orbit/services/wemust_credential_store.dart';
@@ -114,10 +115,29 @@ class WemustSyncState {
   );
 }
 
+class _SyncRequest {
+  _SyncRequest(this.termCode);
+
+  final String? termCode;
+  bool manualSchedule = false;
+  bool manualMoodle = false;
+  bool get manual => manualSchedule || manualMoodle;
+  late final Future<void> done;
+
+  void join({required bool manual, required bool moodleOnly}) {
+    if (!manual) return;
+    if (moodleOnly) {
+      manualMoodle = true;
+    } else {
+      manualSchedule = true;
+    }
+  }
+}
+
 class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
-  Future<void> _tail = Future.value();
+  final _operations = SyncOperationQueue();
   Future<void>? _signOut;
-  bool _syncPending = false;
+  _SyncRequest? _pending;
   bool _disposed = false;
 
   @override
@@ -165,45 +185,69 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     String? termCode,
     ({String username, String password})? credentials,
   }) async {
-    if (_syncPending || _signOut != null || _disposed) return;
-    _syncPending = true;
-    try {
-      await _enqueue(() async {
-        final current = await future;
-        if (_signOut != null || _disposed) return;
-        if (credentials == null && !current.isSignedIn) return;
-        final settings = current.settings;
-        if (moodleOnly && !settings.moodleSyncEnabled) return;
+    if (_signOut != null || _disposed) return;
+    final pending = _pending;
+    if (pending != null &&
+        credentials == null &&
+        (termCode == null || termCode == pending.termCode)) {
+      // Await the actual refresh. A manual request can arrive while an
+      // automatic check is still waiting on the network policy.
+      pending.join(manual: manual, moodleOnly: moodleOnly);
+      return _waitForSync(pending, manual);
+    }
+    final request = _SyncRequest(termCode)
+      ..join(manual: manual, moodleOnly: moodleOnly);
+    _pending = request;
+    request.done = _operations
+        .run(() async {
+          if (_signOut != null || _disposed) return;
+          final current = await future;
+          if (_signOut != null || _disposed) return;
+          if (credentials == null && !current.isSignedIn) return;
+          final settings = current.settings;
+          if (moodleOnly && !settings.moodleSyncEnabled) return;
 
-        final clock = ref.read(wemustClockProvider);
-        if (!manual &&
-            !await _autoSyncAllowed(
+          final clock = ref.read(wemustClockProvider);
+          if (!(moodleOnly ? request.manual : request.manualSchedule)) {
+            final allowed = await _autoSyncAllowed(
               settings,
               clock(),
               moodleOnly
                   ? settings.moodleLastCheckedAt
                   : settings.lastCheckedAt,
-            )) {
-          return;
-        }
-        if (_signOut != null || _disposed) return;
-        if (moodleOnly) {
-          await _performMoodleSync(current, clock(), manual: manual);
-        } else {
-          await _performSync(
-            current,
-            clock(),
-            termCode,
-            credentials,
-            manual: manual,
-          );
-        }
-      });
+            );
+            if (!allowed && !request.manualSchedule) {
+              // Pulling just the deadlines never overrides a Wi-Fi-only
+              // policy or cooldown for a background timetable download.
+              if (!request.manualMoodle || !settings.moodleSyncEnabled) return;
+              moodleOnly = true;
+            }
+          }
+          if (_signOut != null || _disposed) return;
+          if (moodleOnly) {
+            await _performMoodleSync(current, clock(), request: request);
+          } else {
+            await _performSync(
+              current,
+              clock(),
+              termCode,
+              credentials,
+              request: request,
+            );
+          }
+        })
+        .whenComplete(() {
+          if (identical(_pending, request)) _pending = null;
+        });
+    return _waitForSync(request, manual);
+  }
+
+  Future<void> _waitForSync(_SyncRequest request, bool manual) async {
+    try {
+      await request.done;
     } catch (_) {
       if (manual) rethrow;
       // Background failures are surfaced through the notifier state.
-    } finally {
-      _syncPending = false;
     }
   }
 
@@ -222,7 +266,9 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
 
     final List<ConnectivityResult> connections;
     try {
-      connections = await ref.read(wemustConnectivityCheckProvider)();
+      connections = await ref
+          .read(wemustConnectivityCheckProvider)()
+          .timeout(const Duration(seconds: 10));
     } catch (_) {
       return false;
     }
@@ -240,7 +286,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     DateTime checkedAt,
     String? termCode,
     ({String username, String password})? credentials, {
-    required bool manual,
+    required _SyncRequest request,
   }) async {
     final settingsService = ref.read(settingsServiceProvider);
     final store = ref.read(wemustCredentialStoreProvider);
@@ -254,7 +300,6 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       isSyncing: true,
       lastError: null,
       lastErrorWasManual: false,
-      reminderFailures: 0,
     );
     state = AsyncData(active);
 
@@ -357,7 +402,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         settings: settings,
         isSignedIn: signedIn,
         lastError: failure,
-        lastErrorWasManual: manual,
+        lastErrorWasManual: request.manualSchedule,
       );
       if (!_disposed) state = AsyncData(failed);
       try {
@@ -381,7 +426,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       await _performMoodleSync(
         timetable,
         ref.read(wemustClockProvider)(),
-        manual: manual,
+        request: request,
         scheduleChanged: scheduleChanged,
       );
     } else {
@@ -392,7 +437,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
   Future<void> _performMoodleSync(
     WemustSyncState current,
     DateTime checkedAt, {
-    required bool manual,
+    required _SyncRequest request,
     bool scheduleChanged = false,
   }) async {
     final settingsService = ref.read(settingsServiceProvider);
@@ -441,7 +486,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
             active._copyWith(
               settings: settings,
               moodleLastError: failure,
-              moodleLastErrorWasManual: manual,
+              moodleLastErrorWasManual: request.manual,
             ),
           );
         }
@@ -457,14 +502,14 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       active._copyWith(
         settings: settings,
         moodleLastError: failure,
-        moodleLastErrorWasManual: failure != null && manual,
+        moodleLastErrorWasManual: failure != null && request.manual,
       ),
       scheduleChanged: scheduleChanged,
       deadlinesChanged: deadlinesChanged,
     );
     // An error from the second service must not turn a successful timetable
     // import into a failure. Moodle-only callers can handle the error directly.
-    if (manual && !current.isSyncing && failure != null) {
+    if (request.manual && !current.isSyncing && failure != null) {
       throw pauseSaveFailed ? _pauseSaveFailure : failure;
     }
   }
@@ -483,10 +528,19 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     bool deadlinesChanged = false,
   }) async {
     if (_disposed) return;
-    if (deadlinesChanged) ref.read(deadlinesRefreshProvider.notifier).state++;
-    final failures = scheduleChanged || deadlinesChanged
-        ? await ref.read(reminderSettingsProvider.notifier).resyncReminders()
-        : result.reminderFailures;
+    var failures = result.reminderFailures;
+    try {
+      if (deadlinesChanged) ref.read(deadlinesRefreshProvider.notifier).state++;
+      if (scheduleChanged || deadlinesChanged || failures > 0) {
+        failures = await ref
+            .read(reminderSettingsProvider.notifier)
+            .resyncReminders();
+      }
+    } catch (_) {
+      // The import already committed. Report a refresh failure without
+      // exposing platform exceptions or leaving either busy flag set.
+      if (failures == 0) failures = 1;
+    }
     if (!_disposed) {
       state = AsyncData(
         result._copyWith(
@@ -500,7 +554,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
 
   Future<void> updateSettings(
     WemustSyncSettings Function(WemustSyncSettings) update,
-  ) => _enqueue(() async {
+  ) => _operations.run(() async {
     final current = await future;
     if (_disposed) return;
     final next = update(current.settings);
@@ -513,11 +567,20 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
   Future<void> signOut() {
     final pending = _signOut;
     if (pending != null) return pending;
-    final operation = _enqueue(() async {
+    final operation = _operations.run(() async {
       final current = await future;
       if (_disposed) return;
       final settingsService = ref.read(settingsServiceProvider);
-      await ref.read(wemustCredentialStoreProvider).clearAll();
+      final store = ref.read(wemustCredentialStoreProvider);
+      var incomplete = false;
+      try {
+        await store.clearAll();
+      } catch (_) {
+        // Keep the retry action available if the original login still
+        // exists. Never display an identity after credentials were removed.
+        if (await store.readCredentials() != null) rethrow;
+        incomplete = true;
+      }
       final next = WemustSyncSettings(
         autoUpdateInterval: current.settings.autoUpdateInterval,
         wifiOnly: current.settings.wifiOnly,
@@ -527,15 +590,10 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       );
       if (!_disposed) state = AsyncData(WemustSyncState(settings: next));
       await settingsService.saveWemustSyncSettings(next);
+      if (incomplete) throw StateError('Incomplete WeMUST sign-out.');
     });
     _signOut = operation.whenComplete(() => _signOut = null);
     return _signOut!;
-  }
-
-  Future<void> _enqueue(Future<void> Function() action) {
-    final operation = _tail.then((_) => action());
-    _tail = operation.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return operation;
   }
 }
 
