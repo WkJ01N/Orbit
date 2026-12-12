@@ -1,16 +1,28 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/account_sync.dart';
+import 'package:orbit/models/deadline.dart';
+import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/models/sync_content.dart';
 import 'package:orbit/models/webdav_sync.dart';
+import 'package:orbit/services/account_sync_service.dart';
+import 'package:orbit/services/schedule_sync_coordinator.dart';
 import 'package:orbit/services/webdav_client.dart';
 import 'package:orbit/services/webdav_sync_backend.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _documentPath = '/dav/Orbit/orbit-sync-v1.json';
 const _snapshotPath = '/dav/Orbit/snapshots';
 final _initialTime = DateTime.utc(2026, 12, 9, 15, 30);
+const _credentials = WebDavCredentials(
+  config: WebDavConfig(serverUrl: 'https://dav.example/dav/', username: 'test'),
+  password: 'stored password',
+);
 
 void main() {
   late _MemoryDav server;
@@ -252,6 +264,113 @@ void main() {
     expect(server.mainPuts, hasLength(1));
     expect(server.document['cursor'], 1);
   });
+
+  test(
+    'IO skips error pages, caps decoded bodies and streams SHA-256',
+    () async {
+      final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => http.close(force: true));
+      final payload = utf8.encode('课程' * 10000);
+      http.listen((request) async {
+        await request.drain<void>();
+        final response = request.response;
+        response.done.ignore();
+        response.headers.set('X-Ignored', 'private');
+        response.headers.set('ETag', '"one"');
+        switch (request.uri.path) {
+          case '/failure':
+          case '/declared':
+            // Both responses deliberately stall after one byte.
+            response.statusCode = request.uri.path == '/failure' ? 503 : 200;
+            response.contentLength = WebDavClient.maxFileBytes + 1;
+            response.bufferOutput = false;
+            response.add([1]);
+            return;
+          case '/compressed':
+            response.statusCode = 207;
+            response.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
+            response.add(gzip.encode(Uint8List(2 * 1024 * 1024 + 1)));
+          case '/verify':
+            response.add(payload);
+        }
+        await response.close();
+      });
+      const io = IoWebDavHttpTransport(timeout: Duration(seconds: 3));
+      Future<WebDavHttpResponse> read(String path) => io.send(
+        WebDavHttpRequest(
+          uri: Uri.http('127.0.0.1:${http.port}', path),
+          method: path == '/compressed' ? 'PROPFIND' : 'GET',
+          digestOnly: path == '/verify',
+        ),
+      );
+      final error = await read('/failure');
+      expect(error.statusCode, 503);
+      expect(error.body, isEmpty);
+      expect(error.header('X-Ignored'), isNull);
+      for (final path in ['/declared', '/compressed']) {
+        await expectLater(
+          read(path),
+          throwsA(
+            isA<WebDavException>().having(
+              (e) => e.code,
+              'size limit',
+              WebDavErrorCode.invalidData,
+            ),
+          ),
+        );
+      }
+      final verified = await read('/verify');
+      expect(verified.body, isEmpty);
+      expect(verified.header('ETag'), '"one"');
+      expect(verified.digest?.length, payload.length);
+      expect(verified.digest?.sha256Hex, sha256.convert(payload).toString());
+    },
+  );
+
+  test(
+    'oversized verification leaves the exact SQLite mutation pending',
+    () async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      final directory = await Directory.systemTemp.createTemp('orbit_dav_');
+      addTearDown(() => directory.delete(recursive: true));
+      final db = await AppDatabase.open(directory.path);
+      addTearDown(db.close);
+      final account = _credentials.config.toSyncAccount();
+      await db.setActiveSyncAccount(account);
+      await db.saveDeadline(
+        Deadline(
+          id: 'due',
+          subject: 'Math',
+          title: 'New',
+          dueAt: _initialTime,
+          leadMinutes: const [],
+        ),
+      );
+      final original = (await db.pendingSyncMutations()).single;
+      final coordinator = ScheduleSyncCoordinator(
+        database: db,
+        backend: device,
+        loadConfiguration: () async => const ImportConfiguration(),
+        saveConfiguration: (_) async {},
+        onCoursesChanged: () async {},
+      );
+      server.oversizedReadback = true;
+      final failed = await coordinator.synchronize();
+      expect(failed.phase, SyncPhase.error);
+      expect(failed.message, WebDavErrorCode.invalidData.name);
+      expect(server.requests.last.digestOnly, isTrue);
+      expect(
+        (await db.pendingSyncMutations()).single.toJson(),
+        original.toJson(),
+      );
+      expect(await db.syncCursor(account.uid), 0);
+      server.oversizedReadback = false;
+      expect((await coordinator.synchronize()).phase, SyncPhase.idle);
+      expect(await db.pendingSyncMutations(), isEmpty);
+      expect(server.mainPuts, hasLength(1));
+    },
+  );
 
   test(
     'a partial first creation is completed once with its new ETag',
@@ -570,6 +689,12 @@ void main() {
       final second = await device.exchange([
         _update('math', 'Algebra', baseRevision: 1),
         _update('music', 'Music'),
+        SyncMutation(
+          mutationId: 'delete-art',
+          entity: _update('art', 'Art').entity,
+          operation: SyncOperation.delete,
+          baseRevision: 0,
+        ),
       ], first.pull.cursor);
       final previousCursor = second.pull.cursor;
       final beforeRestore = server.document;
@@ -585,6 +710,7 @@ void main() {
       expect(entities['math']!.payload, {'title': 'Mathematics'});
       expect(entities['math']!.deleted, isFalse);
       expect(entities['music']!.deleted, isTrue);
+      expect(entities['art']!.deleted, isTrue);
       expect(
         entities.values.map((entity) => entity.revision),
         everyElement(greaterThan(previousCursor)),
@@ -598,6 +724,101 @@ void main() {
         server.readJson('$_snapshotPath/${backups.first.fileName}'),
         beforeRestore,
       );
+    },
+  );
+
+  test(
+    'the restore PUT waits for a durable intent and can be ruled out',
+    () async {
+      await device.push([_update('math', 'Before')], 0);
+      final backup = await device.createSnapshotBackup();
+      final etag = server.documentEtag;
+      server.requests.clear();
+      late WebDavRestoreIntent persisted;
+      await expectLater(
+        device.restoreSnapshotBackup(
+          backup.fileName,
+          beforePut: (intent) async {
+            persisted = WebDavRestoreIntent.fromJson(intent.toJson());
+            await Future<void>.delayed(Duration.zero);
+            throw StateError('interrupted before PUT');
+          },
+        ),
+        throwsStateError,
+      );
+      expect(server.mainPuts, isEmpty);
+      expect(persisted.previousEtag, etag);
+      expect(persisted.previousCursor, 1);
+      expect(persisted.accountUid, _credentials.config.accountUid);
+      server.requests.clear();
+      expect(
+        await _backend(server).checkRestoreIntent(persisted),
+        WebDavRestoreState.unchanged,
+      );
+      expect(server.requests.single.method, 'GET');
+    },
+  );
+
+  test(
+    'restarted restore verifies its target on every read-only page',
+    () async {
+      await device.push([_update('math', 'Before')], 0);
+      final backup = await device.createSnapshotBackup();
+      await device.push([_update('music', 'Later')], 1);
+      late WebDavRestoreIntent persisted;
+      server.beforeMainPut = () {
+        server.dropReply = true;
+        server.failGet = true;
+      };
+      await expectLater(
+        device.restoreSnapshotBackup(
+          backup.fileName,
+          beforePut: (intent) async {
+            persisted = WebDavRestoreIntent.fromJson(intent.toJson());
+          },
+        ),
+        throwsA(
+          isA<WebDavException>().having(
+            (e) => e.code,
+            'lost response',
+            WebDavErrorCode.networkError,
+          ),
+        ),
+      );
+      final restarted = _backend(server);
+      server.requests.clear();
+      expect(
+        await restarted.checkRestoreIntent(persisted),
+        WebDavRestoreState.applied,
+      );
+      final page = await restarted.pullRestoredPage(
+        persisted,
+        persisted.previousCursor,
+        limit: 1,
+      );
+      expect(page.entities.single.id, 'math');
+      expect(page.hasMore, isTrue);
+      server.seedJson(_documentPath, {...server.document, 'cursor': 99});
+      expect(
+        await restarted.checkRestoreIntent(persisted),
+        WebDavRestoreState.uncertain,
+      );
+      await expectLater(
+        restarted.pullRestoredPage(persisted, page.cursor),
+        throwsA(
+          isA<AccountSyncException>().having(
+            (e) => e.code,
+            'third version',
+            'webdav_restore_uncertain',
+          ),
+        ),
+      );
+      expect(server.requests.map((r) => r.method), [
+        'GET',
+        'GET',
+        'GET',
+        'GET',
+      ]);
     },
   );
 
@@ -677,13 +898,7 @@ void main() {
 
 WebDavSyncBackend _backend(_MemoryDav server) => WebDavSyncBackend(
   client: WebDavClient(transport: server),
-  credentials: WebDavCredentials(
-    config: WebDavConfig(
-      serverUrl: 'https://dav.example/dav/',
-      username: 'test',
-    ),
-    password: 'stored password',
-  ),
+  credentials: _credentials,
   now: () => server.now,
 );
 
@@ -719,6 +934,7 @@ class _MemoryDav implements WebDavHttpTransport {
   bool truncate = false;
   bool emptyWrite = false;
   bool failGet = false;
+  bool oversizedReadback = false;
   bool dropReply = false;
   int getBytes = 0;
   bool omitGetEtags = false;
@@ -782,7 +998,11 @@ class _MemoryDav implements WebDavHttpTransport {
         return WebDavHttpResponse(
           statusCode: 200,
           body: file.bytes,
-          headers: {if (!omitGetEtags) 'ETag': file.etag},
+          headers: {
+            if (!omitGetEtags) 'ETag': file.etag,
+            if (oversizedReadback && request.digestOnly)
+              'Content-Length': '${WebDavClient.maxFileBytes + 1}',
+          },
         );
       case 'PUT':
         if (!_directories.contains(_parent(path))) {

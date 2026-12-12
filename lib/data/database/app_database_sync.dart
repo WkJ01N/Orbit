@@ -175,6 +175,31 @@ Future<void> _queueSyncEntityImpl(
   });
 }
 
+/// Persisted before the network write. Only keys that have an outstanding
+/// local generation need an entry. A missing key means no mutation/conflict.
+class SyncRestoreCheckpoint {
+  SyncRestoreCheckpoint._(this._data);
+
+  final Map<String, dynamic> _data;
+  String get uid => _data['uid'] as String;
+  String get id => _data['id'] as String;
+  int get cursor => _data['cursor'] as int;
+  bool get preparing => _data['phase'] == 'preparing';
+  bool get verifying => _data['phase'] == 'verifying';
+  bool get complete => _data['phase'] == 'complete';
+  Map<String, dynamic>? get intent => _data['intent'] as Map<String, dynamic>?;
+  Map<String, dynamic>? get selection =>
+      _data['selection'] as Map<String, dynamic>?;
+  String? preferenceHash(String key) =>
+      (_data['preferences'] as Map)[key] as String?;
+}
+
+String _conflictGeneration(SyncConflict conflict) => jsonEncode([
+  conflict.id,
+  conflict.local.mutationId,
+  conflict.remote.revision,
+]);
+
 mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
   Future<void> setActiveSyncAccount(
     SyncAccount? account, {
@@ -296,6 +321,143 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
     conflictAlgorithm: ConflictAlgorithm.replace,
   );
 
+  Future<SyncRestoreCheckpoint?> syncRestore(String uid) =>
+      _readRestore(_db, uid);
+
+  Future<SyncRestoreCheckpoint?> _readRestore(
+    DatabaseExecutor db,
+    String uid,
+  ) async {
+    final rows = await db.query(
+      'sync_metadata',
+      columns: ['value'],
+      where: 'key=?',
+      whereArgs: ['restore:$uid'],
+    );
+    if (rows.isEmpty) return null;
+    final checkpoint = SyncRestoreCheckpoint._(
+      jsonDecode(rows.single['value'] as String) as Map<String, dynamic>,
+    );
+    if (checkpoint.uid != uid) throw StateError('Invalid restore account');
+    return checkpoint;
+  }
+
+  Future<SyncRestoreCheckpoint> _writeRestore(
+    Transaction txn,
+    Map<String, dynamic> data,
+  ) async {
+    final checkpoint = SyncRestoreCheckpoint._(data);
+    await txn.insert('sync_metadata', {
+      'key': 'restore:${checkpoint.uid}',
+      'value': jsonEncode(data),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return checkpoint;
+  }
+
+  Future<void> _checkRestore(
+    Transaction txn,
+    String uid,
+    SyncRestoreCheckpoint? expected,
+  ) async {
+    final active = await txn.query(
+      'sync_metadata',
+      where: 'key=? AND value=?',
+      whereArgs: ['active_account_uid', uid],
+    );
+    final current = await _readRestore(txn, uid);
+    if (active.isEmpty ||
+        current?.id != expected?.id ||
+        current?.cursor != expected?.cursor ||
+        current?._data['phase'] != expected?._data['phase']) {
+      throw StateError('Restore checkpoint changed');
+    }
+  }
+
+  Future<SyncRestoreCheckpoint> beginSyncRestore(
+    String uid, {
+    bool protectExisting = false,
+  }) => _db.transaction((txn) async {
+    await _checkRestore(txn, uid, null);
+    final cursors = await txn.query(
+      'sync_metadata',
+      where: 'key=?',
+      whereArgs: ['cursor:$uid'],
+    );
+    final pending = await txn.query(
+      'sync_outbox',
+      columns: ['entity_type', 'entity_id', 'mutation_id'],
+    );
+    final conflicts = await txn.query('sync_conflicts');
+    String key(Map<String, Object?> row) =>
+        '${row['entity_type']}|${row['entity_id']}';
+    return _writeRestore(txn, {
+      'uid': uid,
+      'id': AppDatabase._uuid.v4(),
+      'phase': 'preparing',
+      'cursor': cursors.isEmpty
+          ? 0
+          : int.parse(cursors.single['value'] as String),
+      'pending': {
+        if (!protectExisting)
+          for (final row in pending) key(row): row['mutation_id'],
+      },
+      'conflicts': {
+        if (!protectExisting)
+          for (final row in conflicts)
+            key(row): _conflictGeneration(_conflictFromRow(row)),
+      },
+    });
+  });
+
+  Future<SyncRestoreCheckpoint> setRestorePreferences(
+    SyncRestoreCheckpoint checkpoint,
+    Map<String, String> preferences, {
+    required bool awaitingPut,
+  }) => _db.transaction((txn) async {
+    await _checkRestore(txn, checkpoint.uid, checkpoint);
+    if (!checkpoint.preparing) throw StateError('Restore already started');
+    return _writeRestore(txn, {
+      ...checkpoint._data,
+      'preferences': preferences,
+      'phase': awaitingPut ? 'preparing' : 'pulling',
+    });
+  });
+
+  Future<SyncRestoreCheckpoint> recordRestoreIntent(
+    SyncRestoreCheckpoint checkpoint,
+    Map<String, dynamic> intent,
+    int previousCursor,
+  ) => _db.transaction((txn) async {
+    await _checkRestore(txn, checkpoint.uid, checkpoint);
+    if (!checkpoint.preparing || intent['accountUid'] != checkpoint.uid) {
+      throw StateError('Unexpected restore intent');
+    }
+    return _writeRestore(txn, {
+      ...checkpoint._data,
+      'phase': 'verifying',
+      'intent': intent,
+      'cursor': previousCursor,
+    });
+  });
+
+  Future<SyncRestoreCheckpoint> confirmRestoreIntent(
+    SyncRestoreCheckpoint checkpoint,
+  ) => _db.transaction((txn) async {
+    await _checkRestore(txn, checkpoint.uid, checkpoint);
+    if (!checkpoint.verifying) throw StateError('Missing restore intent');
+    return _writeRestore(txn, {...checkpoint._data, 'phase': 'pulling'});
+  });
+
+  Future<void> clearSyncRestore(SyncRestoreCheckpoint checkpoint) =>
+      _db.transaction((txn) async {
+        await _checkRestore(txn, checkpoint.uid, checkpoint);
+        await txn.delete(
+          'sync_metadata',
+          where: 'key=?',
+          whereArgs: ['restore:${checkpoint.uid}'],
+        );
+      });
+
   Future<DateTime?> lastSyncAt(String uid) async {
     final rows = await _db.query(
       'sync_metadata',
@@ -319,11 +481,18 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
     int limit = 100,
     List<String>? entityTypes,
     List<String>? settingGroups,
+    bool forUpload = false,
   }) async {
     final filter = _pendingSyncMutationFilter(entityTypes, settingGroups);
     final rows = await _db.query(
       'sync_outbox',
-      where: filter.where,
+      // New edits on conflicted keys remain reviewable, even when a batch
+      // resolves other keys and immediately starts another sync.
+      where: forUpload
+          ? '(${filter.where ?? '1'}) AND NOT EXISTS (SELECT 1 FROM '
+                'sync_conflicts c WHERE c.entity_type=sync_outbox.entity_type '
+                'AND c.entity_id=sync_outbox.entity_id)'
+          : filter.where,
       whereArgs: filter.args,
       orderBy: 'created_at ASC',
       limit: limit,
@@ -388,24 +557,7 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
   Future<void> storeSyncConflicts(List<SyncConflict> conflicts) async {
     await _db.transaction((txn) async {
       for (final conflict in conflicts) {
-        await txn.insert('sync_conflicts', {
-          'id': conflict.id,
-          'entity_type': conflict.local.entity.type.name,
-          'entity_id': conflict.local.entity.id,
-          'local_mutation': jsonEncode(conflict.local.toJson()),
-          'remote_entity': jsonEncode(conflict.remote.toJson()),
-          'created_at': conflict.createdAt.toUtc().toIso8601String(),
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
-        // The row above only keeps the newest conflict per entity; the
-        // history keeps every edit that never reached the server.
-        await txn.insert('sync_conflict_history', {
-          'mutation_id': conflict.local.mutationId,
-          'entity_type': conflict.local.entity.type.name,
-          'entity_id': conflict.local.entity.id,
-          'local_mutation': jsonEncode(conflict.local.toJson()),
-          'remote_entity': jsonEncode(conflict.remote.toJson()),
-          'created_at': conflict.createdAt.toUtc().toIso8601String(),
-        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        await _writeConflict(txn, conflict);
         await txn.delete(
           'sync_outbox',
           where: 'mutation_id = ?',
@@ -413,6 +565,56 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
         );
       }
     });
+  }
+
+  /// Advancing the pull cursor must not strand a newer remote version behind
+  /// an open conflict. Publish the new pair without applying either side.
+  Future<void> refreshSyncConflicts(List<SyncEntity> updates) async {
+    if (updates.isEmpty) return;
+    await _db.transaction((txn) async {
+      for (final entity in updates) {
+        final key = [entity.type.name, entity.id];
+        final rows = await txn.query(
+          'sync_conflicts',
+          where: 'entity_type=? AND entity_id=?',
+          whereArgs: key,
+        );
+        if (rows.isEmpty) continue;
+        final current = _conflictFromRow(rows.single);
+        if (entity.revision <= current.remote.revision) continue;
+        final pending = await _pendingForKey(txn, key);
+        await _writeConflict(
+          txn,
+          SyncConflict(
+            id: pending?.mutationId ?? current.id,
+            local: pending ?? current.local,
+            remote: entity,
+            createdAt: DateTime.now(),
+          ),
+        );
+      }
+    });
+  }
+
+  Future<void> _writeConflict(Transaction txn, SyncConflict conflict) async {
+    await txn.insert('sync_conflicts', {
+      'id': conflict.id,
+      'entity_type': conflict.local.entity.type.name,
+      'entity_id': conflict.local.entity.id,
+      'local_mutation': jsonEncode(conflict.local.toJson()),
+      'remote_entity': jsonEncode(conflict.remote.toJson()),
+      'created_at': conflict.createdAt.toUtc().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    // The row above only keeps the newest conflict per entity; the
+    // history keeps every edit that never reached the server.
+    await txn.insert('sync_conflict_history', {
+      'mutation_id': conflict.local.mutationId,
+      'entity_type': conflict.local.entity.type.name,
+      'entity_id': conflict.local.entity.id,
+      'local_mutation': jsonEncode(conflict.local.toJson()),
+      'remote_entity': jsonEncode(conflict.remote.toJson()),
+      'created_at': conflict.createdAt.toUtc().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
   /// Parks an outbox mutation that the server will always reject, so the rest
@@ -529,30 +731,144 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
     _syncChanges.add(null);
   }
 
-  Future<void> discardPendingSyncEntity(SyncEntity entity) async {
-    await _db.transaction((txn) async {
-      for (final table in ['sync_outbox', 'sync_conflicts']) {
-        await txn.delete(
-          table,
-          where: 'entity_type=? AND entity_id=?',
-          whereArgs: [entity.type.name, entity.id],
-        );
-      }
-    });
+  Future<bool> discardPendingSyncEntity(
+    SyncEntity entity, {
+    required String? expectedMutationId,
+  }) => _db.transaction((txn) async {
+    final key = [entity.type.name, entity.id];
+    final pending = await _pendingForKey(txn, key);
+    if (pending?.mutationId != expectedMutationId) return false;
+    if (pending != null) await _deleteMutation(txn, pending.mutationId);
+    await txn.delete(
+      'sync_conflicts',
+      where: 'entity_type=? AND entity_id=?',
+      whereArgs: key,
+    );
+    return true;
+  });
+
+  Future<SyncMutation?> _pendingForKey(
+    Transaction txn,
+    List<String> key,
+  ) async {
+    final rows = await txn.query(
+      'sync_outbox',
+      where: 'entity_type=? AND entity_id=?',
+      whereArgs: key,
+    );
+    return rows.isEmpty ? null : _mutationFromRow(rows.single);
   }
+
+  Future<int> _deleteMutation(Transaction txn, String id) =>
+      txn.delete('sync_outbox', where: 'mutation_id=?', whereArgs: [id]);
 
   Future<void> applyRemoteEntities(
     List<SyncEntity> entities, {
     String? accountUid,
-    bool restored = false,
   }) => _db.transaction(
     (txn) async => _applyRemoteEntities(
       txn,
       entities,
       owner: accountUid ?? await _self._statisticsOwner(txn),
-      restored: restored,
+      restored: false,
     ),
   );
+
+  Future<SyncRestoreCheckpoint> applyRestoredPage(
+    SyncRestoreCheckpoint checkpoint,
+    List<SyncEntity> entities, {
+    required int cursor,
+    required bool hasMore,
+    required Map<String, dynamic>? selection,
+    required Map<String, SyncEntity> preferenceEdits,
+    required Future<void> Function(List<SyncEntity>) saveRemotePreferences,
+  }) => _db.transaction((txn) async {
+    final uid = checkpoint.uid;
+    await _checkRestore(txn, uid, checkpoint);
+    if (checkpoint._data['phase'] != 'pulling') {
+      throw StateError('Restore has not been verified');
+    }
+    final replace = <SyncEntity>[];
+    for (final entity in entities) {
+      final key = [entity.type.name, entity.id];
+      final name = key.join('|');
+      final oldId = (checkpoint._data['pending'] as Map)[name];
+      final oldConflict = (checkpoint._data['conflicts'] as Map)[name];
+      final pending = await _pendingForKey(txn, key);
+      final rows = await txn.query(
+        'sync_conflicts',
+        where: 'entity_type=? AND entity_id=?',
+        whereArgs: key,
+      );
+      final conflict = rows.isEmpty ? null : _conflictFromRow(rows.single);
+      final generation = conflict == null
+          ? null
+          : _conflictGeneration(conflict);
+      final edit = preferenceEdits[name];
+      if (pending?.mutationId != oldId ||
+          generation != oldConflict ||
+          edit != null) {
+        // The same user confirmation cannot authorize discarding a later
+        // edit. Portable settings may have changed before outbox capture.
+        final draft = pending?.mutationId != oldId && pending != null
+            ? pending
+            : edit != null
+            ? SyncMutation(
+                mutationId: AppDatabase._uuid.v4(),
+                operation: edit.deleted
+                    ? SyncOperation.delete
+                    : SyncOperation.upsert,
+                baseRevision: entity.revision,
+                entity: edit,
+              )
+            : conflict?.local ?? pending;
+        if (draft != null) {
+          if (edit != null && pending != null && pending.mutationId == oldId) {
+            await _deleteMutation(txn, pending.mutationId);
+          }
+          await _writeConflict(
+            txn,
+            SyncConflict(
+              id: draft.mutationId,
+              local: draft,
+              remote: entity,
+              createdAt: DateTime.now(),
+            ),
+          );
+        }
+        continue;
+      }
+      if (pending != null) await _deleteMutation(txn, pending.mutationId);
+      if (conflict != null) {
+        await txn.delete(
+          'sync_conflicts',
+          where: 'id=?',
+          whereArgs: [conflict.id],
+        );
+        await txn.update(
+          'sync_conflict_history',
+          {'resolved_at': DateTime.now().toUtc().toIso8601String()},
+          where: 'mutation_id=? AND resolved_at IS NULL',
+          whereArgs: [conflict.local.mutationId],
+        );
+      }
+      replace.add(entity);
+    }
+    await _applyRemoteEntities(txn, replace, owner: uid, restored: true);
+    // Preference updates are idempotent by entity ID. On failure SQLite
+    // rolls the page back and the same baseline guards the next attempt.
+    await saveRemotePreferences(replace);
+    await txn.insert('sync_metadata', {
+      'key': 'cursor:$uid',
+      'value': '$cursor',
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return _writeRestore(txn, {
+      ...checkpoint._data,
+      'cursor': cursor,
+      'selection': selection,
+      'phase': hasMore ? 'pulling' : 'complete',
+    });
+  });
 
   Future<void> _applyRemoteEntities(
     Transaction txn,
@@ -679,42 +995,25 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
         'entity_id': entity.id,
         'revision': entity.revision,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
-      if (restored) {
-        final key = [entity.type.name, entity.id];
-        for (final table in ['sync_outbox', 'sync_conflicts']) {
-          await txn.delete(
-            table,
-            where: 'entity_type=? AND entity_id=?',
-            whereArgs: key,
-          );
-        }
-        await txn.update(
-          'sync_conflict_history',
-          {'resolved_at': DateTime.now().toUtc().toIso8601String()},
-          where: 'entity_type=? AND entity_id=? AND resolved_at IS NULL',
-          whereArgs: key,
-        );
-      }
     }
   }
 
-  Future<void> resolveSyncConflict(
+  Future<({int resolved, List<SyncConflict> stale})> resolveSyncConflict(
     SyncConflict conflict, {
     required bool useLocal,
-  }) async {
-    await resolveSyncConflicts([conflict], useLocal: useLocal);
-  }
+  }) => resolveSyncConflicts([conflict], useLocal: useLocal);
 
   /// Applies the selected decisions in one transaction. The callback may save
   /// preferences outside SQLite before a remote decision is marked resolved.
-  Future<int> resolveSyncConflicts(
+  Future<({int resolved, List<SyncConflict> stale})> resolveSyncConflicts(
     List<SyncConflict> conflicts, {
     required bool useLocal,
     String? accountUid,
     Future<void> Function(List<SyncEntity>)? saveRemotePreferences,
   }) async {
-    if (conflicts.isEmpty) return 0;
+    if (conflicts.isEmpty) return (resolved: 0, stale: const <SyncConflict>[]);
     final requested = {for (final conflict in conflicts) conflict.id: conflict};
+    final stale = {...requested};
     final count = await _db.transaction((txn) async {
       if (accountUid != null) {
         final accounts = await txn.query(
@@ -735,10 +1034,34 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
         );
         if (rows.isEmpty) continue;
         final current = _conflictFromRow(rows.single);
-        if (current.local.mutationId == conflict.local.mutationId &&
-            current.remote.revision == conflict.remote.revision) {
-          selected.add(current);
+        if (current.local.mutationId != conflict.local.mutationId ||
+            current.remote.revision != conflict.remote.revision) {
+          continue;
         }
+        if (!useLocal) {
+          final entity = current.local.entity;
+          final pending = await _pendingForKey(txn, [
+            entity.type.name,
+            entity.id,
+          ]);
+          if (pending != null &&
+              pending.mutationId != current.local.mutationId) {
+            // Promote the new draft for review without consuming its outbox
+            // row. Repeating the old decision no longer matches this row.
+            await _writeConflict(
+              txn,
+              SyncConflict(
+                id: pending.mutationId,
+                local: pending,
+                remote: current.remote,
+                createdAt: DateTime.now(),
+              ),
+            );
+            continue;
+          }
+        }
+        selected.add(current);
+        stale.remove(conflict.id);
       }
       if (selected.isEmpty) return 0;
 
@@ -771,11 +1094,7 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
             );
           }
         } else {
-          await txn.delete(
-            'sync_outbox',
-            where: 'entity_type=? AND entity_id=?',
-            whereArgs: key,
-          );
+          await _deleteMutation(txn, local.mutationId);
         }
         await txn.delete(
           'sync_conflicts',
@@ -802,6 +1121,6 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
       return selected.length;
     });
     if (count > 0) _syncChanges.add(null);
-    return count;
+    return (resolved: count, stale: stale.values.toList(growable: false));
   }
 }

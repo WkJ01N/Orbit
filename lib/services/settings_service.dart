@@ -5,6 +5,7 @@ import 'package:orbit/models/archive_settings.dart';
 import 'package:orbit/models/android_widget_settings.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/schedule_import.dart';
+import 'package:orbit/services/cloud_sync_queue.dart';
 
 import 'package:flutter/material.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
@@ -80,7 +81,19 @@ class SettingsService {
     }
   }
 
-  Future<void> _importSaveTail = Future.value();
+  // All instances share the preference key. Release the idle queue so a
+  // completed Future cannot retain the previous caller's scheduling zone.
+  static SyncOperationQueue? _importChanges;
+  static int _pendingImports = 0;
+
+  static Future<T> _serializeImport<T>(Future<T> Function() action) async {
+    _pendingImports++;
+    try {
+      return await (_importChanges ??= SyncOperationQueue()).run(action);
+    } finally {
+      if (--_pendingImports == 0) _importChanges = null;
+    }
+  }
 
   Future<BackgroundSettings> loadBackgroundSettings() async {
     final raw = (await _prefsInstance()).getString('page_backgrounds_v1');
@@ -107,7 +120,10 @@ class SettingsService {
     }
   }
 
-  Future<ImportConfiguration> loadImportConfiguration() async {
+  Future<ImportConfiguration> loadImportConfiguration() =>
+      _serializeImport(_readImportConfiguration);
+
+  Future<ImportConfiguration> _readImportConfiguration() async {
     final prefs = await _prefsInstance();
     final text = prefs.getString('schedule_import_configuration');
     if (text == null) return const ImportConfiguration();
@@ -116,19 +132,34 @@ class SettingsService {
     );
   }
 
-  Future<void> saveImportConfiguration(ImportConfiguration configuration) {
+  String _encodeImportConfiguration(ImportConfiguration configuration) {
     final encoded = jsonEncode(configuration.toJson());
     // Validate the complete snapshot before modifying persisted settings.
     ImportConfiguration.fromJson(jsonDecode(encoded) as Map<String, dynamic>);
-    final write = _importSaveTail.then((_) async {
-      final prefs = await _prefsInstance();
-      if (!await prefs.setString('schedule_import_configuration', encoded)) {
-        throw StateError('Could not save import configuration');
-      }
-    });
-    _importSaveTail = write.catchError((Object _) {});
-    return write;
+    return encoded;
   }
+
+  Future<void> _writeImportConfiguration(String encoded) async {
+    final prefs = await _prefsInstance();
+    if (!await prefs.setString('schedule_import_configuration', encoded)) {
+      throw StateError('Could not save import configuration');
+    }
+  }
+
+  Future<void> saveImportConfiguration(ImportConfiguration configuration) {
+    final encoded = _encodeImportConfiguration(configuration);
+    return _serializeImport(() => _writeImportConfiguration(encoded));
+  }
+
+  Future<({ImportConfiguration before, ImportConfiguration after})>
+  updateImportConfiguration(
+    ImportConfiguration Function(ImportConfiguration) change,
+  ) => _serializeImport(() async {
+    final before = await _readImportConfiguration();
+    final after = change(before);
+    await _writeImportConfiguration(_encodeImportConfiguration(after));
+    return (before: before, after: after);
+  });
 
   Future<AutoSyncSettings> loadAutoSyncSettings() async {
     final raw = (await _prefsInstance()).getString(_autoSyncSettingsKey);

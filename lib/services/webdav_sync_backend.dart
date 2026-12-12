@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:crypto/crypto.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/sync_content.dart';
 import 'package:orbit/models/webdav_sync.dart';
@@ -12,6 +13,58 @@ import 'package:orbit/services/webdav_client.dart';
 extension WebDavAccountBinding on WebDavSyncBackend {
   bool belongsTo(String uid) =>
       configured && _credentials.config.accountUid == uid;
+}
+
+enum WebDavRestoreState { applied, unchanged, uncertain }
+
+class WebDavRestoreIntent {
+  const WebDavRestoreIntent._({
+    required this.accountUid,
+    required this.previousCursor,
+    required this.previousEtag,
+    required this.previousSha256,
+    required this.targetSha256,
+  });
+
+  final String accountUid;
+  final int previousCursor;
+  final String? previousEtag;
+  final String? previousSha256;
+  final String targetSha256;
+  static final _digest = RegExp(r'^[a-f0-9]{64}$');
+
+  Map<String, dynamic> toJson() => {
+    'accountUid': accountUid,
+    'previousCursor': previousCursor,
+    'previousEtag': previousEtag,
+    'previousSha256': previousSha256,
+    'targetSha256': targetSha256,
+  };
+
+  factory WebDavRestoreIntent.fromJson(Map<String, dynamic> json) {
+    if (json
+        case {
+          'accountUid': final String uid,
+          'previousCursor': final int cursor,
+          'previousEtag': final String? etag,
+          'previousSha256': final String? previous,
+          'targetSha256': final String target,
+        }
+        when uid.isNotEmpty &&
+            cursor >= 0 &&
+            (etag == null) == (previous == null) &&
+            (previous == null ? cursor == 0 : _digest.hasMatch(previous)) &&
+            _digest.hasMatch(target)) {
+      return WebDavRestoreIntent._(
+        accountUid: uid,
+        previousCursor: cursor,
+        previousEtag: etag,
+        previousSha256: previous,
+        targetSha256: target,
+      );
+    }
+    throw _uncertainRestore;
+  }
 }
 
 class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
@@ -119,18 +172,6 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
       // The remote file can be deleted and reinitialized. Replay its revisions
       // when the caller's previous generation is ahead of the current file.
       final after = cursor > document.cursor ? 0 : cursor;
-      final available =
-          next.entities.entries
-              .where(
-                (entry) =>
-                    entry.value.revision > after &&
-                    !writtenKeys.contains(entry.key),
-              )
-              .map((entry) => entry.value)
-              .toList()
-            ..sort(_byRevision);
-      final hasMore = available.length > limit;
-      final page = hasMore ? available.sublist(0, limit) : available;
       return (
         next,
         SyncExchangeResult(
@@ -139,11 +180,7 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
             conflicts: conflicts,
             cursor: next.cursor,
           ),
-          pull: SyncPullResult(
-            entities: page,
-            cursor: hasMore ? page.last.revision : next.cursor,
-            hasMore: hasMore,
-          ),
+          pull: next.pageAfter(after, limit, excluding: writtenKeys),
         ),
       );
     }, first: remote);
@@ -228,7 +265,10 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
     return snapshots;
   }
 
-  Future<void> restoreSnapshotBackup(String fileName) async {
+  Future<void> restoreSnapshotBackup(
+    String fileName, {
+    Future<void> Function(WebDavRestoreIntent)? beforePut,
+  }) async {
     if (_snapshotDate(fileName) == null) {
       throw const WebDavException(
         WebDavErrorCode.invalidData,
@@ -246,41 +286,84 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
     final backup = _WebDavDocument.decode(file.bytes);
 
     // Do not replay a destructive restore on a concurrent edit after a 412.
-    await _update((remote) async {
-      _requireWriteValidator(remote);
-      final current = remote.document;
-      await _backupAndTrim(remote, keep: fileName);
-      final restored = {...current.entities};
-      var cursor = math.max(current.cursor, backup.cursor);
+    await _update(
+      (remote) async {
+        _requireWriteValidator(remote);
+        final current = remote.document;
+        await _backupAndTrim(remote, keep: fileName);
+        final restored = {...current.entities};
+        var cursor = math.max(current.cursor, backup.cursor);
 
-      for (final entry in backup.entities.entries) {
-        restored[entry.key] = _atRevision(entry.value, ++cursor);
-      }
-      for (final entry in current.entities.entries) {
-        if (!backup.entities.containsKey(entry.key) && !entry.value.deleted) {
-          restored[entry.key] = _atRevision(
-            entry.value,
-            ++cursor,
-            deleted: true,
-          );
+        for (final entry in backup.entities.entries) {
+          restored[entry.key] = _atRevision(entry.value, ++cursor);
         }
-      }
+        for (final entry in current.entities.entries) {
+          // A lagging device may never have seen an existing tombstone.
+          // Every restored key must be visible after the pre-PUT cursor.
+          if (!backup.entities.containsKey(entry.key)) {
+            restored[entry.key] = _atRevision(
+              entry.value,
+              ++cursor,
+              deleted: true,
+            );
+          }
+        }
 
-      return (
-        _WebDavDocument(
-          cursor: math.max(cursor, current.cursor + 1),
-          updatedAt: _now(),
-          policy: SyncScopePolicy(
-            mode: backup.policy.mode,
-            selection: backup.policy.selection,
-            revision:
-                math.max(current.policy.revision, backup.policy.revision) + 1,
+        return (
+          _WebDavDocument(
+            cursor: math.max(cursor, current.cursor + 1),
+            updatedAt: _now(),
+            policy: SyncScopePolicy(
+              mode: backup.policy.mode,
+              selection: backup.policy.selection,
+              revision:
+                  math.max(current.policy.revision, backup.policy.revision) + 1,
+            ),
+            entities: restored,
           ),
-          entities: restored,
-        ),
-        null,
-      );
-    }, retries: 0);
+          null,
+        );
+      },
+      retries: 0,
+      beforePut: beforePut,
+    );
+  }
+
+  /// Reconcile a potentially committed PUT without creating missing files or
+  /// replaying any writes. A different third version requires manual review.
+  Future<WebDavRestoreState> checkRestoreIntent(
+    WebDavRestoreIntent intent,
+  ) async {
+    if (!belongsTo(intent.accountUid)) return WebDavRestoreState.uncertain;
+    final file = await _client.getFileDigest(_credentials, _mainFile);
+    if (file?.sha256Hex == intent.targetSha256) {
+      return WebDavRestoreState.applied;
+    }
+    if (file?.etag == intent.previousEtag &&
+        file?.sha256Hex == intent.previousSha256) {
+      return WebDavRestoreState.unchanged;
+    }
+    return WebDavRestoreState.uncertain;
+  }
+
+  Future<SyncPullResult> pullRestoredPage(
+    WebDavRestoreIntent intent,
+    int cursor, {
+    int limit = 200,
+  }) async {
+    if (limit < 1) throw RangeError.value(limit, 'limit', 'Must be positive.');
+    if (!belongsTo(intent.accountUid) || cursor < intent.previousCursor) {
+      throw _uncertainRestore;
+    }
+    final file = await _client.getFile(_credentials, _mainFile);
+    if (file == null ||
+        file.bytes.length > WebDavClient.maxFileBytes ||
+        _sha256(file.bytes) != intent.targetSha256) {
+      throw _uncertainRestore;
+    }
+    final document = _WebDavDocument.decode(file.bytes);
+    if (cursor > document.cursor) throw _uncertainRestore;
+    return document.pageAfter(cursor, limit);
   }
 
   Future<_RemoteDocument> _readCurrent() async => (await _readRemote())!;
@@ -311,6 +394,7 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
     FutureOr<(_WebDavDocument, T)> Function(_RemoteDocument) update, {
     _RemoteDocument? first,
     int retries = _conflictRetries,
+    Future<void> Function(WebDavRestoreIntent)? beforePut,
   }) async {
     var remote = first ?? await _readCurrent();
     for (var attempt = 0; ; attempt++) {
@@ -320,7 +404,12 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
       final bytes = document.encode();
       await _client.ensureDirectory(_credentials, const []);
       try {
-        final etag = await _putVerified(_mainFile, bytes, previous: remote);
+        final etag = await _putVerified(
+          _mainFile,
+          bytes,
+          previous: remote,
+          beforePut: beforePut,
+        );
         _remember(etag, document);
         return value;
       } on WebDavException catch (error) {
@@ -334,8 +423,26 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
     String path,
     List<int> bytes, {
     _RemoteDocument? previous,
+    Future<void> Function(WebDavRestoreIntent)? beforePut,
   }) async {
     const jsonType = 'application/json; charset=utf-8';
+    if (bytes.length > WebDavClient.maxFileBytes) throw _invalidDocument;
+    final expected = _sha256(bytes);
+    bool matches(WebDavFileDigest file) =>
+        file.length == bytes.length && file.sha256Hex == expected;
+    if (beforePut != null) {
+      await beforePut(
+        WebDavRestoreIntent._(
+          accountUid: _credentials.config.accountUid,
+          previousCursor: previous!.document.cursor,
+          previousEtag: previous.etag,
+          previousSha256: previous.bytes == null
+              ? null
+              : _sha256(previous.bytes!),
+          targetSha256: expected,
+        ),
+      );
+    }
     String? writtenTag;
     WebDavException? interrupted;
     try {
@@ -355,27 +462,28 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
 
     // Neither a 2xx nor a newly issued ETag proves that all bytes arrived.
     // Never acknowledge mutations or rotate backups on an unverified write.
-    WebDavGetResult? stored;
+    WebDavFileDigest? stored;
     try {
-      stored = await _client.getFile(_credentials, path);
+      stored = await _client.getFileDigest(_credentials, path);
     } on WebDavException catch (error) {
       // Retry only the read, never a restore PUT whose outcome is unknown.
       if (error.code != WebDavErrorCode.networkError || interrupted != null) {
         rethrow;
       }
-      stored = await _client.getFile(_credentials, path);
+      stored = await _client.getFileDigest(_credentials, path);
     }
-    if (stored != null && listEquals(stored.bytes, bytes)) return stored.etag;
+    if (stored != null && matches(stored)) return stored.etag;
     final tag = stored?.etag;
     if (stored != null &&
         previous != null &&
         tag != null &&
         !tag.startsWith('W/') &&
         tag != previous.etag &&
-        (writtenTag == tag ||
-            (interrupted != null && stored.bytes.isNotEmpty)) &&
-        stored.bytes.length < bytes.length &&
-        listEquals(stored.bytes, bytes.sublist(0, stored.bytes.length))) {
+        (writtenTag == tag || (interrupted != null && stored.length > 0)) &&
+        stored.length < bytes.length &&
+        bytes is Uint8List &&
+        _sha256(Uint8List.sublistView(bytes, 0, stored.length)) ==
+            stored.sha256Hex) {
       // Repair an exact, incomplete prefix once under its strong validator.
       // Restore an existing file, or finish a first creation with no prior
       // bytes to recover. A racing editor must always win.
@@ -389,8 +497,8 @@ class WebDavSyncBackend implements SyncBackend, OptimizedSyncBackend {
           ifMatch: tag,
         );
         if (original == null) {
-          final repaired = await _client.getFile(_credentials, path);
-          if (repaired != null && listEquals(repaired.bytes, bytes)) {
+          final repaired = await _client.getFileDigest(_credentials, path);
+          if (repaired != null && matches(repaired)) {
             return repaired.etag;
           }
         }
@@ -528,6 +636,25 @@ class _WebDavDocument {
   final SyncScopePolicy policy;
   final Map<String, SyncEntity> entities;
 
+  SyncPullResult pageAfter(
+    int after,
+    int limit, {
+    Set<String> excluding = const {},
+  }) {
+    final available = [
+      for (final entry in entities.entries)
+        if (entry.value.revision > after && !excluding.contains(entry.key))
+          entry.value,
+    ]..sort(_byRevision);
+    final hasMore = available.length > limit;
+    final page = hasMore ? available.sublist(0, limit) : available;
+    return SyncPullResult(
+      entities: page,
+      cursor: hasMore ? page.last.revision : cursor,
+      hasMore: hasMore,
+    );
+  }
+
   List<int> encode() {
     try {
       return utf8.encode(
@@ -547,6 +674,7 @@ class _WebDavDocument {
   }
 
   static _WebDavDocument decode(List<int> bytes) {
+    if (bytes.length > WebDavClient.maxFileBytes) throw _invalidDocument;
     final Object? json;
     try {
       json = jsonDecode(utf8.decode(bytes));
@@ -624,6 +752,10 @@ const _invalidDocument = WebDavException(
   WebDavErrorCode.invalidData,
   'Invalid Orbit WebDAV sync document.',
 );
+
+const _uncertainRestore = AccountSyncException('webdav_restore_uncertain');
+
+String _sha256(List<int> bytes) => sha256.convert(bytes).toString();
 
 String _entityKey(SyncEntity entity) => '${entity.type.name}|${entity.id}';
 

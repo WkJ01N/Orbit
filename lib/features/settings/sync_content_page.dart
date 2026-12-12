@@ -10,7 +10,8 @@ import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/sync_content.dart';
 import 'package:orbit/models/sync_update_text.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
-import 'package:orbit/providers/database_providers.dart';
+import 'package:orbit/services/account_errors.dart';
+import 'package:orbit/services/sync_scope_service.dart';
 
 class SyncContentPage extends ConsumerStatefulWidget {
   const SyncContentPage({super.key});
@@ -19,10 +20,8 @@ class SyncContentPage extends ConsumerStatefulWidget {
 }
 
 class _SyncContentPageState extends ConsumerState<SyncContentPage> {
-  SyncSelection? _selection;
-  SyncScopeMode _mode = SyncScopeMode.perDevice;
+  SyncContentState? _content;
   bool _busy = false;
-  Set<SyncCategory> _pending = {};
   Object? _error;
   @override
   void initState() {
@@ -32,70 +31,42 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
 
   Future<void> _load() async {
     try {
-      final service = ref.read(syncScopeServiceProvider);
-      service.accountUid = ref.read(accountSyncProvider).value?.account?.uid;
-      try {
-        await service.refresh();
-      } catch (_) {
-        /* Cached choices stay editable offline. */
-      }
-      final selection = await service.selection();
-      final pending = await service.pendingCategories();
-      final policy = await service.cachedPolicy();
-      if (mounted) {
-        setState(() {
-          _selection = selection;
-          _pending = pending;
-          _mode = policy.mode;
-        });
-      }
+      final content = await ref
+          .read(accountSyncProvider.notifier)
+          .loadSyncContent();
+      if (mounted) setState(() => _content = content);
     } catch (e) {
       if (mounted) setState(() => _error = e);
     }
   }
 
   Future<void> _change(SyncCategory category, bool enabled) async {
-    final target = _selection!.toggle(category, enabled);
+    final notifier = ref.read(accountSyncProvider.notifier);
+    final reviewed = _content!;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final coordinator = ref.read(scheduleSyncCoordinatorProvider);
       InitialSyncPreview? preview;
       Map<String, bool> choices = {};
       if (enabled) {
-        preview = await coordinator.previewCategories(
-          SyncSelection({category}),
-        );
+        preview = await notifier.previewSyncCategory(reviewed, category);
         if (!mounted) return;
         final chosen = await _review(preview);
         if (chosen == null) return;
         choices = chosen;
       }
-      await ref.read(syncScopeServiceProvider).saveSelection(target);
-      if (preview != null) {
-        final account = await ref.read(appDatabaseProvider).activeSyncAccount();
-        await coordinator.confirmInitialMerge(
-          account: account!,
-          preview: preview,
-          useLocalForConflict: choices,
-          resetState: false,
-          synchronizeAfter: false,
-        );
-      }
-      final service = ref.read(syncScopeServiceProvider);
-      await service.markApplied(
-        (await service.appliedSelection()).toggle(category, enabled),
+      final content = await notifier.changeSyncCategory(
+        reviewed,
+        category,
+        enabled: enabled,
+        preview: preview,
+        choices: choices,
       );
-      if (mounted) {
-        setState(() {
-          _selection = target;
-          _pending.remove(category);
-        });
-      }
-      await ref.read(accountSyncProvider.notifier).synchronizeNow();
+      if (mounted) setState(() => _content = content);
     } catch (e) {
+      if (mounted) await _load();
       if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -169,6 +140,8 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
   }
 
   Future<void> _switchMode(SyncScopeMode value) async {
+    final notifier = ref.read(accountSyncProvider.notifier);
+    final reviewed = _content!;
     final t = SyncUpdateText.of(context);
     if (value == SyncScopeMode.shared &&
         await showDialog<bool>(
@@ -177,7 +150,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                 title: Text(t.shared),
                 content: PageModule(
                   child: Text(
-                    '${t.sharedConfirm}\n\n${_selection!.enabled.map(t.category).join(localeListSeparator(t.locale))}',
+                    '${t.sharedConfirm}\n\n${reviewed.selection.enabled.map(t.category).join(localeListSeparator(t.locale))}',
                   ),
                 ),
                 actions: [
@@ -199,13 +172,14 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
             true) {
       return;
     }
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await ref.read(syncScopeServiceProvider).setMode(value);
-      await _load();
+      final content = await notifier.changeSyncMode(reviewed, value);
+      if (mounted) setState(() => _content = content);
     } catch (e) {
       if (mounted) setState(() => _error = e);
     } finally {
@@ -215,13 +189,25 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
 
   @override
   Widget build(BuildContext context) {
+    final content = _content;
     final t = SyncUpdateText.of(context);
-    final error = _error == null
-        ? null
-        : webDavErrorMessage(AppLocalizations.of(context)!, _error!);
+    final error = switch (_error) {
+      null => null,
+      AccountSyncException(code: 'webdav_restore_uncertain') => t.pick(
+        'Return to WebDAV and sync again to verify the restore.',
+        '恢复状态待核对。请先返回 WebDAV 页面重新同步。',
+        '還原狀態待核對。請先返回 WebDAV 頁面重新同步。',
+      ),
+      AccountSyncException(code: 'stale_sync_preview') => t.pick(
+        'The data changed. Review the category again.',
+        '数据已变更，请重新核对该分类。',
+        '資料已變更，請重新核對該分類。',
+      ),
+      final error => webDavErrorMessage(AppLocalizations.of(context)!, error),
+    };
     return BackgroundScaffold(
       appBar: AppBar(title: PageModule(child: Text(t.content))),
-      body: _selection == null
+      body: content == null
           ? Center(
               child: error == null
                   ? const CircularProgressIndicator()
@@ -240,7 +226,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                     child: PageModule(child: Text(error)),
                   ),
                 RadioGroup<SyncScopeMode>(
-                  groupValue: _mode,
+                  groupValue: content.policy.mode,
                   onChanged: (v) {
                     if (!_busy && v != null) _switchMode(v);
                   },
@@ -261,7 +247,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                     ],
                   ),
                 ),
-                for (final c in _pending)
+                for (final c in content.pending)
                   PageModule(
                     child: ListTile(
                       leading: const Icon(Icons.merge),
@@ -274,7 +260,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                   PageModule(
                     child: SwitchListTile(
                       title: Text(t.category(c)),
-                      value: _selection!.enabled.contains(c),
+                      value: content.selection.enabled.contains(c),
                       onChanged: _busy ? null : (v) => _change(c, v),
                     ),
                   ),

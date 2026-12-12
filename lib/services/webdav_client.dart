@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:orbit/models/webdav_sync.dart';
 import 'package:xml/xml.dart';
 
@@ -34,24 +35,38 @@ class WebDavHttpRequest {
     required this.uri,
     this.headers = const {},
     this.body = const [],
+    this.digestOnly = false,
   });
 
   final String method;
   final Uri uri;
   final Map<String, String> headers;
   final List<int> body;
+  final bool digestOnly;
+
+  // Only the responses consumed by the client have a body budget.
+  int _responseLimit(int status) => switch ((method, status)) {
+    ('GET', 200) => WebDavClient.maxFileBytes,
+    ('PROPFIND', 200 || 207) =>
+      headers['Depth'] == '0' ? 64 * 1024 : 2 * 1024 * 1024,
+    _ => 0,
+  };
 }
+
+typedef WebDavFileDigest = ({int length, String sha256Hex, String? etag});
 
 class WebDavHttpResponse {
   const WebDavHttpResponse({
     required this.statusCode,
     this.headers = const {},
     this.body = const [],
+    this.digest,
   });
 
   final int statusCode;
   final Map<String, String> headers;
   final List<int> body;
+  final ({int length, String sha256Hex})? digest;
 
   String? header(String name) {
     final normalized = name.toLowerCase();
@@ -61,6 +76,11 @@ class WebDavHttpResponse {
     return null;
   }
 }
+
+const _tooLarge = WebDavException(
+  WebDavErrorCode.invalidData,
+  'The WebDAV response exceeds the size limit.',
+);
 
 abstract interface class WebDavHttpTransport {
   Future<WebDavHttpResponse> send(WebDavHttpRequest request);
@@ -93,16 +113,37 @@ class IoWebDavHttpTransport implements WebDavHttpTransport {
     if (request.body.isNotEmpty) outgoing.add(request.body);
 
     final response = await outgoing.close();
-    final headers = <String, String>{};
-    response.headers.forEach((name, values) {
-      headers[name] = values.join(', ');
-    });
-    final body = BytesBuilder(copy: false);
-    await for (final chunk in response) {
-      body.add(chunk);
+    final headers = {
+      for (final key in [HttpHeaders.etagHeader, HttpHeaders.locationHeader])
+        if (response.headers[key] case final values?) key: values.join(', '),
+    };
+    final status = response.statusCode;
+    final limit = request._responseLimit(status);
+    if (limit == 0) {
+      // The per-request client is force-closed in send(). Never wait for
+      // an error page, redirect, or an unused successful response body.
+      return WebDavHttpResponse(statusCode: status, headers: headers);
     }
+    if (response.contentLength > limit) throw _tooLarge;
+    var length = 0;
+    final chunks = response.map((chunk) {
+      // HttpClient may have transparently decompressed this chunk.
+      length += chunk.length;
+      if (length > limit) throw _tooLarge;
+      return chunk;
+    });
+    if (request.digestOnly) {
+      final digest = await sha256.bind(chunks).single;
+      return WebDavHttpResponse(
+        statusCode: status,
+        headers: headers,
+        digest: (length: length, sha256Hex: digest.toString()),
+      );
+    }
+    final body = BytesBuilder(copy: false);
+    await chunks.forEach(body.add);
     return WebDavHttpResponse(
-      statusCode: response.statusCode,
+      statusCode: status,
       headers: headers,
       body: body.takeBytes(),
     );
@@ -140,6 +181,8 @@ class WebDavDirectoryEntry {
 class WebDavClient {
   WebDavClient({WebDavHttpTransport? transport})
     : _transport = transport ?? const IoWebDavHttpTransport();
+
+  static const maxFileBytes = 16 * 1024 * 1024;
 
   static const _invalidConfig = WebDavException(
     WebDavErrorCode.invalidConfig,
@@ -268,6 +311,41 @@ class WebDavClient {
     return _entityTag(response);
   }
 
+  /// Unconditional verification GET. The IO transport never retains its body.
+  Future<WebDavFileDigest?> getFileDigest(
+    WebDavCredentials creds,
+    String relativeFile,
+  ) async {
+    // Existing custom clients can supply files by overriding getFile without
+    // a transport. Never bypass their implementation with a direct IO request.
+    if (runtimeType != WebDavClient) {
+      final file = await getFile(creds, relativeFile);
+      if (file == null) return null;
+      if (file.notModified) throw _invalidData;
+      if (file.bytes.length > maxFileBytes) throw _tooLarge;
+      return (
+        length: file.bytes.length,
+        sha256Hex: sha256.convert(file.bytes).toString(),
+        etag: file.etag,
+      );
+    }
+    final response = await _send(
+      creds,
+      'GET',
+      _fileUri(creds, relativeFile),
+      digestOnly: true,
+    );
+    if (response.statusCode == 404) return null;
+    _requireStatus(response.statusCode, const {200});
+    return (
+      length: response.digest?.length ?? response.body.length,
+      sha256Hex:
+          response.digest?.sha256Hex ??
+          sha256.convert(response.body).toString(),
+      etag: _entityTag(response),
+    );
+  }
+
   Future<void> deleteFile(WebDavCredentials creds, String relativeFile) async {
     final response = await _send(
       creds,
@@ -372,25 +450,45 @@ class WebDavClient {
     Uri uri, {
     Map<String, String> headers = const {},
     List<int> body = const [],
+    bool digestOnly = false,
   }) async {
     final username = creds.config.username;
     final token = base64Encode(utf8.encode('$username:${creds.password}'));
+    final request = WebDavHttpRequest(
+      method: method,
+      uri: uri,
+      headers: {'Authorization': 'Basic $token', ...headers},
+      body: body,
+      digestOnly: digestOnly,
+    );
+    final WebDavHttpResponse response;
     try {
-      return await _transport.send(
-        WebDavHttpRequest(
-          method: method,
-          uri: uri,
-          headers: {'Authorization': 'Basic $token', ...headers},
-          body: body,
-        ),
-      );
-    } catch (_) {
+      response = await _transport.send(request);
+    } catch (error) {
+      if (identical(error, _tooLarge)) rethrow;
       // Transport failures can contain request headers or other secrets.
       throw const WebDavException(
         WebDavErrorCode.networkError,
         'Could not reach the WebDAV server.',
       );
     }
+    // Enforce the same contract on injected transports before parsing.
+    final limit = request._responseLimit(response.statusCode);
+    if (limit > 0) {
+      final declared = int.tryParse(
+        response.header(HttpHeaders.contentLengthHeader) ?? '0',
+      );
+      final hashed = response.digest?.length ?? 0;
+      if (declared == null ||
+          declared < 0 ||
+          declared > limit ||
+          response.body.length > limit ||
+          hashed < 0 ||
+          hashed > limit) {
+        throw _tooLarge;
+      }
+    }
+    return response;
   }
 
   void _checkCollectionStatus(XmlElement resource) {

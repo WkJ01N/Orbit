@@ -113,7 +113,7 @@ class _WebDavConflictsSectionState
                               first: OutlinedButton.icon(
                                 key: const Key('webdav-conflicts-all-local'),
                                 onPressed: canResolve
-                                    ? () => _resolveAll(conflicts, true)
+                                    ? () => _resolve(conflicts, true)
                                     : null,
                                 icon: const Icon(Icons.devices_outlined),
                                 label: Text(
@@ -124,7 +124,7 @@ class _WebDavConflictsSectionState
                               second: FilledButton.tonalIcon(
                                 key: const Key('webdav-conflicts-all-remote'),
                                 onPressed: canResolve
-                                    ? () => _resolveAll(conflicts, false)
+                                    ? () => _resolve(conflicts, false)
                                     : null,
                                 icon: const Icon(Icons.cloud_outlined),
                                 label: Text(
@@ -198,14 +198,12 @@ class _WebDavConflictsSectionState
             WebDavConflictDetails(conflict: conflict),
             AdaptiveActionPair(
               first: OutlinedButton(
-                onPressed: canResolve
-                    ? () => _resolveOne(conflict, true)
-                    : null,
+                onPressed: canResolve ? () => _resolve([conflict], true) : null,
                 child: Text(l10n.webdavKeepLocal, textAlign: TextAlign.center),
               ),
               second: FilledButton.tonal(
                 onPressed: canResolve
-                    ? () => _resolveOne(conflict, false)
+                    ? () => _resolve([conflict], false)
                     : null,
                 child: Text(l10n.webdavUseRemote, textAlign: TextAlign.center),
               ),
@@ -231,25 +229,30 @@ class _WebDavConflictsSectionState
     ),
   );
 
-  Future<void> _resolveAll(List<SyncConflict> conflicts, bool useLocal) =>
-      _resolve(() async {
-        await ref
-            .read(accountSyncProvider.notifier)
-            .resolveAllConflicts(conflicts, useLocal);
-      });
-
-  Future<void> _resolveOne(SyncConflict conflict, bool useLocal) => _resolve(
-    () => ref
-        .read(accountSyncProvider.notifier)
-        .resolveConflict(conflict, useLocal),
-  );
-
-  Future<void> _resolve(Future<void> Function() resolve) async {
+  Future<void> _resolve(List<SyncConflict> conflicts, bool useLocal) async {
     if (_resolving) return;
     setState(() => _resolving = true);
     try {
-      await resolve();
-      if (mounted) setState(_reload);
+      final stale = await ref
+          .read(accountSyncProvider.notifier)
+          .resolveReviewedConflicts(conflicts, useLocal);
+      if (!mounted) return;
+      setState(() {
+        if (stale.isNotEmpty) _expanded = true;
+        _reload();
+      });
+      if (stale.isNotEmpty) {
+        final message = SyncUpdateText.of(context).pick(
+          stale.length == 1
+              ? 'One item changed. Review it again.'
+              : '${stale.length} items changed. Review them again.',
+          '${stale.length} 项已变更，请重新核对。',
+          '${stale.length} 項已變更，請重新核對。',
+        );
+        ScaffoldMessenger.of(
+          context,
+        ).showAppSnackBar(SnackBar(content: Text(message)));
+      }
     } catch (error) {
       if (mounted) {
         final l10n = AppLocalizations.of(context)!;
@@ -289,6 +292,7 @@ class WebDavConflictDetails extends StatelessWidget {
       'courseName',
       'name',
       'room',
+      'note',
       'startAt',
       'endAt',
       'dueAt',

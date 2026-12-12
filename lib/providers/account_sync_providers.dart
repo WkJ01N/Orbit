@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/models/account_sync.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
+import 'package:orbit/models/sync_content.dart';
 import 'package:orbit/models/webdav_sync.dart';
 import 'package:orbit/providers/archive_providers.dart';
 import 'package:orbit/providers/course_color_providers.dart';
@@ -135,6 +136,9 @@ final scheduleSyncCoordinatorProvider = Provider<ScheduleSyncCoordinator>((
     backend: backend,
     loadConfiguration: settings.loadImportConfiguration,
     saveConfiguration: settings.saveImportConfiguration,
+    onImportChanged: () async {
+      ref.read(importConfigurationRefreshProvider.notifier).state++;
+    },
     onCoursesChanged: () async {
       ref.read(scheduleRefreshProvider.notifier).state++;
       ref.read(deadlinesRefreshProvider.notifier).state++;
@@ -216,7 +220,9 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
         if (await _allowsSync(SyncTrigger.startup)) {
           _suppressLocalTrigger = true;
           try {
-            await database.refreshStatistics();
+            if (!await _hasPendingRestoredPull(account)) {
+              await database.refreshStatistics();
+            }
             return await _synchronizeAccount(account);
           } finally {
             _suppressLocalTrigger = false;
@@ -337,6 +343,98 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
     }
   });
 
+  Future<SyncScopeService> _contentScope([String? reviewedUid]) async {
+    final account = _requireAccount();
+    if (!_readyToSync ||
+        (reviewedUid != null && reviewedUid != account.uid) ||
+        (await ref.read(appDatabaseProvider).activeSyncAccount())?.uid !=
+            account.uid) {
+      throw const AccountSyncException('invalid_account');
+    }
+    if (await _hasPendingRestoredPull(account)) {
+      throw const AccountSyncException('webdav_restore_uncertain');
+    }
+    final scope = ref.read(syncScopeServiceProvider);
+    scope.accountUid = account.uid;
+    return scope;
+  }
+
+  Future<SyncContentState> loadSyncContent() => _serialize(() async {
+    final scope = await _contentScope();
+    try {
+      await scope.refresh();
+    } catch (_) {
+      // Per-device settings remain available offline.
+    }
+    return scope.content();
+  });
+
+  Future<InitialSyncPreview> previewSyncCategory(
+    SyncContentState reviewed,
+    SyncCategory category,
+  ) => _serialize(() async {
+    await _contentScope(reviewed.uid);
+    return ref
+        .read(scheduleSyncCoordinatorProvider)
+        .previewCategories(SyncSelection({category}));
+  });
+
+  Future<SyncContentState> changeSyncMode(
+    SyncContentState reviewed,
+    SyncScopeMode mode,
+  ) => _serialize(() async {
+    final scope = await _contentScope(reviewed.uid);
+    await scope.setMode(mode, reviewed: reviewed);
+    return scope.content();
+  });
+
+  Future<SyncContentState> changeSyncCategory(
+    SyncContentState reviewed,
+    SyncCategory category, {
+    required bool enabled,
+    required InitialSyncPreview? preview,
+    required Map<String, bool> choices,
+  }) => _serialize(() async {
+    final scope = await _contentScope(reviewed.uid);
+    final current = state.valueOrNull!;
+    final coordinator = ref.read(scheduleSyncCoordinatorProvider);
+    if (enabled != (preview != null) ||
+        (preview?.conflicts.any((c) => !choices.containsKey(c.id)) ?? false)) {
+      throw const AccountSyncException('unresolved_conflicts');
+    }
+    _debounce?.cancel();
+    _suppressLocalTrigger = true;
+    state = AsyncData(current.copyWith(phase: SyncPhase.syncing));
+    try {
+      // If saving succeeds but the merge fails, enabled - applied survives
+      // restart. A conflicting category stays pending until another review.
+      await scope.saveSelection(
+        reviewed.selection.toggle(category, enabled),
+        reviewed: reviewed,
+      );
+      if (preview != null) {
+        await coordinator.confirmInitialMerge(
+          account: current.account!,
+          preview: preview,
+          useLocalForConflict: choices,
+          resetState: false,
+          synchronizeAfter: false,
+        );
+      }
+      await scope.markApplied(
+        (await scope.appliedSelection()).toggle(category, enabled),
+      );
+      final status = await _synchronizeAccount(current.account!);
+      if (!_disposed) state = AsyncData(status);
+      return await scope.content();
+    } catch (error) {
+      if (!_disposed) state = AsyncData(_failedStatus(current, error));
+      rethrow;
+    } finally {
+      _suppressLocalTrigger = false;
+    }
+  });
+
   Future<void> synchronizeNow() => triggerSync(SyncTrigger.manual);
 
   Future<void> triggerSync(SyncTrigger trigger) async {
@@ -427,6 +525,21 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
     await resolveAllConflicts([conflict], useLocal);
   }
 
+  /// Both page actions return the reviewed rows that need a fresh decision.
+  Future<List<SyncConflict>> resolveReviewedConflicts(
+    List<SyncConflict> conflicts,
+    bool useLocal,
+  ) async {
+    final SyncStatus? result;
+    if (conflicts.length == 1) {
+      await resolveConflict(conflicts.single, useLocal);
+      result = state.valueOrNull;
+    } else {
+      result = await resolveAllConflicts(conflicts, useLocal);
+    }
+    return result is ConflictResolution ? result.staleConflicts : const [];
+  }
+
   Future<SyncStatus> resolveAllConflicts(
     List<SyncConflict> conflicts,
     bool useLocal,
@@ -441,7 +554,7 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
       // A restored snapshot may replace the very conflict versions the user
       // was reviewing. Finish that pull first so the list can be refreshed.
       final resolved = await _hasPendingRestoredPull(account)
-          ? await _finishRestoredPull(account)
+          ? ConflictResolution(await _finishRestoredPull(account), conflicts)
           : await ref
                 .read(scheduleSyncCoordinatorProvider)
                 .resolveAllConflicts(conflicts, useLocal);
@@ -455,8 +568,13 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
     }
   });
 
-  Future<WebDavSnapshotInfo> createSnapshotBackup() =>
-      _serialize(() => _requireBackend().createSnapshotBackup());
+  Future<WebDavSnapshotInfo> createSnapshotBackup() => _serialize(() async {
+    // Rotating backups while a PUT is uncertain can evict the selected file.
+    if (await _hasPendingRestoredPull(_requireAccount())) {
+      throw const AccountSyncException('conflict');
+    }
+    return _requireBackend().createSnapshotBackup();
+  });
 
   Future<List<WebDavSnapshotInfo>> listSnapshotBackups() =>
       _serialize(() => _requireBackend().listSnapshotBackups());
@@ -470,12 +588,13 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
         }
         state = AsyncData(current!.copyWith(phase: SyncPhase.syncing));
         try {
-          await _requireBackend().restoreSnapshotBackup(fileName);
           final account = current.account!;
-          await ref.read(settingsServiceProvider).saveLocalJson(
-            _restoreKey(account.uid),
-            {'pending': true},
-          );
+          if (await _hasPendingRestoredPull(account)) {
+            throw const AccountSyncException('conflict');
+          }
+          await ref
+              .read(scheduleSyncCoordinatorProvider)
+              .restoreRemoteSnapshot(account.uid, fileName);
           final synchronized = await _finishRestoredPull(account);
           state = AsyncData(synchronized);
           if (synchronized.phase != SyncPhase.idle) {
@@ -493,6 +612,8 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
   static String _restoreKey(String uid) => 'webdav_restore_pull_$uid';
 
   Future<bool> _hasPendingRestoredPull(SyncAccount account) async {
+    final database = ref.read(appDatabaseProvider);
+    if (await database.syncRestore(account.uid) != null) return true;
     final pending = await ref
         .read(settingsServiceProvider)
         .loadLocalJson(_restoreKey(account.uid));
@@ -507,13 +628,29 @@ class AccountSyncNotifier extends AsyncNotifier<SyncStatus> {
   }
 
   Future<SyncStatus> _finishRestoredPull(SyncAccount account) async {
-    final pulled = await ref
-        .read(scheduleSyncCoordinatorProvider)
-        .pullRestoredSnapshot();
+    final database = ref.read(appDatabaseProvider);
+    final coordinator = ref.read(scheduleSyncCoordinatorProvider);
+    final settings = ref.read(settingsServiceProvider);
+    final key = _restoreKey(account.uid);
+    if ((await settings.loadLocalJson(key))['pending'] == true) {
+      final checkpoint = await database.syncRestore(account.uid);
+      if (checkpoint == null || checkpoint.preparing) {
+        if (checkpoint != null) await database.clearSyncRestore(checkpoint);
+        await coordinator.adoptLegacyRestore(account.uid);
+      }
+      await settings.saveLocalJson(key, {});
+    }
+    final before = await database.syncRestore(account.uid);
+    final pulled = await coordinator.pullRestoredSnapshot();
+    if (pulled.message == 'webdav_restore_uncertain') {
+      // Reuse the localized cloud-version review prompt on the account page.
+      return pulled.copyWith(message: 'conflict');
+    }
     if (pulled.phase == SyncPhase.idle) {
-      await ref
-          .read(settingsServiceProvider)
-          .saveLocalJson(_restoreKey(account.uid), {});
+      final remaining = await database.syncRestore(account.uid);
+      if (remaining != null && remaining.id == before?.id) {
+        await database.clearSyncRestore(remaining);
+      }
     }
     return pulled;
   }

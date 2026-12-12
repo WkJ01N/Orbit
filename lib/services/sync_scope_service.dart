@@ -1,5 +1,13 @@
 import 'package:orbit/models/sync_content.dart';
+import 'package:orbit/services/account_errors.dart';
 import 'package:orbit/services/settings_service.dart';
+
+typedef SyncContentState = ({
+  String uid,
+  SyncScopePolicy policy,
+  SyncSelection selection,
+  Set<SyncCategory> pending,
+});
 
 class SyncScopeService {
   SyncScopeService(
@@ -81,15 +89,54 @@ class SyncScopeService {
     )).enabled.difference((await _appliedSelection(accountKey)).enabled);
   }
 
-  /// Newly enabled categories can sync before a merge is confirmed.
-  Future<SyncSelection> safeSelection() => selection();
+  /// Only reconciled categories can participate in the incremental exchange.
+  Future<SyncSelection> safeSelection() async {
+    final accountKey = key;
+    final configured = await _selection(accountKey);
+    final applied = await _appliedSelection(accountKey);
+    return SyncSelection(configured.enabled.intersection(applied.enabled));
+  }
+
+  Future<SyncContentState> content() async {
+    final uid = accountUid;
+    if (uid == null) throw const AccountSyncException('invalid_account');
+    final accountKey = key;
+    final selection = await _selection(accountKey);
+    final applied = await _appliedSelection(accountKey);
+    return (
+      uid: uid,
+      policy: await _cachedPolicy(accountKey),
+      selection: selection,
+      pending: selection.enabled.difference(applied.enabled),
+    );
+  }
+
+  Future<void> _checkReview(
+    String accountKey,
+    SyncContentState? reviewed,
+  ) async {
+    if (reviewed == null) return;
+    final policy = await _cachedPolicy(accountKey);
+    final selection = await _selection(accountKey);
+    if (accountKey != 'sync_scope_${reviewed.uid}' ||
+        policy.mode != reviewed.policy.mode ||
+        policy.revision != reviewed.policy.revision ||
+        selection.enabled.length != reviewed.selection.enabled.length ||
+        !selection.enabled.containsAll(reviewed.selection.enabled)) {
+      throw const AccountSyncException('stale_sync_preview');
+    }
+  }
 
   Future<void> markApplied(SyncSelection value) =>
       settings.saveLocalJson('${key}_applied', value.toJson());
 
-  Future<void> saveSelection(SyncSelection value) {
+  Future<void> saveSelection(
+    SyncSelection value, {
+    SyncContentState? reviewed,
+  }) {
     final accountKey = key;
     return _serialize(() async {
+      await _checkReview(accountKey, reviewed);
       final policy = await _cachedPolicy(accountKey);
       if (policy.mode == SyncScopeMode.shared) {
         final saved = await _savePolicy(
@@ -106,9 +153,10 @@ class SyncScopeService {
     });
   }
 
-  Future<void> setMode(SyncScopeMode mode) {
+  Future<void> setMode(SyncScopeMode mode, {SyncContentState? reviewed}) {
     final accountKey = key;
     return _serialize(() async {
+      await _checkReview(accountKey, reviewed);
       final old = await _cachedPolicy(accountKey);
       final current = await _selection(accountKey);
       final saved = await _savePolicy(
