@@ -1,7 +1,11 @@
 package com.must.orbit.orbit
 
 import android.content.Context
+import android.util.Log
+import java.io.File
+import java.io.RandomAccessFile
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 data class OrbitReminderRecord(
@@ -17,6 +21,16 @@ data class OrbitReminderRecord(
     val restoreOnReboot: Boolean,
     val metadata: String = "{}",
 ) {
+    /** A delayed/retried DDL still identifies the originally scheduled instant. */
+    fun originalFireAtMillis(): Long {
+        val meta = JSONObject(metadata)
+        return meta.optLong("originalFireAtMillis").takeIf { it > 0 }
+            ?: listOf("originalFireAt", "fireAt").firstNotNullOfOrNull { key ->
+                // Legacy local DDL strings lack a zone. The stored epoch is authoritative.
+                runCatching { java.time.OffsetDateTime.parse(meta.optString(key)).toInstant().toEpochMilli() }.getOrNull()
+            } ?: fireAtMillis
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("alarmId", alarmId)
         put("notificationId", notificationId)
@@ -49,7 +63,28 @@ data class OrbitReminderRecord(
 }
 
 object OrbitReminderStore {
-    private const val SCHEMA_VERSION = 2
+    private const val SCHEMA_VERSION = 3
+
+    // A transaction protects individual rows, but cannot span AlarmManager IPC.
+    // Serialize whole plan changes (also across processes) without locking the
+    // ledger, player state or a SQLite writer while calling Android services.
+    private val planLock = Any()
+    internal fun <T> withPlanLock(context: Context, block: () -> T): T {
+        if (Thread.holdsLock(planLock)) return block()
+        return synchronized(planLock) {
+            RandomAccessFile(File(context.filesDir, "orbit_reminders.lock"), "rw").use { file ->
+                file.channel.lock().use { block() }
+            }
+        }
+    }
+
+    private fun decodeRecord(raw: String): OrbitReminderRecord? = try {
+        OrbitReminderRecord.fromJson(JSONObject(raw)).also { JSONObject(it.metadata) }
+    } catch (_: JSONException) {
+        // Never let a single malformed legacy row disable every other alarm.
+        Log.w("OrbitReminders", "Invalid reminder record")
+        null
+    }
 
     private val legacyMetadataKeys = listOf(
         "database_path", "catchup_label", "catchup_notice", "original_label",
@@ -60,10 +95,12 @@ object OrbitReminderStore {
     private fun open(context: Context): android.database.sqlite.SQLiteDatabase {
         val file = context.getDatabasePath("orbit_native_reminders.db")
         file.parentFile?.mkdirs()
-        val db = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null)
+        val db = android.database.sqlite.SQLiteDatabase.openDatabase(
+            file.path, null, android.database.sqlite.SQLiteDatabase.CREATE_IF_NECESSARY or
+                android.database.sqlite.SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING,
+        )
         try {
-            db.enableWriteAheadLogging()
-            db.rawQuery("PRAGMA busy_timeout = 5000", null).close()
+            db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
             if (db.version < SCHEMA_VERSION) {
                 db.beginTransaction()
                 try {
@@ -98,14 +135,16 @@ object OrbitReminderStore {
                     db.execSQL("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
                     db.execSQL("CREATE TABLE IF NOT EXISTS diagnostics(timestamp INTEGER NOT NULL, stage TEXT NOT NULL, alarm_id INTEGER, reason TEXT)")
                     db.execSQL("CREATE INDEX IF NOT EXISTS diagnostics_timestamp ON diagnostics(timestamp DESC)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS published_reminders(identity TEXT PRIMARY KEY)")
                     val migrated = db.rawQuery("SELECT value FROM metadata WHERE key='migrated'", null).use { it.moveToFirst() }
                     if (!migrated) {
                         val prefs = context.getSharedPreferences("orbit_native_reminders", Context.MODE_PRIVATE)
-                        val raw = prefs.getString("records_v1", null)
+                        val raw = prefs.all["records_v1"] as? String
                         if (raw != null) {
-                            val records = JSONArray(raw)
+                            val records = try { JSONArray(raw) } catch (_: JSONException) { JSONArray() }
                             for (i in 0 until records.length()) {
-                                val record = records.getJSONObject(i)
+                                val record = records.optJSONObject(i) ?: continue
+                                if (decodeRecord(record.toString()) == null) continue
                                 db.execSQL(
                                     "INSERT OR IGNORE INTO records(id,fire_at,record) VALUES(?,?,?)",
                                     arrayOf<Any>(record.getInt("alarmId"), record.optLong("fireAtMillis", 0L), record.toString()),
@@ -120,7 +159,7 @@ object OrbitReminderStore {
                     if (!configMigrated) {
                         val prefs = context.getSharedPreferences("orbit_native_reminders", Context.MODE_PRIVATE)
                         for (key in legacyMetadataKeys) {
-                            prefs.getString(key, null)?.let { value ->
+                            (prefs.all[key] as? String)?.let { value ->
                                 db.execSQL("INSERT OR IGNORE INTO metadata(key,value) VALUES(?,?)", arrayOf(key, value))
                             }
                         }
@@ -157,13 +196,22 @@ object OrbitReminderStore {
         } finally { db.endTransaction() }
     }
 
-    fun mutateStrong(context: Context, change: (JSONObject?) -> JSONObject?): JSONObject? = mutateJsonState(context, "strong_session", change)
+    fun mutateStrong(context: Context, change: (JSONObject?) -> JSONObject?): JSONObject? =
+        mutateJsonState(context, "strong_session") { current ->
+            current?.let { OrbitStrongReminderService.correctClock(it) }
+            change(current)?.also { OrbitStrongReminderService.correctClock(it) }
+        }
 
     fun mutateJsonState(context: Context, key: String, change: (JSONObject?) -> JSONObject?): JSONObject? = open(context).use { db ->
         db.beginTransaction()
         try {
             val current = db.rawQuery("SELECT value FROM metadata WHERE key=?", arrayOf(key)).use { c ->
-                if (c.moveToFirst()) JSONObject(c.getString(0)) else null
+                if (!c.moveToFirst()) null else try {
+                    JSONObject(c.getString(0))
+                } catch (_: JSONException) {
+                    Log.w("OrbitReminders", "Invalid reminder state")
+                    null
+                }
             }
             val before = current?.toString()
             val next = change(current)
@@ -185,8 +233,10 @@ object OrbitReminderStore {
                 "INSERT INTO diagnostics(timestamp,stage,alarm_id,reason) VALUES(?,?,?,?)",
                 arrayOf<Any?>(System.currentTimeMillis(), stage.take(64), alarmId, reason?.take(96)),
             )
+            // A future wall-clock timestamp must not evict every subsequent
+            // diagnostic when the user corrects the device clock.
             db.execSQL(
-                "DELETE FROM diagnostics WHERE rowid NOT IN (SELECT rowid FROM diagnostics ORDER BY timestamp DESC, rowid DESC LIMIT 64)",
+                "DELETE FROM diagnostics WHERE rowid NOT IN (SELECT rowid FROM diagnostics ORDER BY rowid DESC LIMIT 64)",
             )
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
@@ -196,7 +246,7 @@ object OrbitReminderStore {
         open(context).use { db ->
             buildList {
                 db.rawQuery(
-                    "SELECT timestamp,stage,alarm_id,reason FROM diagnostics ORDER BY timestamp DESC, rowid DESC LIMIT ?",
+                    "SELECT timestamp,stage,alarm_id,reason FROM diagnostics ORDER BY rowid DESC LIMIT ?",
                     arrayOf(limit.coerceIn(1, 64).toString()),
                 ).use { cursor ->
                     while (cursor.moveToNext()) {
@@ -216,7 +266,7 @@ object OrbitReminderStore {
         val result = mutableMapOf<Int,OrbitReminderRecord>()
         db.rawQuery("SELECT record FROM records", null).use { cursor ->
             while(cursor.moveToNext()) {
-                val record = OrbitReminderRecord.fromJson(JSONObject(cursor.getString(0)))
+                val record = decodeRecord(cursor.getString(0)) ?: continue
                 result[record.alarmId] = record
             }
         }
@@ -224,17 +274,18 @@ object OrbitReminderStore {
     }
     fun get(context: Context,alarmId: Int): OrbitReminderRecord? = open(context).use { db ->
         db.rawQuery("SELECT record FROM records WHERE id=?", arrayOf(alarmId.toString())).use { cursor ->
-            if(cursor.moveToFirst()) OrbitReminderRecord.fromJson(JSONObject(cursor.getString(0))) else null
+            if (cursor.moveToFirst()) decodeRecord(cursor.getString(0)) else null
         }
     }
     fun upsert(context: Context,record: OrbitReminderRecord) = open(context).use { db ->
         db.execSQL("INSERT OR REPLACE INTO records(id,fire_at,record) VALUES(?,?,?)", arrayOf<Any>(record.alarmId,record.fireAtMillis,record.toJson().toString()))
     }
-    fun upsertBatch(context: Context, records: List<OrbitReminderRecord>) {
-        if (records.isEmpty()) return
+    fun upsertBatch(context: Context, records: List<OrbitReminderRecord>, remove: Collection<Int> = emptyList()) {
+        if (records.isEmpty() && remove.isEmpty()) return
         open(context).use { db ->
             db.beginTransaction()
             try {
+                for (id in remove) db.delete("records", "id=?", arrayOf(id.toString()))
                 for (record in records) {
                     db.execSQL(
                         "INSERT OR REPLACE INTO records(id,fire_at,record) VALUES(?,?,?)",
@@ -245,6 +296,24 @@ object OrbitReminderStore {
             } finally { db.endTransaction() }
         }
     }
+    internal fun wasPublished(context: Context, identity: String): Boolean = open(context).use { db ->
+        db.rawQuery("SELECT 1 FROM published_reminders WHERE identity=?", arrayOf(identity)).use { it.moveToFirst() }
+    }
+
+    internal fun forgetPublication(context: Context, identity: String) = open(context).use { db ->
+        db.delete("published_reminders", "identity=?", arrayOf(identity))
+    }
+
+    // Bound by insertion order: the user can set the clock arbitrarily far ahead and back.
+    internal fun rememberPublished(context: Context, identity: String) = open(context).use { db ->
+        db.beginTransaction()
+        try {
+            db.execSQL("INSERT OR IGNORE INTO published_reminders(identity) VALUES(?)", arrayOf(identity))
+            db.execSQL("DELETE FROM published_reminders WHERE rowid <= (SELECT rowid FROM published_reminders ORDER BY rowid DESC LIMIT 1 OFFSET 2048)")
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     fun remove(context: Context,alarmId: Int) = open(context).use { db -> db.delete("records","id=?",arrayOf(alarmId.toString())) }
     fun removeBatch(context: Context, alarmIds: Collection<Int>) {
         if (alarmIds.isEmpty()) return
@@ -272,11 +341,11 @@ object OrbitReminderStore {
         open(context).use { db ->
             buildList {
                 db.rawQuery(
-                    "SELECT record FROM records WHERE fire_at > ? ORDER BY fire_at ASC, id ASC LIMIT ?",
-                    arrayOf(nowMillis.toString(), limit.coerceAtLeast(1).toString()),
+                    "SELECT record FROM records WHERE fire_at > ? ORDER BY fire_at ASC, id ASC",
+                    arrayOf(nowMillis.toString()),
                 ).use { cursor ->
-                    while (cursor.moveToNext()) {
-                        add(OrbitReminderRecord.fromJson(JSONObject(cursor.getString(0))))
+                    while (size < limit && cursor.moveToNext()) {
+                        decodeRecord(cursor.getString(0))?.let { add(it) }
                     }
                 }
             }
@@ -287,7 +356,7 @@ object OrbitReminderStore {
             val removed = mutableListOf<OrbitReminderRecord>()
             db.rawQuery("SELECT record FROM records",null).use { cursor ->
                 while(cursor.moveToNext()) {
-                    val record = OrbitReminderRecord.fromJson(JSONObject(cursor.getString(0)))
+                    val record = decodeRecord(cursor.getString(0)) ?: continue
                     if(predicate(record)) removed.add(record)
                 }
             }

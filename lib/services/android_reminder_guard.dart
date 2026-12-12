@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:android_intent_plus/android_intent.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/models/notification_copy.dart';
@@ -19,23 +20,26 @@ class AndroidReminderGuard {
 
   final ReminderScheduler _scheduler = ReminderScheduler.shared;
   final SettingsService _settingsService = SettingsService();
-  bool _initialized = false;
-
-  Future<void> initialize() async {
-    if (!Platform.isAndroid || _initialized) {
-      return;
+  // main() awaits the guard before runApp. A missing channel or a rejected
+  // maintenance alarm must not prevent the user from opening the app.
+  Future<void> _runGuardAction(Future<void> Function() action) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await action();
+    } on PlatformException catch (error) {
+      debugPrint('Android reminder guard unavailable: ${error.code}');
+    } on MissingPluginException {
+      debugPrint('Android reminder guard channel unavailable');
     }
-    await AndroidNativeReminderService.instance.initialize();
-    _initialized = true;
   }
 
-  Future<void> scheduleMaintenanceAlarm() async {
-    if (!Platform.isAndroid || !_initialized) {
-      return;
-    }
+  Future<void> initialize() =>
+      _runGuardAction(AndroidNativeReminderService.instance.initialize);
 
-    await AndroidNativeReminderService.instance.ensureMaintenanceAlarm();
-  }
+  // The native bridge already initializes on demand and retries failed starts.
+  Future<void> scheduleMaintenanceAlarm() => _runGuardAction(
+    AndroidNativeReminderService.instance.ensureMaintenanceAlarm,
+  );
 
   Future<void> ensureReminderPermissions() async {
     if (!Platform.isAndroid) {
@@ -57,7 +61,7 @@ class AndroidReminderGuard {
     }
 
     final status = await queryPermissionStatus();
-    if (!status.exactAlarmsEnabled) {
+    if (status.notificationsEnabled && !status.exactAlarmsEnabled) {
       try {
         final exactAlarmIntent = AndroidIntent(
           action: 'android.settings.REQUEST_SCHEDULE_EXACT_ALARM',
@@ -95,6 +99,8 @@ class AndroidReminderGuard {
         'isIgnoringBatteryOptimizations',
       );
       return result ?? false;
+    } on MissingPluginException {
+      return false;
     } on PlatformException {
       return false;
     }
@@ -115,7 +121,11 @@ class AndroidReminderGuard {
       final fallback = AndroidIntent(
         action: 'android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS',
       );
-      await fallback.launch();
+      try {
+        await fallback.launch();
+      } on Exception {
+        await openAppBatterySettings();
+      }
     }
   }
 
@@ -128,6 +138,6 @@ class AndroidReminderGuard {
       action: 'android.settings.APPLICATION_DETAILS_SETTINGS',
       data: 'package:$_androidPackageName',
     );
-    await intent.launch();
+    await _runGuardAction(intent.launch);
   }
 }

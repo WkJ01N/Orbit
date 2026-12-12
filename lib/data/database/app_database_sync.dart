@@ -463,17 +463,20 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
         final entityId = rows.isEmpty
             ? sentMutation!.entity.id
             : rows.first['entity_id'] as String;
-        await txn.insert('sync_versions', {
-          'entity_type': type,
-          'entity_id': entityId,
-          'revision': entry.value,
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        // A retried batch can acknowledge an older upload after a newer pull
+        // or push. Do not regress the base revision for subsequent edits.
+        await txn.rawInsert(
+          'INSERT OR REPLACE INTO sync_versions(entity_type,entity_id,revision) '
+          'SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM sync_versions '
+          'WHERE entity_type=? AND entity_id=? AND revision>=?)',
+          [type, entityId, entry.value, type, entityId, entry.value],
+        );
         await txn.delete(
           'sync_outbox',
           where: 'mutation_id = ?',
           whereArgs: [entry.key],
         );
-        if (sentMutation != null) {
+        if (sentMutation != null && entry.value > sentMutation.baseRevision) {
           await txn.rawUpdate(
             'UPDATE sync_outbox SET base_revision = ? '
             'WHERE entity_type = ? AND entity_id = ? AND base_revision = ?',
@@ -492,12 +495,14 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
   Future<List<SyncEntity>> localCourseSyncEntities({
     bool includeDeleted = false,
   }) async {
-    final rows = await _db.query(
-      AppDatabase._tableName,
-      where: includeDeleted ? null : 'deleted_at IS NULL',
+    // Read revisions, aliases and their payloads from one SQLite snapshot.
+    final rows = await _db.rawQuery(
+      'SELECT s.*, v.revision, a.stable_id FROM course_sessions s '
+      'LEFT JOIN sync_versions v ON v.entity_type=? AND v.entity_id=s.id '
+      'LEFT JOIN reminder_session_alias a ON a.session_id=s.id '
+      '${includeDeleted ? '' : 'WHERE s.deleted_at IS NULL'}',
+      [SyncEntityType.courseSession.name],
     );
-    final revisions = await _syncRevisionMap();
-    final aliases = await reminderSessionAliases();
     return [
       for (final row in rows)
         SyncEntity(
@@ -505,12 +510,10 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
           id: row['id'] as String,
           payload: {
             ...courseSessionSyncPayload(CourseSession.fromMap(row)),
-            if (aliases.containsKey(row['id']))
-              'statisticsSourceId': aliases[row['id']],
+            if (row['stable_id'] != null)
+              'statisticsSourceId': row['stable_id'],
           },
-          revision:
-              revisions['${SyncEntityType.courseSession.name}|${row['id']}'] ??
-              0,
+          revision: row['revision'] as int? ?? 0,
           deleted: row['deleted_at'] != null,
         ),
     ];
@@ -558,6 +561,24 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
     required bool restored,
   }) async {
     for (final entity in entities) {
+      if (!restored &&
+          entity.revision > 0 &&
+          (entity.type == SyncEntityType.courseSession ||
+              entity.type == SyncEntityType.statistic ||
+              entity.type == SyncEntityType.deadline)) {
+        // A pull can echo a just-accepted upload after another edit has
+        // replaced it in the outbox. Leave that edit for the next push and
+        // its normal conflict handling, even if the echo carries a tombstone.
+        final key = [entity.type.name, entity.id];
+        final stale = await txn.rawQuery(
+          'SELECT 1 FROM sync_outbox WHERE entity_type=? AND entity_id=? '
+          'AND base_revision>=? '
+          'UNION ALL SELECT 1 FROM sync_versions '
+          'WHERE entity_type=? AND entity_id=? AND revision>? LIMIT 1',
+          [...key, entity.revision, ...key, entity.revision],
+        );
+        if (stale.isNotEmpty) continue;
+      }
       if (entity.type == SyncEntityType.courseSession) {
         if (entity.payload['statisticsSourceId'] is String) {
           await txn.insert('reminder_session_alias', {
@@ -783,10 +804,4 @@ mixin _AppDatabaseSyncMixin on _AppDatabaseBase {
     if (count > 0) _syncChanges.add(null);
     return count;
   }
-
-  @override
-  Future<Map<String, int>> _syncRevisionMap() async => {
-    for (final row in await _db.query('sync_versions'))
-      '${row['entity_type']}|${row['entity_id']}': row['revision'] as int,
-  };
 }

@@ -11,6 +11,72 @@ import 'package:orbit/services/reminder_id_ranges.dart';
 import 'package:orbit/services/strong_reminder_resolver.dart';
 import 'package:orbit/models/custom_reminder_rule.dart';
 
+bool isPendingCourseCandidate(ReminderAlarmSpec spec, DateTime plannedAt) =>
+    spec.alarmId >= classLeadAlarmBase &&
+    spec.alarmId < checkInAlarmLimit &&
+    !spec.fireAt.isAfter(plannedAt);
+
+/// Preserve the local anchor separately from the elapsed offset. Moving to
+/// another time zone can put a DST transition between the two instants.
+Map<String, Object?> Function(ReminderAlarmSpec) reminderTimeMetadata({
+  required ReminderSettings settings,
+  required List<CourseSession> sessions,
+  required Map<String, String> sessionAliases,
+  DateTime? plannedAt,
+}) {
+  final rules = {for (final r in settings.customRules) r.id: r};
+  final byIdentity = {
+    if (rules.isNotEmpty)
+      for (final s in sessions) sessionAliases[s.id] ?? s.id: s,
+  };
+  // Normalize calendar overflow without the device's DST gap shifting the
+  // requested wall hour. The native receiver resolves it in its current zone.
+  String wallTime(DateTime day, int dayOffset, int seconds) => DateTime.utc(
+    day.year,
+    day.month,
+    day.day + dayOffset,
+    0,
+    0,
+    seconds,
+  ).toIso8601String().replaceFirst('Z', '');
+
+  return (spec) {
+    if (plannedAt != null && isPendingCourseCandidate(spec, plannedAt)) {
+      return const {'recoverIfPending': true};
+    }
+    if (spec.alarmId >= nextDaySummaryAlarmBase &&
+        spec.alarmId < nextDaySummaryAlarmLimit) {
+      return {
+        'wallTime': wallTime(
+          spec.fireAt,
+          0,
+          settings.nextDaySummaryHour * 3600 +
+              settings.nextDaySummaryMinute * 60,
+        ),
+        'elapsedSeconds': 0,
+      };
+    }
+    final rule = rules[spec.ruleId];
+    final session = byIdentity[spec.sessionId];
+    if (rule == null || session == null) return const {};
+    final basis = rule.basis;
+    return {
+      'wallTime': switch (basis) {
+        ReminderTimeBasis.start => session.startAt.toIso8601String(),
+        ReminderTimeBasis.end => session.endAt.toIso8601String(),
+        ReminderTimeBasis.date => wallTime(
+          session.date,
+          rule.dayOffset,
+          rule.secondOfDay,
+        ),
+      },
+      'elapsedSeconds':
+          (spec.sendIndex - 1) * rule.intervalSeconds +
+          (basis == ReminderTimeBasis.date ? 0 : rule.offsetSeconds),
+    };
+  };
+}
+
 /// Builds Android AlarmManager specs for class-lead and check-in reminders.
 List<ReminderAlarmSpec> buildReminderAlarmSpecs({
   required List<CourseSession> upcomingSessions,
@@ -18,6 +84,7 @@ List<ReminderAlarmSpec> buildReminderAlarmSpecs({
   required DateTime now,
   required NotificationCopy copy,
   List<CourseSession>? allSessions,
+  Duration pendingGrace = Duration.zero,
   List<PeriodTimePlan> periodPlans = const [],
   Map<String, String> sessionAliases = const {},
   Map<String, List<String>> seriesMemberships = const {},
@@ -28,6 +95,12 @@ List<ReminderAlarmSpec> buildReminderAlarmSpecs({
   final locale = copy.deadlineText.locale;
   final examLabel = V162Text(locale).exam;
   final labelSeparator = locale.languageCode == 'zh' ? '：' : ': ';
+
+  // Android can verify whether a just-due alarm is still awaiting delivery
+  // before replacing the plan. Other platforms only schedule future alarms.
+  bool eligible(DateTime at, DateTime expires) =>
+      at.isAfter(now) ||
+      (expires.isAfter(now) && now.difference(at) < pendingGrace);
 
   {
     for (final session in upcomingSessions.where(
@@ -40,7 +113,7 @@ List<ReminderAlarmSpec> buildReminderAlarmSpecs({
           ? session.examLeadMinutes
           : settings.leadMinutes;
       final reminderAt = session.startAt.subtract(Duration(minutes: lead));
-      if (!reminderAt.isAfter(now)) {
+      if (!eligible(reminderAt, session.startAt)) {
         continue;
       }
 
@@ -64,6 +137,7 @@ List<ReminderAlarmSpec> buildReminderAlarmSpecs({
           courseEndAt: session.endAt,
           payload: session.id,
           fireAt: reminderAt,
+          leadMinutes: lead,
           strong: resolveStrongReminder(
             global: settings.strong,
             type: StrongReminderType.classLead,
@@ -90,7 +164,7 @@ List<ReminderAlarmSpec> buildReminderAlarmSpecs({
     for (final session in upcomingSessions.where(
       (s) => !s.isExam && s.deletedAt == null && !s.archived,
     )) {
-      if (!session.startAt.isAfter(now)) {
+      if (!eligible(session.startAt, session.endAt)) {
         continue;
       }
 
@@ -142,10 +216,11 @@ List<ReminderAlarmSpec> buildNextDaySummaryAlarmSpecs({
   Map<String, String> sessionAliases = const {},
   Map<String, List<String>> seriesMemberships = const {},
 }) {
+  final activeSessions = allSessions
+      .where((s) => !s.archived && s.deletedAt == null)
+      .toList();
   return buildNextDaySummarySlots(
-        allSessions: allSessions
-            .where((s) => !s.archived && s.deletedAt == null)
-            .toList(),
+        allSessions: activeSessions,
         settings: settings,
         now: now,
         copy: copy,
@@ -161,7 +236,7 @@ List<ReminderAlarmSpec> buildNextDaySummaryAlarmSpecs({
           strong: resolveStrongReminder(
             global: settings.strong,
             type: StrongReminderType.summary,
-            summarySessions: allSessions
+            summarySessions: activeSessions
                 .where(
                   (s) =>
                       s.date.year == slot.targetDay.year &&

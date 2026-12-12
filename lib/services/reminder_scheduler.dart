@@ -8,6 +8,7 @@ import 'package:orbit/services/custom_reminder_planner.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:orbit/core/timezone_utils.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/schedule_import.dart';
@@ -15,7 +16,6 @@ import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/notification_copy.dart';
 import 'package:orbit/models/reminder_alarm_spec.dart';
 import 'package:orbit/models/reminder_permission_status.dart';
-import 'package:orbit/services/strong_reminder_resolver.dart';
 import 'package:orbit/models/custom_reminder_rule.dart';
 import 'package:orbit/models/reminder_schedule_report.dart';
 import 'package:orbit/models/reminder_settings.dart';
@@ -28,11 +28,16 @@ import 'package:orbit/services/windows_notification_worker.dart';
 typedef NotificationTapCallback = void Function(String? payload);
 
 class ReminderScheduler {
-  ReminderScheduler._() : _windows = WindowsNotificationWorker();
+  ReminderScheduler._()
+    : _windows = WindowsNotificationWorker(),
+      _now = DateTime.now;
 
   @visibleForTesting
-  ReminderScheduler.forTesting({WindowsNotificationWorker? windows})
-    : _windows = windows ?? WindowsNotificationWorker();
+  ReminderScheduler.forTesting({
+    WindowsNotificationWorker? windows,
+    DateTime Function()? now,
+  }) : _windows = windows ?? WindowsNotificationWorker(),
+       _now = now ?? DateTime.now;
 
   static final ReminderScheduler shared = ReminderScheduler._();
 
@@ -47,9 +52,13 @@ class ReminderScheduler {
   NotificationTapCallback? _notificationTapCallback;
   Future<void> _rescheduleChain = Future.value();
   String? _lastLiveWindowsPayload;
+  final DateTime Function() _now;
+  final _sinceReschedule = Stopwatch();
   DateTime? _lastSuccessfulRescheduleAt;
-  DateTime? _lastScheduleDay;
   Duration? _lastTimezoneOffset;
+  String? _scheduleZone;
+  bool _reloadLocalCourses = false;
+  bool? _scheduledWithExactPermission;
 
   static const _foregroundResyncDebounce = Duration(hours: 6);
   static const _channelId = 'orbit_course_reminders';
@@ -102,11 +111,24 @@ class ReminderScheduler {
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
         >();
-    if (!_permissionsRequested) {
-      await android?.requestNotificationsPermission();
-      await android?.requestExactAlarmsPermission();
+    if (!_permissionsRequested && android != null) {
       _permissionsRequested = true;
+      await _permissionCall(android.requestNotificationsPermission);
+      await _permissionCall(android.requestExactAlarmsPermission);
     }
+  }
+
+  // A device may lack the settings activity, or reject a request from the
+  // background. Still check actual permissions and plan an inexact fallback.
+  Future<bool> _permissionCall(Future<bool?> Function() call) async {
+    try {
+      return await call() ?? false;
+    } on PlatformException catch (error) {
+      debugPrint('Reminder permission request failed: ${error.code}');
+    } on MissingPluginException {
+      debugPrint('Reminder permission API unavailable');
+    }
+    return false;
   }
 
   Future<void> _prepare(NotificationCopy copy) async {
@@ -138,30 +160,58 @@ class ReminderScheduler {
   }
 
   void markRescheduleSuccess() {
-    _lastSuccessfulRescheduleAt = DateTime.now();
-    _lastScheduleDay = DateTime.now();
-    _lastTimezoneOffset = DateTime.now().timeZoneOffset;
+    if (lastScheduleReport.failed > 0 ||
+        lastScheduleReport.pending < 0 ||
+        lastScheduleReport.isBlocked) {
+      return;
+    }
+    final now = _now();
+    _lastSuccessfulRescheduleAt = now;
+    _lastTimezoneOffset = now.timeZoneOffset;
+    _sinceReschedule
+      ..reset()
+      ..start();
+  }
+
+  Future<String> _deviceZone() async {
+    try {
+      return await FlutterTimezone.getLocalTimezone();
+    } on Exception {
+      return _now().timeZoneName;
+    }
   }
 
   Future<bool> shouldResyncOnForeground() async {
     final last = _lastSuccessfulRescheduleAt;
-    final now = DateTime.now();
-    if (last == null || now.difference(last) >= _foregroundResyncDebounce) {
+    if (last == null ||
+        lastScheduleReport.failed > 0 ||
+        lastScheduleReport.pending < 0 ||
+        lastScheduleReport.isBlocked) {
       return true;
     }
-    final scheduleDay = _lastScheduleDay;
-    if (scheduleDay == null ||
-        scheduleDay.year != now.year ||
-        scheduleDay.month != now.month ||
-        scheduleDay.day != now.day ||
+    final now = _now();
+    final elapsed = now.difference(last);
+    if (elapsed.isNegative ||
+        elapsed >= _foregroundResyncDebounce ||
+        (elapsed - _sinceReschedule.elapsed).abs() >
+            const Duration(seconds: 5) ||
+        last.year != now.year ||
+        last.month != now.month ||
+        last.day != now.day ||
         _lastTimezoneOffset != now.timeZoneOffset) {
+      return true;
+    }
+    if (_scheduleZone != null && _scheduleZone != await _deviceZone()) {
       return true;
     }
     if (Platform.isAndroid) {
       final permission = await queryPermissionStatus();
-      if (!permission.notificationsEnabled) return true;
+      if (!permission.notificationsEnabled ||
+          _scheduledWithExactPermission != permission.exactAlarmsEnabled) {
+        return true;
+      }
       final pending = await _pendingCourseReminderCount();
-      return pending >= 0 && pending != lastScheduleReport.pending;
+      return pending != lastScheduleReport.pending;
     }
     return false;
   }
@@ -211,9 +261,12 @@ class ReminderScheduler {
         >();
     if (android == null) return ReminderPermissionStatus.unknown;
     return ReminderPermissionStatus(
-      notificationsEnabled: await android.areNotificationsEnabled() ?? false,
-      exactAlarmsEnabled:
-          await android.canScheduleExactNotifications() ?? false,
+      notificationsEnabled: await _permissionCall(
+        android.areNotificationsEnabled,
+      ),
+      exactAlarmsEnabled: await _permissionCall(
+        android.canScheduleExactNotifications,
+      ),
     );
   }
 
@@ -225,23 +278,27 @@ class ReminderScheduler {
     required NotificationCopy copy,
     bool requestPermissions = true,
     List<PeriodTimePlan> periodPlans = const [],
-  }) {
+  }) => _enqueueChange(
+    () => _rescheduleAllImpl(
+      upcomingSessions: upcomingSessions,
+      allSessions: allSessions,
+      deadlines: deadlines,
+      settings: settings,
+      copy: copy,
+      requestPermissions: requestPermissions,
+      periodPlans: periodPlans,
+    ),
+  );
+
+  // A cancellation must run after any in-flight replacement, even if that
+  // replacement fails. Otherwise it can be undone by a late platform reply.
+  Future<void> _enqueueChange(Future<void> Function() change) {
     _rescheduleChain = _rescheduleChain
         .catchError((Object error, StackTrace stackTrace) {
           debugPrint('Reschedule chain error: $error');
           debugPrint('$stackTrace');
         })
-        .then(
-          (_) => _rescheduleAllImpl(
-            upcomingSessions: upcomingSessions,
-            allSessions: allSessions,
-            deadlines: deadlines,
-            settings: settings,
-            copy: copy,
-            requestPermissions: requestPermissions,
-            periodPlans: periodPlans,
-          ),
-        );
+        .then((_) => change());
     return _rescheduleChain;
   }
 
@@ -254,6 +311,23 @@ class ReminderScheduler {
     required bool requestPermissions,
     required List<PeriodTimePlan> periodPlans,
   }) async {
+    // A provider can retain local DateTimes created in the previous zone for
+    // the lifetime of the app. Reload their wall times from SQLite after travel.
+    final zone = await _deviceZone();
+    if (_scheduleZone != null && _scheduleZone != zone) {
+      _reloadLocalCourses = true;
+    }
+    _scheduleZone = zone;
+    final db = database;
+    if (_reloadLocalCourses && db != null) {
+      allSessions = await db.getAllSessions();
+      final now = _now();
+      upcomingSessions = allSessions
+          .where((s) => s.endAt.isAfter(now))
+          .toList();
+    }
+    // Exceptions below must not leave an older plan eligible for the debounce.
+    _lastSuccessfulRescheduleAt = null;
     upcomingSessions = upcomingSessions
         .where((s) => !s.archived && s.deletedAt == null)
         .toList();
@@ -265,15 +339,31 @@ class ReminderScheduler {
     } else {
       await _prepare(copy);
     }
-    final retainedCatchUp = <ReminderAlarmSpec>[];
-    if (Platform.isWindows && database != null) {
-      final pending = await _windows.pendingIds();
-      for (final row in await database!.reminderSchedules()) {
-        final spec = ReminderAlarmSpec.fromJson(
-          jsonDecode(row['spec'] as String) as Map<String, dynamic>,
-        );
-        if (spec.catchUp && pending.contains(spec.notificationId)) {
-          retainedCatchUp.add(spec);
+    final pendingCatchUps = <(String, String, int, int)>{};
+    if (Platform.isWindows && db != null) {
+      final pending = (await _pendingNotificationIds()).toSet();
+      for (final row in await db.reminderSchedules()) {
+        final id = 3000000 + (row['id'] as int);
+        if (row['rule_id'] == '@builtin' || !pending.contains(id)) continue;
+        try {
+          final spec = ReminderAlarmSpec.fromJson(
+            jsonDecode(row['spec'] as String) as Map<String, dynamic>,
+          );
+          if (spec.catchUp &&
+              spec.notificationId == id &&
+              spec.originalFireAt != null &&
+              spec.sendIndex == row['send_index'] &&
+              spec.ruleId == row['rule_id'] &&
+              spec.sessionId == row['session_id']) {
+            pendingCatchUps.add((
+              spec.ruleId!,
+              spec.sessionId!,
+              spec.sendIndex,
+              spec.originalFireAt!.millisecondsSinceEpoch,
+            ));
+          }
+        } catch (error) {
+          debugPrint('Skipping invalid catch-up row $id: $error');
         }
       }
     }
@@ -292,21 +382,33 @@ class ReminderScheduler {
         );
       } on MissingPluginException {
         /* Test backends. */
+      } on PlatformException catch (error) {
+        debugPrint('Deadline session reconciliation failed: ${error.code}');
       }
     }
 
-    final now = DateTime.now();
-    final identityDb = database;
-    final sessionAliases = identityDb == null
+    final now = _now();
+    final sessionAliases = db == null
         ? <String, String>{}
-        : await identityDb.reminderSessionAliases();
-    final seriesMemberships = identityDb == null
+        : await db.reminderSessionAliases();
+    final seriesMemberships = db == null
         ? <String, List<String>>{}
-        : await identityDb.reminderSeriesMemberships();
+        : await db.reminderSeriesMemberships();
+    final timeMetadata = Platform.isAndroid
+        ? reminderTimeMetadata(
+            settings: settings,
+            sessions: allSessions,
+            sessionAliases: sessionAliases,
+            plannedAt: now,
+          )
+        : null;
     final specs = <ReminderAlarmSpec>[
       ...buildReminderAlarmSpecs(
         upcomingSessions: upcomingSessions,
         allSessions: allSessions,
+        pendingGrace: Platform.isAndroid
+            ? const Duration(minutes: 15)
+            : Duration.zero,
         periodPlans: periodPlans,
         settings: settings,
         now: now,
@@ -322,18 +424,23 @@ class ReminderScheduler {
         sessionAliases: sessionAliases,
         seriesMemberships: seriesMemberships,
       ),
-      if (identityDb != null)
+      if (db != null)
         ...buildDeadlineReminderSpecs(
           strongSettings: settings.strong,
           deadlines: deadlines,
-          notificationIds: await identityDb.reserveDeadlineNotificationIds(
-            deadlines,
-          ),
+          notificationIds: await db.reserveDeadlineNotificationIds(deadlines),
+          // Read the previous plan before pruning. Rebuild a valid missed
+          // occurrence from the latest deadline, never from stale JSON.
+          missedFireAtMillis: {
+            if (Platform.isAndroid)
+              for (final row in await db.missedDeadlineSchedules(now))
+                if (row['delivery_key'] is String && row['fire_at'] is int)
+                  row['delivery_key'] as String: row['fire_at'] as int,
+          },
           now: now,
           text: copy.deadlineText,
         ),
     ];
-    final db = database;
     if (db != null) {
       if (Platform.isWindows) {
         try {
@@ -371,6 +478,7 @@ class ReminderScheduler {
         strong: settings.strong,
         now: now,
         states: deliveryStates,
+        pendingCatchUps: pendingCatchUps,
         sessionAliases: sessionAliases,
         seriesMemberships: seriesMemberships,
         catchUpLabel: copy.catchUpLabel,
@@ -382,32 +490,21 @@ class ReminderScheduler {
         stopLabel: copy.stopLabel,
         weekdayNames: copy.weekdayNames,
       );
-      final currentIdentities = allSessions
-          .map((s) => sessionAliases[s.id] ?? s.id)
-          .toSet();
-      retainedCatchUp.removeWhere(
-        (s) => !currentIdentities.contains(s.sessionId),
-      );
       final keys = Platform.isWindows
           ? await db.storeWindowsBuiltinSchedules(specs)
           : <String>{};
-      final groups = <String>{};
-      for (final stored in await db.materializeReminderSchedules(custom)) {
-        final spec = stored;
-        final key = '${spec.ruleId}|${spec.sessionId}|${spec.sendIndex}';
-        keys.add(key);
-        final group = '${spec.ruleId}|${spec.sessionId}';
-        if (!Platform.isAndroid || groups.add(group)) specs.add(stored);
-      }
-      for (final spec in retainedCatchUp) {
-        if (settings.customRules.any((r) => r.id == spec.ruleId && r.enabled)) {
-          keys.add('${spec.ruleId}|${spec.sessionId}|${spec.sendIndex}');
+      final groups = <(String?, String?)>{};
+      for (final spec in await db.materializeReminderSchedules(
+        custom,
+        timeMetadata: timeMetadata,
+      )) {
+        keys.add(customReminderDeliveryKey(spec));
+        if (!Platform.isAndroid || groups.add((spec.ruleId, spec.sessionId))) {
+          specs.add(spec);
         }
       }
       if (Platform.isAndroid) {
-        // Keep the deadline alarms in the ledger too: the native store has no
-        // delivery receipts, so this is the only way to tell a missed alarm
-        // from one that already fired.
+        // The receiver stores a receipt against this exact DDL occurrence.
         keys.addAll(
           await db.storeDeadlineSchedules(
             specs.where((spec) => spec.deadlineId != null).toList(),
@@ -415,64 +512,6 @@ class ReminderScheduler {
         );
       }
       await db.pruneReminderSchedules(keys);
-      final acknowledgedKeys = {
-        for (final s in deliveryStates)
-          if (s['acknowledged'] == 1) '${s['rule_id']}|${s['session_id']}',
-      };
-      for (final spec in retainedCatchUp) {
-        final rule = settings.customRules
-            .where((r) => r.id == spec.ruleId && r.enabled)
-            .firstOrNull;
-        final acknowledged = acknowledgedKeys.contains(
-          '${spec.ruleId}|${spec.sessionId}',
-        );
-        if (rule != null &&
-            !acknowledged &&
-            !specs.any((s) => s.notificationId == spec.notificationId)) {
-          final updated = ReminderAlarmSpec.fromJson({
-            ...spec.toJson(),
-            'strong': resolveStrongReminder(
-              global: settings.strong,
-              type: StrongReminderType.custom,
-              rule: rule,
-              session: allSessions
-                  .where(
-                    (s) => (sessionAliases[s.id] ?? s.id) == spec.sessionId,
-                  )
-                  .firstOrNull,
-              dailySessions: allSessions,
-              periodPlans: periodPlans,
-              aliases: sessionAliases,
-              memberships: seriesMemberships,
-            ).toJson(),
-            'fireAt':
-                (spec.fireAt.isAfter(now)
-                        ? spec.fireAt
-                        : now.add(const Duration(seconds: 1)))
-                    .toIso8601String(),
-          });
-          await db.updateReminderSchedule(
-            spec.notificationId - 3000000,
-            jsonEncode(updated.toJson()),
-          );
-          specs.add(updated);
-        }
-      }
-    }
-    if (db != null && Platform.isAndroid) {
-      // Alarms that fell due while the app was closed used to be skipped for
-      // good. Replay the undelivered ones once, a few seconds from now.
-      for (final row in await db.missedDeadlineSchedules(now)) {
-        final stored = ReminderAlarmSpec.fromJson(
-          jsonDecode(row['spec'] as String) as Map<String, dynamic>,
-        );
-        specs.add(
-          ReminderAlarmSpec.fromJson({
-            ...stored.toJson(),
-            'fireAt': now.add(const Duration(seconds: 20)).toIso8601String(),
-          }),
-        );
-      }
     }
     specs.sort((a, b) => a.fireAt.compareTo(b.fireAt));
     var truncated = 0;
@@ -488,29 +527,26 @@ class ReminderScheduler {
     }
 
     var exactAlarmsEnabled = true;
+    var notificationsBlocked = false;
     if (Platform.isAndroid) {
       final permission = await queryPermissionStatus();
       exactAlarmsEnabled = permission.exactAlarmsEnabled;
-      if (!permission.notificationsEnabled) {
-        lastScheduleReport = ReminderScheduleReport(
-          expected: specs.length,
-          scheduled: 0,
-          // -1 never equals the real pending count, so a reschedule blocked by
-          // permissions is retried instead of being trusted forever.
-          pending: -1,
-          failed: specs.length,
-          truncated: truncated,
-          blockReason: ReminderScheduleBlockReason.notificationsDenied,
-        );
-        return;
-      }
+      _scheduledWithExactPermission = exactAlarmsEnabled;
+      // Keep the native plan current even while delivery is blocked. Old
+      // alarms must not fire after the user re-enables notifications.
+      notificationsBlocked =
+          !permission.notificationsEnabled && specs.isNotEmpty;
     }
 
-    // Cancel only once the new plan exists: cancelling first would leave the
-    // device with no reminders if planning or permission checks fail.
-    await cancelScheduledCourseReminders();
+    // Android replaces its records in one native transaction. Cancelling the
+    // previous batch first leaves a gap if the process dies or the channel fails.
+    if (!Platform.isAndroid || specs.isEmpty) {
+      await _cancelScheduledCourseReminders();
+    }
 
     var accepted = 0;
+    var expected = specs.length;
+    var recovered = 0;
     final queuedCustom = <int>{};
     var failed = 0;
     var usedFallback = false;
@@ -535,7 +571,6 @@ class ReminderScheduler {
         }
       }
     }
-    var handledByAndroidBatch = false;
     if (Platform.isAndroid && specs.isNotEmpty) {
       final batch = await AndroidNativeReminderService.instance.scheduleBatch(
         specs,
@@ -543,16 +578,34 @@ class ReminderScheduler {
         exactPreferred: exactAlarmsEnabled,
         allowInexactFallback: true,
         restoreOnReboot: true,
+        replaceCourseReminders: true,
+        timeMetadata: timeMetadata,
       );
-      if (batch != null) {
-        accepted = batch.scheduled;
-        failed = batch.failed;
-        usedFallback = batch.usedInexactFallback;
-        queuedCustom.addAll(batch.scheduledNotificationIds);
-        handledByAndroidBatch = true;
+      if (batch == null) {
+        // A failed channel reply does not tell us whether the native commit
+        // happened. Do not mix the two plans one alarm at a time.
+        lastScheduleReport = ReminderScheduleReport(
+          expected: specs.length,
+          scheduled: 0,
+          pending: -1,
+          failed: specs.length,
+        );
+        return;
       }
-    }
-    if (!handledByAndroidBatch) {
+      accepted = batch.scheduled;
+      failed = batch.failed;
+      usedFallback = batch.usedInexactFallback;
+      queuedCustom.addAll(batch.scheduledNotificationIds);
+      // An optional recovery candidate is ignored if its previous alarm was
+      // already delivered, cancelled or never scheduled.
+      final candidates = specs
+          .where((s) => isPendingCourseCandidate(s, now))
+          .toList();
+      expected -= (expected - accepted - failed).clamp(0, candidates.length);
+      recovered = candidates
+          .where((s) => queuedCustom.contains(s.notificationId))
+          .length;
+    } else {
       for (final spec in specs) {
         final attempt = strongBatch.contains(spec.notificationId)
             ? const _ScheduleAttempt(scheduled: true)
@@ -582,12 +635,26 @@ class ReminderScheduler {
     }
 
     if (db != null) await db.markQueuedReminders(queuedCustom);
+    if (notificationsBlocked && expected > 0) {
+      lastScheduleReport = ReminderScheduleReport(
+        expected: expected,
+        scheduled: 0,
+        pending: -1,
+        failed: expected,
+        blockReason: ReminderScheduleBlockReason.notificationsDenied,
+      );
+      return;
+    }
     final pending = await _pendingCourseReminderCount();
+    if (pending >= 0 && recovered > 0) {
+      // A recovered alarm can fire before the verification query completes.
+      expected -= (accepted - pending).clamp(0, recovered);
+    }
     final verifiedScheduled = pending >= 0 ? pending : accepted;
-    final missing = specs.length - verifiedScheduled;
+    final missing = expected - verifiedScheduled;
     final verifiedFailed = pending >= 0 && missing > failed ? missing : failed;
     lastScheduleReport = ReminderScheduleReport(
-      expected: specs.length,
+      expected: expected,
       scheduled: verifiedScheduled,
       pending: pending,
       failed: verifiedFailed,
@@ -665,8 +732,8 @@ class ReminderScheduler {
       if (Platform.isWindows && !background) {
         try {
           final key = '${spec.alarmId}:${spec.fireAt.millisecondsSinceEpoch}';
-          final until = DateTime.now().add(const Duration(seconds: 8));
-          while (DateTime.now().isBefore(until)) {
+          final timer = Stopwatch()..start();
+          while (timer.elapsed < const Duration(seconds: 8)) {
             final raw = await StrongSessionService.windows.invokeMethod<String>(
               'strongDiagnostics',
             );
@@ -826,23 +893,29 @@ class ReminderScheduler {
     String ruleId,
     String sessionId,
   ) async {
-    final rows = (await db.reminderSchedules())
-        .where(
-          (row) => row['rule_id'] == ruleId && row['session_id'] == sessionId,
-        )
-        .toList();
-    await db.acknowledgeReminder(ruleId, sessionId);
-    await ensurePluginInitialized();
-    for (final row in rows) {
-      final id = 3000000 + (row['id'] as int);
-      if (Platform.isAndroid) {
-        await AndroidNativeReminderService.instance.cancel(id);
+    // Record the acknowledgement immediately so the receiver sees it while
+    // the scheduler is still replacing alarms. Serialize only the IPC.
+    final ids = await db.acknowledgeReminderAndGetAlarmIds(ruleId, sessionId);
+    if (ids.isEmpty) return;
+    await _enqueueChange(() async {
+      await ensurePluginInitialized();
+      for (final id in ids) {
+        if (Platform.isAndroid) {
+          await AndroidNativeReminderService.instance.cancel(id);
+        }
+        await _cancelNotification(id);
       }
-      await _cancelNotification(id);
-    }
+    });
   }
 
-  Future<void> cancelScheduledCourseReminders() async {
+  Future<void> cancelScheduledCourseReminders() => _enqueueChange(() async {
+    // A maintenance restore must not rebuild explicitly cancelled custom
+    // alarms from the ledger. Keep delivery/acknowledgement history.
+    await database?.pruneReminderSchedules(const {});
+    await _cancelScheduledCourseReminders();
+  });
+
+  Future<void> _cancelScheduledCourseReminders() async {
     await ensurePluginInitialized();
     if (Platform.isWindows) {
       try {
@@ -977,10 +1050,12 @@ class ReminderScheduler {
 
   Future<int> _pendingCourseReminderCount() async {
     try {
+      if (Platform.isAndroid) {
+        return await AndroidNativeReminderService.instance
+            .pendingCourseReminderCount();
+      }
       final pending = await _pendingNotificationIds();
-      final pluginCount = pending.where(isCourseReminderNotificationId).length;
-      if (!Platform.isAndroid) return pluginCount;
-      return AndroidNativeReminderService.instance.pendingCourseReminderCount();
+      return pending.where(isCourseReminderNotificationId).length;
     } catch (error) {
       debugPrint('Failed to query pending notifications: $error');
       return -1;

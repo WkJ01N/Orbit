@@ -43,36 +43,89 @@ extension StatisticsDatabase on AppDatabase {
     String? owner,
     bool allOwners = false,
   }) async {
-    final active = owner ?? await _statisticsOwner(_db);
-    final includeAll = allOwners || (owner == null && active == 'guest');
-    final rows = await _db.query(
-      'statistics_records',
-      where: includeAll ? null : 'owner=?',
-      whereArgs: includeAll ? null : [active],
-      orderBy: includeAll ? 'owner' : null,
-    );
-    final records = _mergeStatisticRows(rows);
+    final rows = await _statisticRows(owner: owner, allOwners: allOwners);
+    final records = _mergeStatisticRows(rows, skipInvalid: true);
     return [
-      for (final entry in records.entries) {...entry.value, 'id': entry.key},
+      for (final entry in records.entries)
+        if (_readableStatistic(entry.value)) {...entry.value, 'id': entry.key},
     ];
   }
 
+  // A partial sync payload must not make OrbitStatistics cast null for an
+  // entire term. Keep the original payload in SQLite for later reconciliation.
+  bool _readableStatistic(Map<String, dynamic> value) {
+    final kind = value['kind'];
+    if (kind == 'day') return value['date'] is String;
+    if (kind != 'course' && kind != 'exam') return true;
+    if (value['semesterId'] != null && value['semesterId'] is! String) {
+      return false;
+    }
+    if (value['endAt'] != null && value['endAt'] is! String) return false;
+    if (kind == 'exam') {
+      return (value['minutes'] == null || value['minutes'] is int) &&
+          (value['semester'] == null || value['semester'] is String);
+    }
+    return value['minutes'] is int &&
+        value['courseKey'] is String &&
+        value['name'] is String &&
+        value['semester'] is String;
+  }
+
+  Map<String, dynamic>? _decodeStatistic(Object? raw) {
+    if (raw is! String) return null;
+    try {
+      final value = jsonDecode(raw);
+      return value is Map<String, dynamic> ? value : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  // Select the account, records and (for a sync snapshot) revisions together.
+  // A sign-in or a pull between separate reads must not splice two snapshots.
+  Future<List<Map<String, Object?>>> _statisticRows({
+    required String? owner,
+    required bool allOwners,
+    bool forSync = false,
+  }) {
+    const active =
+        "(SELECT value FROM sync_metadata WHERE key='active_account_uid')";
+    final filter = switch ((allOwners, owner, forSync)) {
+      (true, _, _) => '',
+      (_, String _, _) => 'WHERE r.owner=?',
+      (_, null, true) => "WHERE r.owner=COALESCE($active, 'guest')",
+      (_, null, false) => 'WHERE r.owner=COALESCE($active, r.owner)',
+    };
+    return _db.rawQuery(
+      'SELECT r.id, r.payload ${forSync ? ', v.revision' : ''} '
+      'FROM statistics_records r '
+      '${forSync ? "LEFT JOIN sync_versions v ON v.entity_type='statistic' AND v.entity_id=r.id " : ''}'
+      '$filter ORDER BY r.owner',
+      [if (!allOwners && owner != null) owner],
+    );
+  }
+
   Map<String, Map<String, dynamic>> _mergeStatisticRows(
-    Iterable<Map<String, Object?>> rows,
-  ) {
+    Iterable<Map<String, Object?>> rows, {
+    bool skipInvalid = false,
+  }) {
     final records = <String, Map<String, dynamic>>{};
     for (final row in rows) {
       final id = row['id'] as String;
-      records[id] = _mergeStatisticValues(
-        records[id],
-        Map<String, dynamic>.from(jsonDecode(row['payload'] as String) as Map),
-      );
+      final value = _decodeStatistic(row['payload']);
+      if (value == null) {
+        if (skipInvalid) continue;
+        // A destructive owner transfer must roll back, preserving the row.
+        throw const FormatException('Invalid statistics payload');
+      }
+      records[id] = _mergeStatisticValues(records[id], value);
     }
     return records;
   }
 
-  Future<bool> hasGuestStatistics() async =>
-      (await statisticsRecords(owner: 'guest')).isNotEmpty;
+  Future<bool> hasGuestStatistics() async => (await _db.rawQuery(
+    "SELECT 1 FROM statistics_records WHERE owner='guest' LIMIT 1",
+  )).isNotEmpty;
 
   Future<bool> _writeStatistic(
     DatabaseExecutor txn,
@@ -80,17 +133,21 @@ extension StatisticsDatabase on AppDatabase {
     String id,
     Map<String, dynamic> payload, {
     bool queue = true,
+    Map<String, dynamic>? previous,
   }) async {
-    final rows = await txn.query(
-      'statistics_records',
-      where: 'owner=? AND id=?',
-      whereArgs: [owner, id],
-    );
-    final old = rows.isEmpty
-        ? null
-        : Map<String, dynamic>.from(
-            jsonDecode(rows.first['payload'] as String) as Map,
-          );
+    var old = previous;
+    if (old == null) {
+      final rows = await txn.query(
+        'statistics_records',
+        columns: ['payload'],
+        where: 'owner=? AND id=?',
+        whereArgs: [owner, id],
+      );
+      if (rows.isNotEmpty) {
+        old =
+            jsonDecode(rows.first['payload'] as String) as Map<String, dynamic>;
+      }
+    }
     final next = {...payload}..remove('id');
     final comparable = {...?old}..remove('updatedAt');
     final desired = {...next}..remove('updatedAt');
@@ -99,15 +156,22 @@ extension StatisticsDatabase on AppDatabase {
         canonicalSyncPayload(comparable) == canonicalSyncPayload(desired);
     // Keep a newer merge timestamp even when its fields are unchanged. Otherwise
     // an older restoration could subsequently resurrect an excluded record.
+    final before = DateTime.tryParse('${old?['updatedAt']}');
+    final incoming = DateTime.tryParse('${next['updatedAt']}');
     if (same &&
-        (next['updatedAt'] == null ||
-            DateTime.parse(
-                  next['updatedAt'] as String,
-                ).compareTo(DateTime.parse(old['updatedAt'] as String)) <=
-                0)) {
+        (incoming == null || (before != null && !incoming.isAfter(before)))) {
       return false;
     }
-    next['updatedAt'] ??= DateTime.now().toUtc().toIso8601String();
+    if (incoming == null) {
+      // Even after the system clock moves back, a local exclusion or restore
+      // must win over a stale copy of the same record on the next merge.
+      final now = DateTime.now().toUtc();
+      next['updatedAt'] =
+          (before != null && !now.isAfter(before)
+                  ? before.toUtc().add(const Duration(microseconds: 1))
+                  : now)
+              .toIso8601String();
+    }
     await txn.insert('statistics_records', {
       'owner': owner,
       'id': id,
@@ -178,139 +242,162 @@ extension StatisticsDatabase on AppDatabase {
     DateTime? now,
     bool recordActivity = false,
   }) async {
+    final changed = await _db.transaction(
+      (txn) => _refreshStatisticsInTransaction(
+        txn,
+        now: now,
+        recordActivity: recordActivity,
+      ),
+    );
+    if (changed) _syncChanges.add(null);
+  }
+
+  Future<bool> _refreshStatisticsInTransaction(
+    Transaction txn, {
+    DateTime? now,
+    bool recordActivity = false,
+  }) async {
     final at = now ?? DateTime.now();
     var changed = false;
-    await _db.transaction((txn) async {
-      final offline = await _statisticsOwner(txn) == 'guest';
-      final owner = await _statisticsOwner(txn, includeBound: true);
-      if (!offline && owner != 'guest') {
-        changed |= await _adoptForeignStatistics(txn, owner);
-      }
-      if (recordActivity) {
-        final date = AppDatabase._dateKey(at);
-        changed |= await _writeStatistic(txn, owner, 'day|$date', {
-          'kind': 'day',
-          'date': date,
-        });
-        final profile = await txn.query(
-          'statistics_records',
-          where: 'owner=? AND id=?',
-          whereArgs: [owner, 'profile'],
-        );
-        if (profile.isEmpty) {
-          final dates =
-              (await txn.query(
-                    'statistics_records',
-                    where: 'owner=? AND id LIKE ?',
-                    whereArgs: [owner, 'day|%'],
-                  ))
-                  .map((row) => jsonDecode(row['payload'] as String) as Map)
-                  .where((row) => row['excluded'] != true)
-                  .map((row) => row['date'] as String)
-                  .toList()
-                ..sort();
-          changed |= await _writeStatistic(txn, owner, 'profile', {
-            'kind': 'profile',
-            'firstUsedDate': dates.first,
-            'firstUsedDateAutomatic': true,
-          });
-        }
-      }
-      final aliases = {
-        for (final r in await txn.query('reminder_session_alias'))
-          r['session_id']: r['stable_id'],
-      };
-      final activeSources = <String>{};
-      for (final row in await txn.query(
-        'course_sessions',
-        where: 'deleted_at IS NULL',
-      )) {
-        final s = CourseSession.fromMap(row);
-        final id = '${s.isExam ? 'exam' : 'course'}|${aliases[s.id] ?? s.id}';
-        activeSources.add(id);
-        final sourceOwner = await _claimStatistic(
-          txn,
-          id,
-          owner,
-          offline: offline,
-        );
-        final previous = await txn.query(
-          'statistics_records',
-          where: 'owner=? AND id=?',
-          whereArgs: [sourceOwner, id],
-        );
-        final old = previous.isEmpty
-            ? <String, dynamic>{}
-            : Map<String, dynamic>.from(
-                jsonDecode(previous.first['payload'] as String) as Map,
-              );
-        if (old['excluded'] == true) continue;
-        // Freeze completed lessons; editing their identity must not count them twice.
-        final semester = SemesterService().resolve(
-          name: s.semester,
-          id: s.semesterId,
-          at: s.startAt,
-        )!;
-        if (old['counted'] == true) {
-          if (old['semesterId'] == null || old['withdrawn'] == true) {
-            changed |= await _writeStatistic(txn, sourceOwner, id, {
-              ...old
-                ..remove('updatedAt')
-                ..remove('withdrawn'),
-              'semesterId': old['semesterId'] ?? semester.id,
-            });
-          }
-          continue;
-        }
-        changed |= await _writeStatistic(txn, sourceOwner, id, {
-          'kind': s.isExam ? 'exam' : 'course',
-          'semesterId': semester.id,
-          'name': s.courseName,
-          'semester': s.semester,
-          'courseKey': '${s.semester}|${s.courseCode}|${s.courseName}',
-          'minutes': s.endAt.difference(s.startAt).inMinutes.clamp(0, 1440),
-          'counted': !s.endAt.isAfter(at),
-          'startAt': s.startAt.toUtc().toIso8601String(),
-          'endAt': s.endAt.toUtc().toIso8601String(),
-        });
-      }
-      // Old clients only send course deletions. Retire their pending lesson
-      // snapshots too, so absent future lessons cannot block course completion.
-      for (final row in await txn.query(
+    final offline = await _statisticsOwner(txn) == 'guest';
+    final owner = await _statisticsOwner(txn, includeBound: true);
+    if (!offline && owner != 'guest') {
+      changed |= await _adoptForeignStatistics(txn, owner);
+    }
+    if (recordActivity) {
+      final date = AppDatabase._dateKey(at);
+      changed |= await _writeStatistic(txn, owner, 'day|$date', {
+        'kind': 'day',
+        'date': date,
+      });
+      final profile = await txn.query(
         'statistics_records',
-        where:
-            "${offline ? '' : 'owner=? AND '}(id LIKE 'course|%' OR id LIKE 'exam|%')",
-        whereArgs: offline ? null : [owner],
-      )) {
-        final value = Map<String, dynamic>.from(
-          jsonDecode(row['payload'] as String) as Map,
-        );
-        if (value['counted'] != true &&
-            !activeSources.contains(row['id']) &&
-            value['withdrawn'] != true) {
-          value.remove('updatedAt');
-          changed |= await _writeStatistic(
-            txn,
-            row['owner'] as String,
-            row['id'] as String,
-            {...value, 'withdrawn': true},
-          );
-        }
+        where: 'owner=? AND id=?',
+        whereArgs: [owner, 'profile'],
+      );
+      if (profile.isEmpty) {
+        final dates =
+            (await txn.query(
+                  'statistics_records',
+                  where: 'owner=? AND id LIKE ?',
+                  whereArgs: [owner, 'day|%'],
+                ))
+                .map((row) => _decodeStatistic(row['payload']))
+                .whereType<Map<String, dynamic>>()
+                .where((row) => row['excluded'] != true)
+                .map((row) => row['date'])
+                .whereType<String>()
+                .toList()
+              ..sort();
+        changed |= await _writeStatistic(txn, owner, 'profile', {
+          'kind': 'profile',
+          'firstUsedDate': dates.firstOrNull ?? date,
+          'firstUsedDateAutomatic': true,
+        });
       }
-      for (final row in await txn.query(
-        'deadlines',
-        where:
-            'deleted_at IS NULL AND completed_at IS NOT NULL AND counts_toward_statistics=1',
-      )) {
-        changed |= await _recordCompletedDeadlineStatistic(
+    }
+    final aliases = {
+      for (final r in await txn.query('reminder_session_alias'))
+        r['session_id']: r['stable_id'],
+    };
+    // Read source claims and snapshots once. The old per-session lookups
+    // held the SQLite writer lock for thousands of platform round trips.
+    final sources = {
+      for (final row in await txn.query('statistics_sources'))
+        row['id']: row['owner'] as String,
+    };
+    final courseRecords = await txn.query(
+      'statistics_records',
+      where:
+          "${offline ? '' : 'owner=? AND '}(id LIKE 'course|%' OR id LIKE 'exam|%')",
+      whereArgs: offline ? null : [owner],
+    );
+    final snapshots = {
+      for (final row in courseRecords)
+        (row['owner'], row['id']): row['payload'] as String,
+    };
+    final activeSources = <String>{};
+    for (final row in await txn.query(
+      'course_sessions',
+      where: 'deleted_at IS NULL',
+    )) {
+      final s = CourseSession.fromMap(row);
+      final id = '${s.isExam ? 'exam' : 'course'}|${aliases[s.id] ?? s.id}';
+      if (!activeSources.add(id)) continue;
+      final sourceOwner =
+          sources[id] ??
+          await _claimStatistic(txn, id, owner, offline: offline);
+      final raw = snapshots[(sourceOwner, id)];
+      final old = raw == null ? <String, dynamic>{} : _decodeStatistic(raw);
+      if (old == null) continue;
+      final frozen = old['counted'] == true && _readableStatistic(old);
+      if (old['excluded'] == true ||
+          (frozen && old['semesterId'] != null && old['withdrawn'] != true)) {
+        continue;
+      }
+      // Freeze completed lessons; editing their identity must not count them twice.
+      final semester = SemesterService().resolve(
+        name: s.semester,
+        id: s.semesterId,
+        at: s.startAt,
+      )!;
+      if (frozen) {
+        final repaired =
+            {...old, 'semesterId': old['semesterId'] ?? semester.id}
+              ..remove('updatedAt')
+              ..remove('withdrawn');
+        changed |= await _writeStatistic(
           txn,
-          Deadline.fromMap(row),
-          owner,
-          offline: offline,
+          sourceOwner,
+          id,
+          repaired,
+          previous: old,
+        );
+        continue;
+      }
+      changed |= await _writeStatistic(txn, sourceOwner, id, {
+        'kind': s.isExam ? 'exam' : 'course',
+        'semesterId': semester.id,
+        'name': s.courseName,
+        'semester': s.semester,
+        'courseKey': '${s.semester}|${s.courseCode}|${s.courseName}',
+        'minutes': s.endAt.difference(s.startAt).inMinutes.clamp(0, 1440),
+        'counted': old['counted'] == true || !s.endAt.isAfter(at),
+        'startAt': s.startAt.toUtc().toIso8601String(),
+        'endAt': s.endAt.toUtc().toIso8601String(),
+      }, previous: old);
+    }
+    // Old clients only send course deletions. Retire their pending lesson
+    // snapshots too, so absent future lessons cannot block course completion.
+    for (final row in courseRecords) {
+      if (activeSources.contains(row['id'])) continue;
+      final value = _decodeStatistic(row['payload']);
+      if (value == null) continue;
+      if (value['counted'] != true && value['withdrawn'] != true) {
+        value.remove('updatedAt');
+        changed |= await _writeStatistic(
+          txn,
+          row['owner'] as String,
+          row['id'] as String,
+          {...value, 'withdrawn': true},
         );
       }
-    });
-    if (changed) _syncChanges.add(null);
+    }
+    for (final row in await txn.rawQuery(
+      'SELECT d.* FROM deadlines d '
+      "LEFT JOIN statistics_sources s ON s.id='ddl|' || d.id "
+      'LEFT JOIN statistics_records r ON r.owner=s.owner AND r.id=s.id '
+      'WHERE d.deleted_at IS NULL AND d.completed_at IS NOT NULL '
+      'AND d.counts_toward_statistics=1 AND r.id IS NULL',
+    )) {
+      changed |= await _recordCompletedDeadlineStatistic(
+        txn,
+        Deadline.fromMap(row),
+        owner,
+        offline: offline,
+      );
+    }
+    return changed;
   }
 
   Future<bool> _recordCompletedDeadlineStatistic(
@@ -358,7 +445,7 @@ extension StatisticsDatabase on AppDatabase {
     for (final id in sessionIds.toSet()) {
       final rows = await txn.query(
         'course_sessions',
-        where: 'id=?',
+        where: 'id=? AND deleted_at IS NULL',
         whereArgs: [id],
       );
       if (rows.isEmpty) continue;
@@ -368,7 +455,7 @@ extension StatisticsDatabase on AppDatabase {
       await txn.update(
         'course_sessions',
         {'semester_id': semesterId, 'semester': name},
-        where: 'id=?',
+        where: 'id=? AND deleted_at IS NULL',
         whereArgs: [id],
       );
       await AppDatabase._queueCourseMutation(
@@ -429,7 +516,8 @@ extension StatisticsDatabase on AppDatabase {
         final inRange =
             at != null &&
             (start == null || !at.isBefore(start)) &&
-            (end == null || at.isBefore(end.add(const Duration(days: 1))));
+            (end == null ||
+                at.isBefore(DateTime(end.year, end.month, end.day + 1)));
         if (value['semesterId'] != id && !(sameName && inRange)) {
           continue;
         }
@@ -465,67 +553,55 @@ extension StatisticsDatabase on AppDatabase {
     DatabaseExecutor txn,
     Iterable<String> ids,
     bool excluded,
-  ) async {
+  ) => _updateCourseStatistics(txn, ids, excluded: excluded);
+
+  Future<void> _withdrawPendingStatistics(
+    DatabaseExecutor txn,
+    Iterable<String> ids,
+  ) => _updateCourseStatistics(txn, ids);
+
+  Future<void> _updateCourseStatistics(
+    DatabaseExecutor txn,
+    Iterable<String> ids, {
+    bool? excluded,
+  }) async {
+    final unique = ids.toSet().toList();
+    if (unique.isEmpty) return;
     final owner = await _statisticsOwner(txn);
     final offline = owner == 'guest';
-    for (final source in ids) {
-      final aliases = await txn.query(
-        'reminder_session_alias',
-        where: 'session_id=?',
-        whereArgs: [source],
-      );
-      final id =
-          '${source.startsWith('exam|') ? 'exam' : 'course'}|${aliases.isEmpty ? source : aliases.first['stable_id']}';
-      final rows = await txn.query(
-        'statistics_records',
-        where: offline ? 'id=?' : 'owner=? AND id=?',
-        whereArgs: [if (!offline) owner, id],
+    // Imported exams can have arbitrary IDs. Match on kind and stable alias,
+    // including tombstones when restoring from trash or purging.
+    for (var offset = 0; offset < unique.length; offset += 400) {
+      final chunk = unique.skip(offset).take(400).toList();
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await txn.rawQuery(
+        'SELECT owner, id, payload FROM statistics_records WHERE '
+        "${offline ? '' : 'owner=? AND '}id IN ("
+        "SELECT s.kind || '|' || COALESCE(a.stable_id, s.id) "
+        'FROM course_sessions s LEFT JOIN reminder_session_alias a '
+        'ON s.id=a.session_id WHERE s.id IN ($placeholders))',
+        [if (!offline) owner, ...chunk],
       );
       for (final row in rows) {
-        final value = Map<String, dynamic>.from(
-          jsonDecode(row['payload'] as String) as Map,
-        )..remove('updatedAt');
-        if (excluded) {
+        final old =
+            jsonDecode(row['payload'] as String) as Map<String, dynamic>;
+        final value = {...old}..remove('updatedAt');
+        if (excluded == null) {
+          if (old['counted'] == true) continue;
+          value['withdrawn'] = true;
+        } else if (excluded) {
           value['excluded'] = true;
         } else {
           value.remove('excluded');
           value.remove('withdrawn');
         }
-        await _writeStatistic(txn, row['owner'] as String, id, value);
-      }
-    }
-  }
-
-  Future<void> _withdrawPendingStatistics(
-    DatabaseExecutor txn,
-    Iterable<String> ids,
-  ) async {
-    final owner = await _statisticsOwner(txn);
-    final offline = owner == 'guest';
-    for (final source in ids) {
-      final alias = await txn.query(
-        'reminder_session_alias',
-        where: 'session_id=?',
-        whereArgs: [source],
-      );
-      final id =
-          '${source.startsWith('exam|') ? 'exam' : 'course'}|${alias.isEmpty ? source : alias.first['stable_id']}';
-      final rows = await txn.query(
-        'statistics_records',
-        where: offline ? 'id=?' : 'owner=? AND id=?',
-        whereArgs: [if (!offline) owner, id],
-      );
-      for (final row in rows) {
-        final value = Map<String, dynamic>.from(
-          jsonDecode(row['payload'] as String) as Map,
+        await _writeStatistic(
+          txn,
+          row['owner'] as String,
+          row['id'] as String,
+          value,
+          previous: old,
         );
-        if (value['counted'] != true) {
-          value.remove('updatedAt');
-          await _writeStatistic(txn, row['owner'] as String, id, {
-            ...value,
-            'withdrawn': true,
-          });
-        }
       }
     }
   }
@@ -600,6 +676,7 @@ extension StatisticsDatabase on AppDatabase {
       id,
       _mergeStatisticValues(old, incoming),
       queue: queue,
+      previous: old,
     );
   }
 
@@ -609,9 +686,11 @@ extension StatisticsDatabase on AppDatabase {
   ) {
     var value = incoming;
     if (old != null && old.isNotEmpty) {
-      final comparison = DateTime.parse(
-        incoming['updatedAt'] as String,
-      ).compareTo(DateTime.parse(old['updatedAt'] as String));
+      final incomingAt = DateTime.tryParse('${incoming['updatedAt']}');
+      final oldAt = DateTime.tryParse('${old['updatedAt']}');
+      final comparison = incomingAt == null
+          ? (oldAt == null ? 0 : -1)
+          : (oldAt == null ? 1 : incomingAt.compareTo(oldAt));
       value =
           comparison > 0 ||
               (comparison == 0 &&
@@ -633,10 +712,12 @@ extension StatisticsDatabase on AppDatabase {
           value = oldAutomatic ? incoming : old;
         } else if (oldAutomatic) {
           final dates = [
-            old['firstUsedDate'] as String,
-            incoming['firstUsedDate'] as String,
-          ]..sort();
-          value = {...value, 'firstUsedDate': dates.first};
+            old['firstUsedDate'],
+            incoming['firstUsedDate'],
+          ].whereType<String>().toList()..sort();
+          if (dates.isNotEmpty) {
+            value = {...value, 'firstUsedDate': dates.first};
+          }
         }
       }
     }
@@ -647,18 +728,19 @@ extension StatisticsDatabase on AppDatabase {
     String? owner,
     bool allOwners = false,
   }) async {
-    if (!allOwners) owner ??= await _statisticsOwner(_db);
-    final revisions = await _syncRevisionMap();
+    final rows = await _statisticRows(
+      owner: owner,
+      allOwners: allOwners,
+      forSync: true,
+    );
+    final revisions = {for (final row in rows) row['id']: row['revision']};
     return [
-      for (final r in await statisticsRecords(
-        owner: owner,
-        allOwners: allOwners,
-      ))
+      for (final entry in _mergeStatisticRows(rows).entries)
         SyncEntity(
           type: SyncEntityType.statistic,
-          id: r['id'] as String,
-          payload: {...r}..remove('id'),
-          revision: revisions['statistic|${r['id']}'] ?? 0,
+          id: entry.key,
+          payload: {...entry.value}..remove('id'),
+          revision: revisions[entry.key] as int? ?? 0,
         ),
     ];
   }

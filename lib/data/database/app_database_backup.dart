@@ -13,8 +13,8 @@ extension BackupDatabase on AppDatabase {
     bool deleteStatistics = false,
     Future<void> Function()? restoreSettings,
   }) async {
-    await refreshStatistics();
     await _db.transaction((txn) async {
+      await _refreshStatisticsInTransaction(txn);
       final offline = await _statisticsOwner(txn) == 'guest';
       final owner = await _statisticsOwner(txn, includeBound: true);
       if (sessions != null) {

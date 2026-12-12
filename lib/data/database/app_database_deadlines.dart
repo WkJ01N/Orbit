@@ -77,9 +77,9 @@ mixin _AppDatabaseDeadlinesMixin on _AppDatabaseBase {
         await AppDatabase._queueSyncEntity(
           txn,
           _buildDeadlineEntity(value),
-          SyncOperation.upsert,
+          value.deleted ? SyncOperation.delete : SyncOperation.upsert,
         );
-        if (value.completed && value.countsTowardStatistics) {
+        if (!value.deleted && value.completed && value.countsTowardStatistics) {
           await _self._recordCompletedDeadlineStatistic(
             txn,
             value,
@@ -156,24 +156,23 @@ mixin _AppDatabaseDeadlinesMixin on _AppDatabaseBase {
   Future<Map<String, int>> reserveDeadlineNotificationIds(
     List<Deadline> values,
   ) async {
+    if (values.isEmpty) return {};
     final result = <String, int>{};
     await _db.transaction((txn) async {
+      // INSERT OR IGNORE still advances sqlite_sequence on every replan.
+      // Read existing reservations once and allocate only new slots.
+      final existing = {
+        for (final row in await txn.query('deadline_notification_ids'))
+          (row['deadline_id'], row['lead_minutes']): row['id'] as int,
+      };
       for (final deadline in values) {
         for (final minutes in deadline.leadMinutes.toSet()) {
-          await txn.insert(
+          final key = (deadline.id, minutes);
+          final id = existing[key] ??= await txn.insert(
             'deadline_notification_ids',
             {'deadline_id': deadline.id, 'lead_minutes': minutes},
-            conflictAlgorithm: ConflictAlgorithm.ignore,
           );
-          final rows = await txn.query(
-            'deadline_notification_ids',
-            columns: ['id'],
-            where: 'deadline_id=? AND lead_minutes=?',
-            whereArgs: [deadline.id, minutes],
-            limit: 1,
-          );
-          result['${deadline.id}|$minutes'] =
-              4000000 + (rows.first['id'] as int);
+          result['${deadline.id}|$minutes'] = 4000000 + id;
         }
       }
     });
@@ -183,12 +182,19 @@ mixin _AppDatabaseDeadlinesMixin on _AppDatabaseBase {
   Future<List<SyncEntity>> localDeadlineSyncEntities({
     bool includeDeleted = false,
   }) async {
-    final revisions = await _syncRevisionMap();
+    final rows = await _db.rawQuery(
+      'SELECT d.*, v.revision FROM deadlines d '
+      'LEFT JOIN sync_versions v ON v.entity_type=? AND v.entity_id=d.id '
+      '${includeDeleted ? '' : 'WHERE d.deleted_at IS NULL '}'
+      'ORDER BY d.due_at',
+      [SyncEntityType.deadline.name],
+    );
+    final deadlines = await decodeDeadlineRows(rows);
     return [
-      for (final value in await getDeadlines(includeDeleted: includeDeleted))
+      for (var i = 0; i < deadlines.length; i++)
         _buildDeadlineEntity(
-          value,
-          revision: revisions['deadline|${value.id}'] ?? 0,
+          deadlines[i],
+          revision: rows[i]['revision'] as int? ?? 0,
         ),
     ];
   }

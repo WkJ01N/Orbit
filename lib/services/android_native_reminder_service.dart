@@ -113,10 +113,17 @@ class AndroidNativeReminderService {
   static const _legacyMigrationKey = 'native_reminder_migration_v1';
 
   bool _initialized = false;
+  Future<void>? _initializing;
   NativeNotificationTapCallback? _notificationTapCallback;
 
   Future<void> initialize() async {
     if (!Platform.isAndroid || _initialized) return;
+    return _initializing ??= _initialize().whenComplete(() {
+      _initializing = null;
+    });
+  }
+
+  Future<void> _initialize() async {
     _channel.setMethodCallHandler(_handleNativeCall);
     await _migrateLegacyAlarmManagerEntries();
     await _channel.invokeMethod<void>('initialize');
@@ -218,6 +225,8 @@ class AndroidNativeReminderService {
     required bool exactPreferred,
     required bool allowInexactFallback,
     required bool restoreOnReboot,
+    bool replaceCourseReminders = false,
+    Map<String, Object?> Function(ReminderAlarmSpec)? timeMetadata,
   }) async {
     if (!Platform.isAndroid) return null;
     if (specs.isEmpty) {
@@ -233,6 +242,8 @@ class AndroidNativeReminderService {
           exactPreferred: exactPreferred,
           allowInexactFallback: allowInexactFallback,
           restoreOnReboot: restoreOnReboot,
+          replaceCourseReminders: replaceCourseReminders,
+          timeMetadata: timeMetadata,
         ),
       );
       if (raw == null) return null;
@@ -261,6 +272,8 @@ class AndroidNativeReminderService {
     required bool exactPreferred,
     required bool allowInexactFallback,
     required bool restoreOnReboot,
+    bool replaceCourseReminders = false,
+    Map<String, Object?> Function(ReminderAlarmSpec)? timeMetadata,
   }) {
     return {
       'items': [
@@ -271,6 +284,10 @@ class AndroidNativeReminderService {
             exactPreferred: exactPreferred,
             allowInexactFallback: allowInexactFallback,
             restoreOnReboot: restoreOnReboot,
+            metadata: {
+              if (replaceCourseReminders) 'replaceCourseReminders': true,
+              ...?timeMetadata?.call(spec),
+            },
           ),
       ],
       'exactPreferred': exactPreferred,
@@ -284,6 +301,7 @@ class AndroidNativeReminderService {
     required bool exactPreferred,
     required bool allowInexactFallback,
     required bool restoreOnReboot,
+    Map<String, Object?> metadata = const {},
   }) {
     return {
       'alarmId': spec.alarmId,
@@ -298,7 +316,7 @@ class AndroidNativeReminderService {
       'exactPreferred': exactPreferred,
       'allowInexactFallback': allowInexactFallback,
       'restoreOnReboot': restoreOnReboot,
-      'metadata': jsonEncode(spec.toJson()),
+      'metadata': jsonEncode({...spec.toJson(), ...metadata}),
     };
   }
 

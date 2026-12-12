@@ -3,69 +3,73 @@ package com.must.orbit.orbit
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
+import java.util.concurrent.Executors
 import org.json.JSONObject
 
 class OrbitReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        OrbitReminderProcess.beginTask(context)
         val alarmId = intent.getIntExtra(OrbitReminderManager.alarmIdExtra, -1)
-        OrbitReminderDiagnostics.event("receive", alarmId)
+        if (alarmId < 0) return
+        runReminderTask(context, "receive") {
+            OrbitReminderStore.withPlanLock(context) { receive(context, intent, alarmId) }
+        }
+    }
+
+    private fun receive(context: Context, intent: Intent, alarmId: Int) {
+        val record = OrbitReminderStore.get(context, alarmId) ?: return
+        // A queued broadcast can outlive cancellation, ID reuse or a clock rollback.
+        val expected = intent.getLongExtra(OrbitReminderManager.fireAtExtra, -1L)
+        if (expected != -1L && expected != record.fireAtMillis) return
+        if ((expected != -1L || intent.action != null) && record.fireAtMillis > System.currentTimeMillis()) {
+            OrbitReminderManager.schedule(context, record, true, true)
+            return
+        }
+        val meta = JSONObject(record.metadata)
+        val now = System.currentTimeMillis()
+        val expired = when {
+            !meta.isNull("deadlineId") && !meta.isNull("leadMinutes") ->
+                now >= record.originalFireAtMillis() + meta.getLong("leadMinutes") * 60_000L
+            else -> now - record.fireAtMillis > 86_400_000L
+        }
+        val result = if (expired) OrbitReminderDeliveryResult.SKIPPED else try {
+            OrbitReminderLedger.deliver(context, record) {
+                OrbitReminderManager.postNotification(context, record)
+            }
+        } catch (error: Exception) {
+            OrbitReminderDiagnostics.failure(context, "delivery", alarmId, error)
+            OrbitReminderDeliveryResult.RETRY
+        }
+        if (result == OrbitReminderDeliveryResult.RETRY) {
+            OrbitReminderManager.deferDelivery(context, record)
+            return
+        }
+        OrbitReminderStore.remove(context, alarmId)
         try {
-            if (alarmId < 0) return
-            val record = OrbitReminderStore.get(context, alarmId) ?: run {
-                OrbitReminderDiagnostics.event("receive_missing_record", alarmId)
-                return
-            }
-            val result = try {
-                OrbitReminderLedger.deliver(context, record) {
-                    OrbitReminderManager.postNotification(context, record)
-                }
-            } catch (error: Exception) {
-                OrbitReminderDiagnostics.failure(context, "delivery", alarmId, error)
-                OrbitReminderDeliveryResult.RETRY
-            }
-            if (result == OrbitReminderDeliveryResult.RETRY) {
-                OrbitReminderManager.deferDelivery(context, record)
-                return
-            }
-            OrbitReminderStore.remove(context, alarmId)
-            OrbitReminderManager.armNextWindowIfNeeded(context)
-            val meta = JSONObject(record.metadata)
             val rule = meta.optString("ruleId")
             if (rule.isNotEmpty() && rule != "null") {
                 OrbitReminderLedger.replenish(context, rule, meta.getString("sessionId"))
             }
-        } catch (error: Exception) {
-            OrbitReminderDiagnostics.failure(context, "receive", alarmId, error)
         } finally {
-            OrbitReminderProcess.lifecycle.endTask()
+            OrbitReminderManager.armNextWindowIfNeeded(context)
+            OrbitReminderKeepAliveService.reconcile(context)
         }
     }
 }
 
 class OrbitReminderActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == "ack") {
+            val rule = intent.getStringExtra("rule") ?: return
+            val session = intent.getStringExtra("session") ?: return
+            runReminderTask(context, "ack") { acknowledge(context, rule, session) }
+            return
+        }
         OrbitReminderProcess.beginTask(context)
         OrbitReminderDiagnostics.event("action", reason = intent.action)
         try {
             if (intent.action == OrbitReminderKeepAliveService.disableAction) {
                 OrbitReminderKeepAliveService.setEnabled(context, false)
-            } else if (intent.action == "ack") {
-                val rule=intent.getStringExtra("rule") ?: return
-                val session=intent.getStringExtra("session") ?: return
-                val active=OrbitStrongSession.state(context)
-                val records=active?.optJSONArray("records")
-                val strong=OrbitStrongSession.isActive(active) && records!=null && (0 until records.length()).any {
-                    val meta=JSONObject(records.getJSONObject(it).optString("metadata","{}"))
-                    meta.optString("ruleId")==rule && meta.optString("sessionId")==session
-                }
-                if(strong) {
-                    OrbitStrongSession.open(context)
-                    context.startActivity(Intent(context,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                } else {
-                    OrbitReminderLedger.acknowledge(context,rule,session)
-                    OrbitStrongReminderService.acknowledge(context,rule,session)
-                }
             } else if(intent.action=="strong_dismiss") {
                 val pending=goAsync()
                 OrbitReminderProcess.lifecycle.beginTask()
@@ -94,29 +98,65 @@ class OrbitReminderActionReceiver : BroadcastReceiver() {
             OrbitReminderDiagnostics.failure(context, "action", error = error)
         } finally { OrbitReminderProcess.lifecycle.endTask() }
     }
+
+    private fun acknowledge(context: Context, rule: String, session: String) {
+        val active = OrbitStrongSession.state(context)
+        val records = active?.optJSONArray("records")
+        val strong = OrbitStrongSession.isActive(active) && records != null && (0 until records.length()).any {
+            val record = records.optJSONObject(it) ?: return@any false
+            val meta = runCatching { JSONObject(record.optString("metadata", "{}")) }.getOrNull()
+            meta?.optString("ruleId") == rule && meta.optString("sessionId") == session
+        }
+        if (strong) {
+            OrbitStrongSession.open(context)
+            context.startActivity(Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        } else {
+            OrbitReminderLedger.acknowledge(context, rule, session)
+            OrbitStrongReminderService.acknowledge(context, rule, session)
+        }
+    }
 }
 
-private fun BroadcastReceiver.restoreAsync(context: Context, stage: String) {
+// Plan operations already serialize. A burst of simultaneous alarms should
+// not spawn hundreds of threads waiting on the same process/file lock.
+private val reminderWorker = Executors.newSingleThreadExecutor()
+
+/** Keep blocking file locks, SQLite waits and AlarmManager IPC off the main looper. */
+private fun BroadcastReceiver.runReminderTask(context: Context, stage: String, action: () -> Unit) {
     OrbitReminderProcess.beginTask(context)
     val pending = goAsync()
-    try {
-        Thread {
-            try {
-                OrbitReminderDiagnostics.event(stage)
-                OrbitReminderManager.restorePersistedReminders(context)
-            } catch (error: Exception) {
-                OrbitReminderDiagnostics.failure(context, stage, error = error)
-            } finally {
-                try { pending?.finish() }
-                finally { OrbitReminderProcess.lifecycle.endTask() }
-            }
-        }.start()
-    } catch (error: Exception) {
-        try {
-            pending?.finish()
-            OrbitReminderDiagnostics.failure(context, stage, error = error)
-        } finally { OrbitReminderProcess.lifecycle.endTask() }
+    // AlarmManager only guarantees CPU time until onReceive returns.
+    val wake = if (pending == null) null else try {
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Orbit:ReminderBroadcast").apply {
+            acquire(9_000L)
+        }
+    } catch (_: RuntimeException) {
+        null
     }
+    val task = Runnable {
+        try {
+            OrbitReminderDiagnostics.event(stage)
+            action()
+        } catch (error: Exception) {
+            OrbitReminderDiagnostics.failure(context, stage, error = error)
+        } finally {
+            runCatching { if (wake?.isHeld == true) wake.release() }
+            try { pending?.finish() } finally { OrbitReminderProcess.lifecycle.endTask() }
+        }
+    }
+    // A directly invoked receiver has no asynchronous broadcast to finish.
+    if (pending == null) return task.run()
+    try {
+        reminderWorker.execute(task)
+    } catch (_: RuntimeException) {
+        task.run()
+    }
+}
+
+private fun BroadcastReceiver.restoreAsync(context: Context, stage: String) = runReminderTask(context, stage) {
+    OrbitReminderManager.restorePersistedReminders(context)
 }
 
 class OrbitReminderRestoreReceiver : BroadcastReceiver() {

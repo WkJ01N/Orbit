@@ -1,5 +1,10 @@
 part of 'app_database.dart';
 
+/// Session IDs already contain separators. Escape the rule component so a
+/// restored rule containing "|" cannot share another rule's schedule row.
+String customReminderDeliveryKey(ReminderAlarmSpec spec) =>
+    '${Uri.encodeComponent(spec.ruleId!)}|${spec.sessionId}|${spec.sendIndex}';
+
 Future<void> _createStrongSchema(Database database) async {
   await database.execute(
     'CREATE TABLE IF NOT EXISTS strong_reminder_sessions (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, state TEXT NOT NULL)',
@@ -81,14 +86,24 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<List<Map<String, dynamic>>> strongSessions() async =>
-      (await _db.query('strong_reminder_sessions', orderBy: 'expires_at DESC'))
-          .map(
-            (row) => Map<String, dynamic>.from(
-              jsonDecode(row['state'] as String) as Map,
-            ),
-          )
-          .toList();
+  Future<List<Map<String, dynamic>>> strongSessions() async {
+    final result = <Map<String, dynamic>>[];
+    for (final row in await _db.query(
+      'strong_reminder_sessions',
+      columns: ['state'],
+      orderBy: 'expires_at DESC',
+    )) {
+      final raw = row['state'];
+      if (raw is! String) continue;
+      try {
+        final state = jsonDecode(raw);
+        if (state is Map<String, dynamic>) result.add(state);
+      } on FormatException {
+        // A corrupt cached snapshot must not hide other sessions.
+      }
+    }
+    return result;
+  }
 
   Future<void> pruneStrongSessions(int before) async => _db.delete(
     'strong_reminder_sessions',
@@ -110,16 +125,16 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
     String ruleId,
     String sessionId,
     int index,
-  ) async {
-    await _db.rawInsert(
+  ) => _db.transaction((txn) async {
+    await txn.rawInsert(
       'INSERT OR IGNORE INTO reminder_delivery(rule_id,session_id) VALUES(?,?)',
       [ruleId, sessionId],
     );
-    await _db.rawUpdate(
+    await txn.rawUpdate(
       'UPDATE reminder_delivery SET catchup_index=MAX(catchup_index,?) WHERE rule_id=? AND session_id=?',
       [index, ruleId, sessionId],
     );
-  }
+  });
 
   @override
   Future<Map<String, String>> reminderSessionAliases() async => {
@@ -127,31 +142,44 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
       row['session_id'] as String: row['stable_id'] as String,
   };
 
-  Future<void> clearReminderHistory() async {
-    await _db.delete('reminder_delivery');
-    await _db.delete('reminder_schedule');
-  }
+  Future<void> clearReminderHistory() => _db.transaction((txn) async {
+    await txn.delete('reminder_delivery');
+    await txn.delete('reminder_schedule');
+  });
 
   Future<List<Map<String, Object?>>> reminderDeliveryStates() =>
       _db.query('reminder_delivery');
 
   Future<void> acknowledgeReminder(String ruleId, String sessionId) async {
-    await _db.transaction((txn) async {
-      await txn.rawInsert(
-        'INSERT OR IGNORE INTO reminder_delivery(rule_id,session_id) VALUES(?,?)',
-        [ruleId, sessionId],
-      );
-      await txn.rawUpdate(
-        'UPDATE reminder_delivery SET acknowledged=1 WHERE rule_id=? AND session_id=?',
-        [ruleId, sessionId],
-      );
-      await txn.delete(
-        'reminder_schedule',
-        where: 'rule_id=? AND session_id=?',
-        whereArgs: [ruleId, sessionId],
-      );
-    });
+    await acknowledgeReminderAndGetAlarmIds(ruleId, sessionId);
   }
+
+  /// Return exactly the custom alarm IDs removed by this acknowledgement.
+  Future<List<int>> acknowledgeReminderAndGetAlarmIds(
+    String ruleId,
+    String sessionId,
+  ) => _db.transaction((txn) async {
+    final rows = await txn.query(
+      'reminder_schedule',
+      columns: ['id'],
+      where: 'rule_id=? AND session_id=?',
+      whereArgs: [ruleId, sessionId],
+    );
+    await txn.rawInsert(
+      'INSERT OR IGNORE INTO reminder_delivery(rule_id,session_id) VALUES(?,?)',
+      [ruleId, sessionId],
+    );
+    await txn.rawUpdate(
+      'UPDATE reminder_delivery SET acknowledged=1 WHERE rule_id=? AND session_id=?',
+      [ruleId, sessionId],
+    );
+    await txn.delete(
+      'reminder_schedule',
+      where: 'rule_id=? AND session_id=?',
+      whereArgs: [ruleId, sessionId],
+    );
+    return [for (final row in rows) 3000000 + (row['id'] as int)];
+  });
 
   Future<void> markReminderProcessed(
     String ruleId,
@@ -160,6 +188,17 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
     bool catchUp = false,
   }) async {
     await _db.transaction((txn) async {
+      // Older callers identify a deadline by its stable delivery key. Bind
+      // their receipt to the occurrence currently stored in this transaction.
+      if (ruleId == '@deadline') {
+        final rows = await txn.query(
+          'reminder_schedule',
+          columns: ['session_id'],
+          where: 'delivery_key=? AND rule_id=?',
+          whereArgs: [sessionId, ruleId],
+        );
+        sessionId = rows.firstOrNull?['session_id'] as String? ?? sessionId;
+      }
       await txn.rawInsert(
         'INSERT OR IGNORE INTO reminder_delivery(rule_id,session_id) VALUES(?,?)',
         [ruleId, sessionId],
@@ -181,16 +220,17 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
     final existing = {
       for (final row in await txn.query(
         'reminder_schedule',
+        columns: ['delivery_key'],
         where: 'rule_id=?',
         whereArgs: ['@builtin'],
       ))
-        row['delivery_key'] as String: row,
+        row['delivery_key'] as String,
     };
     final keys = <String>{};
     final batch = txn.batch();
     for (final spec in specs) {
       final key = '@builtin|${spec.notificationId}';
-      keys.add(key);
+      if (!keys.add(key)) continue;
       final values = <String, Object?>{
         'delivery_key': key,
         'rule_id': '@builtin',
@@ -199,7 +239,7 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
         'fire_at': spec.fireAt.millisecondsSinceEpoch,
         'spec': jsonEncode(spec.toJson()),
       };
-      if (existing.containsKey(key)) {
+      if (existing.contains(key)) {
         batch.update(
           'reminder_schedule',
           values,
@@ -214,33 +254,39 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
     return keys;
   });
 
-  /// Mirrors deadline alarms into the ledger so a re-plan or a reboot can
-  /// tell which ones were actually delivered. Android keeps its alarms in the
-  /// native store, which has no delivery receipts of its own.
+  /// Keep a stable slot per lead time, but scope the native receipt to its
+  /// original instant. Moving a deadline creates a new occurrence even after
+  /// the previous schedule row was delivered and deleted.
   Future<Set<String>> storeDeadlineSchedules(List<ReminderAlarmSpec> specs) =>
       _db.transaction((txn) async {
         final existing = {
           for (final row in await txn.query(
             'reminder_schedule',
+            columns: ['delivery_key'],
             where: 'rule_id=?',
             whereArgs: ['@deadline'],
           ))
-            row['delivery_key'] as String: row,
+            row['delivery_key'] as String,
         };
         final keys = <String>{};
         final batch = txn.batch();
         for (final spec in specs) {
           final key = '@deadline|${spec.deadlineId}|${spec.leadMinutes}';
-          keys.add(key);
+          if (!keys.add(key)) continue;
+          final original = (spec.originalFireAt ?? spec.fireAt).toUtc();
           final values = <String, Object?>{
             'delivery_key': key,
             'rule_id': '@deadline',
-            'session_id': key,
+            'session_id': '$key|${original.millisecondsSinceEpoch}',
             'send_index': 1,
-            'fire_at': spec.fireAt.millisecondsSinceEpoch,
-            'spec': jsonEncode(spec.toJson()),
+            'fire_at': original.millisecondsSinceEpoch,
+            'spec': jsonEncode({
+              ...spec.toJson(),
+              'fireAt': spec.fireAt.toUtc().toIso8601String(),
+              'originalFireAt': original.toIso8601String(),
+            }),
           };
-          if (existing.containsKey(key)) {
+          if (existing.contains(key)) {
             batch.update(
               'reminder_schedule',
               values,
@@ -262,7 +308,8 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
   }) => _db.rawQuery(
     'SELECT s.* FROM reminder_schedule s '
     'LEFT JOIN reminder_delivery d ON s.rule_id = d.rule_id AND s.session_id = d.session_id '
-    'WHERE s.rule_id = ? AND s.fire_at < ? AND s.fire_at >= ? '
+    'WHERE s.rule_id = ? AND s.fire_at <= ? AND s.fire_at >= ? '
+    'AND COALESCE(d.acknowledged, 0) = 0 '
     'AND COALESCE(d.processed_index, 0) < s.send_index '
     'ORDER BY s.fire_at',
     [
@@ -274,32 +321,33 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
 
   Future<void> markQueuedReminders(Set<int> ids) async {
     await _db.transaction((txn) async {
-      await txn.update('reminder_schedule', {'queued': 0});
       final batch = txn.batch();
-      for (final row in await txn.query(
-        'reminder_schedule',
-        where: 'rule_id=?',
-        whereArgs: ['@builtin'],
+      // Builtins and DDLs own their notification IDs. Only custom reminders
+      // derive them from the ledger's AUTOINCREMENT primary key.
+      for (final row in await txn.rawQuery(
+        "SELECT id, queued, CASE WHEN rule_id IN ('@builtin', '@deadline') "
+        'THEN spec END AS external_spec FROM reminder_schedule',
       )) {
-        final spec = ReminderAlarmSpec.fromJson(
-          jsonDecode(row['spec'] as String) as Map<String, dynamic>,
-        );
-        if (ids.contains(spec.notificationId)) {
-          batch.update(
-            'reminder_schedule',
-            {'queued': 1},
-            where: 'id=?',
-            whereArgs: [row['id']],
-          );
+        int? notificationId;
+        if (row['external_spec'] case final String raw) {
+          try {
+            final spec = jsonDecode(raw);
+            if (spec is Map && spec['notificationId'] is int) {
+              notificationId = spec['notificationId'] as int;
+            }
+          } on FormatException {
+            // The malformed row cannot represent a queued notification.
+          }
+        } else {
+          notificationId = 3000000 + (row['id'] as int);
         }
-      }
-      for (final id in ids) {
-        if (id < 3000000) continue;
+        final queued = ids.contains(notificationId) ? 1 : 0;
+        if (row['queued'] == queued) continue;
         batch.update(
           'reminder_schedule',
-          {'queued': 1},
+          {'queued': queued},
           where: 'id=?',
-          whereArgs: [id - 3000000],
+          whereArgs: [row['id']],
         );
       }
       await batch.commit(noResult: true);
@@ -307,16 +355,38 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
   }
 
   Future<List<ReminderAlarmSpec>> materializeReminderSchedules(
-    List<ReminderAlarmSpec> specs,
-  ) => _db.transaction((txn) async {
+    List<ReminderAlarmSpec> specs, {
+    Map<String, Object?> Function(ReminderAlarmSpec)? timeMetadata,
+  }) => _db.transaction((txn) async {
+    if (specs.isEmpty) return <ReminderAlarmSpec>[];
+    // An acknowledgement or a native delivery may have won the race since
+    // planning. Never resurrect processed rows from a stale Dart snapshot.
+    final deliveries = {
+      for (final row in await txn.query(
+        'reminder_delivery',
+        where: "rule_id != '@deadline'",
+      ))
+        (row['rule_id'], row['session_id']): row,
+    };
     final rows = {
-      for (final row in await txn.query('reminder_schedule'))
+      for (final row in await txn.query(
+        'reminder_schedule',
+        columns: ['id', 'delivery_key', 'spec'],
+        where: "rule_id NOT IN ('@builtin', '@deadline')",
+      ))
         row['delivery_key'] as String: row,
     };
     final result = <ReminderAlarmSpec>[];
+    final seen = <String>{};
     final batch = txn.batch();
     for (final spec in specs) {
-      final key = '${spec.ruleId}|${spec.sessionId}|${spec.sendIndex}';
+      final delivery = deliveries[(spec.ruleId, spec.sessionId)];
+      if (delivery?['acknowledged'] == 1 ||
+          (delivery?['processed_index'] as int? ?? 0) >= spec.sendIndex) {
+        continue;
+      }
+      final key = customReminderDeliveryKey(spec);
+      if (!seen.add(key)) continue;
       final old = rows[key];
       final rowId =
           old?['id'] as int? ??
@@ -333,12 +403,26 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
         ...spec.toJson(),
         'alarmId': id,
         'notificationId': id,
+        // A local timestamp alone cannot identify the second hour of a DST
+        // fold. Native callers also persist their wall-clock scheduling rule.
+        if (timeMetadata != null) ...{
+          'fireAt': spec.fireAt.toUtc().toIso8601String(),
+          'originalFireAt': spec.originalFireAt?.toUtc().toIso8601String(),
+        },
       });
-      final json = jsonEncode(stored.toJson());
+      final json = jsonEncode({
+        ...stored.toJson(),
+        ...?timeMetadata?.call(spec),
+      });
       if (old?['spec'] != json) {
         batch.update(
           'reminder_schedule',
-          {'spec': json, 'fire_at': spec.fireAt.millisecondsSinceEpoch},
+          {
+            'rule_id': spec.ruleId,
+            'session_id': spec.sessionId,
+            'spec': json,
+            'fire_at': spec.fireAt.millisecondsSinceEpoch,
+          },
           where: 'id=?',
           whereArgs: [rowId],
         );
@@ -350,41 +434,57 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
   });
 
   Future<void> updateReminderSchedule(int id, String spec) async {
+    final value = jsonDecode(spec) as Map<String, dynamic>;
+    final instant = value['deadlineId'] == null
+        ? value['fireAt']
+        : value['originalFireAt'] ?? value['fireAt'];
     await _db.update(
       'reminder_schedule',
-      {'spec': spec},
+      {
+        'spec': spec,
+        'fire_at': DateTime.parse(instant as String).millisecondsSinceEpoch,
+      },
       where: 'id=?',
       whereArgs: [id],
     );
   }
 
-  Future<int> putReminderSchedule(Map<String, Object?> row) async {
-    await _db.insert(
-      'reminder_schedule',
-      row,
-      conflictAlgorithm: ConflictAlgorithm.ignore,
-    );
-    return (await _db.query(
+  Future<int> putReminderSchedule(Map<String, Object?> row) =>
+      _db.transaction((txn) async {
+        await txn.insert(
           'reminder_schedule',
-          columns: ['id'],
-          where: 'delivery_key=?',
-          whereArgs: [row['delivery_key']],
-        )).first['id']
-        as int;
-  }
-
-  Future<void> pruneReminderSchedules(Set<String> keys) async {
-    final rows = await reminderSchedules();
-    final batch = _db.batch();
-    for (final row in rows) {
-      if (!keys.contains(row['delivery_key'])) {
-        batch.delete(
-          'reminder_schedule',
-          where: 'id=?',
-          whereArgs: [row['id']],
+          row,
+          conflictAlgorithm: ConflictAlgorithm.ignore,
         );
-      }
-    }
-    await batch.commit(noResult: true);
-  }
+        return (await txn.query(
+              'reminder_schedule',
+              columns: ['id'],
+              where: 'delivery_key=?',
+              whereArgs: [row['delivery_key']],
+            )).first['id']
+            as int;
+      });
+
+  Future<void> pruneReminderSchedules(Set<String> keys) =>
+      _db.transaction((txn) async {
+        if (keys.isEmpty) {
+          await txn.delete('reminder_schedule');
+          return;
+        }
+        final rows = await txn.query(
+          'reminder_schedule',
+          columns: ['id', 'delivery_key'],
+        );
+        final batch = txn.batch();
+        for (final row in rows) {
+          if (!keys.contains(row['delivery_key'])) {
+            batch.delete(
+              'reminder_schedule',
+              where: 'id=?',
+              whereArgs: [row['id']],
+            );
+          }
+        }
+        await batch.commit(noResult: true);
+      });
 }

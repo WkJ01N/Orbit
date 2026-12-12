@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import org.json.JSONObject
 
 data class OrbitReminderScheduleResult(
     val scheduled: Boolean,
@@ -37,46 +38,21 @@ object OrbitReminderManager {
     private const val nextDaySummaryAlarmBase = 1_000_000
     private const val nextDaySummaryAlarmLimit = nextDaySummaryAlarmBase + 30
 
-    // Custom rules live at 3_000_000 + reminder_schedule rowid and are rebuilt from
-    // the delivery ledger after a reboot; deadlines use 4_000_000 + id and only exist
-    // in the persisted store, so they must be re-armed instead of dropped.
-    private const val customReminderAlarmBase = 3_000_000
-    private const val deadlineReminderAlarmBase = 4_000_000
+    internal const val fireAtExtra = "orbit_fire_at"
+    private const val armedIdsKey = "armed_alarm_ids"
     private const val maintenanceRequestCode = 2_100_000
     private const val maintenanceIntervalMillis = 6L * 60L * 60L * 1000L
     private const val retryRetentionMillis = 24L * 60L * 60L * 1000L
+    private const val courseGraceMillis = 15 * 60_000L
 
     private fun deliveryPending(record: OrbitReminderRecord): Boolean =
-        org.json.JSONObject(record.metadata).optBoolean("deliveryPending")
+        JSONObject(record.metadata).optBoolean("deliveryPending")
 
     fun schedule(
-        context: Context,
-        record: OrbitReminderRecord,
-        exactPreferred: Boolean,
-        allowInexactFallback: Boolean,
+        context: Context, record: OrbitReminderRecord, exactPreferred: Boolean, allowInexactFallback: Boolean,
     ): OrbitReminderScheduleResult {
-        OrbitReminderDiagnostics.event(context, "schedule", record.alarmId)
-        if (record.fireAtMillis <= System.currentTimeMillis()) {
-            OrbitReminderStore.remove(context, record.alarmId)
-            return OrbitReminderScheduleResult(scheduled = false)
-        }
-
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        OrbitReminderStore.upsert(context, record)
-        val result = armAlarm(
-            context = context,
-            alarmManager = alarmManager,
-            record = record,
-            exactPreferred = exactPreferred,
-            allowInexactFallback = allowInexactFallback,
-            emitDiagnostics = true,
-        )
-        if (!result.scheduled) {
-            OrbitReminderStore.remove(context, record.alarmId)
-            return result
-        }
-        OrbitReminderKeepAliveService.reconcile(context)
-        return result
+        val result = scheduleBatch(context, listOf(record), exactPreferred, allowInexactFallback)
+        return OrbitReminderScheduleResult(result.scheduled == 1, result.usedInexactFallback)
     }
 
     fun scheduleBatch(
@@ -84,88 +60,124 @@ object OrbitReminderManager {
         records: List<OrbitReminderRecord>,
         exactPreferred: Boolean,
         allowInexactFallback: Boolean,
-    ): OrbitBatchScheduleResult {
+    ): OrbitBatchScheduleResult = OrbitReminderStore.withPlanLock(context) {
         val now = System.currentTimeMillis()
-        val (validRaw, expired) = records.partition { it.fireAtMillis > now }
-        var failed = expired.size
-        if (expired.isNotEmpty()) {
-            OrbitReminderStore.removeBatch(context, expired.map { it.alarmId })
-        }
-        if (validRaw.isEmpty()) {
-            OrbitReminderStore.updateMetadata(context, mapOf(deferredAlarmsMetadataKey to null))
-            OrbitReminderKeepAliveService.reconcile(context)
-            return OrbitBatchScheduleResult(
-                scheduled = 0,
-                armed = 0,
-                failed = failed,
-                usedInexactFallback = false,
-                scheduledNotificationIds = emptyList(),
-            )
-        }
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         if (!allowInexactFallback && (!exactPreferred || !canScheduleExact(alarmManager))) {
             OrbitReminderDiagnostics.event(context, "schedule_batch_rejected", reason = "exact_unavailable")
             OrbitReminderStore.updateMetadata(context, mapOf("schedule_failure" to "schedule_batch:exact_unavailable"))
-            return OrbitBatchScheduleResult(
-                scheduled = 0,
-                armed = 0,
-                failed = records.size,
-                usedInexactFallback = false,
-                scheduledNotificationIds = emptyList(),
-            )
+            return@withPlanLock OrbitBatchScheduleResult(0, 0, records.size, false, emptyList())
         }
-        val valid = validRaw.sortedWith(compareBy({ it.fireAtMillis }, { it.alarmId }))
-        OrbitReminderStore.upsertBatch(context, valid)
-
-        val toArm = valid.take(maxArmedSystemAlarms)
-        val deferred = valid.drop(maxArmedSystemAlarms)
-        var armed = 0
-        var usedFallback = false
-        val failedIds = mutableListOf<Int>()
-        val scheduledIds = ArrayList<Int>(valid.size)
-
-        for (record in toArm) {
-            val attempt = armAlarm(
-                context = context,
-                alarmManager = alarmManager,
-                record = record,
-                exactPreferred = exactPreferred,
-                allowInexactFallback = allowInexactFallback,
-                emitDiagnostics = false,
-            )
-            if (attempt.scheduled) {
-                armed++
-                usedFallback = usedFallback || attempt.usedInexactFallback
-                scheduledIds.add(record.notificationId)
-            } else {
-                failed++
-                failedIds.add(record.alarmId)
-            }
+        // Persist no replacement command in a record. A retry or ledger refill
+        // belongs to a single occurrence and must not replace unrelated alarms.
+        val previous by lazy { OrbitReminderStore.load(context).values }
+        val pendingCourses by lazy {
+            previous.filter { it.alarmId in classLeadAlarmBase until checkInAlarmLimit }
+                .mapTo(mutableSetOf()) { it.payload to JSONObject(it.metadata).optString("fireAt") }
         }
-        for (record in deferred) {
-            scheduledIds.add(record.notificationId)
+        var ignored = 0
+        var replace = false
+        val valid = linkedMapOf<Int, OrbitReminderRecord>()
+        for (input in records) {
+            val meta = JSONObject(input.metadata)
+            val fullPlan = meta.remove("replaceCourseReminders") == true
+            replace = replace || fullPlan
+            val recovery = meta.remove("recoverIfPending") == true
+            if (recovery) {
+                val identity = input.payload to meta.optString("fireAt")
+                if (identity !in pendingCourses || now - input.fireAtMillis > courseGraceMillis) {
+                    ignored++
+                    continue
+                }
+            } else if (input.fireAtMillis <= now && (!fullPlan || now - input.fireAtMillis > 60_000L)) continue
+            val record = if (fullPlan || recovery) input.copy(
+                fireAtMillis = if (input.fireAtMillis <= now) now + 1000L else input.fireAtMillis,
+                metadata = meta.toString(),
+            ) else input
+            valid[record.alarmId] = record
         }
-        if (failedIds.isNotEmpty()) {
-            OrbitReminderStore.removeBatch(context, failedIds)
+        val remove = if (replace) {
+            previous.filter { isCourseReminder(it) && it.alarmId !in valid }
+                .map { it.alarmId }
+        } else emptyList()
+        OrbitReminderStore.upsertBatch(context, valid.values.toList(), remove)
+        // An upgrade can have registered alarms but no persisted window yet.
+        if (remove.isNotEmpty() && OrbitReminderStore.metadata(context)[armedIdsKey] == null) {
+            remove.forEach { cancelAlarmOnly(context, it) }
         }
-        OrbitReminderStore.updateMetadata(
-            context,
-            mapOf(deferredAlarmsMetadataKey to if (deferred.isNotEmpty()) "1" else null),
-        )
-        OrbitReminderDiagnostics.event(
-            context,
-            "schedule_batch",
-            reason = "stored=${scheduledIds.size},armed=$armed,failed=$failed",
-        )
+        val result = armWindow(context, valid.keys, exactPreferred, allowInexactFallback)
+        if (!allowInexactFallback) {
+            // Exact-only diagnostics must never return as ordinary inexact retries.
+            OrbitReminderStore.removeBatch(context, valid.keys - result.armed)
+        }
+        val scheduled = valid.values.filter {
+            it.alarmId !in result.failed && (allowInexactFallback || it.alarmId in result.armed)
+        }.map { it.notificationId }
+        val failed = records.size - ignored - scheduled.size
+        val armed = result.armed.count { it in valid }
+        OrbitReminderDiagnostics.event(context, "schedule_batch",
+            reason = "stored=${scheduled.size},armed=$armed,failed=$failed")
         ensureMaintenanceAlarm(context)
         OrbitReminderKeepAliveService.reconcile(context)
-        return OrbitBatchScheduleResult(
-            scheduled = scheduledIds.size,
-            armed = armed,
-            failed = failed,
-            usedInexactFallback = usedFallback,
-            scheduledNotificationIds = scheduledIds,
-        )
+        OrbitBatchScheduleResult(scheduled.size, armed, failed, result.usedFallback, scheduled)
+    }
+
+    private class WindowResult(
+        val armed: MutableSet<Int> = mutableSetOf(),
+        val failed: MutableSet<Int> = mutableSetOf(),
+        var usedFallback: Boolean = false,
+    )
+
+    /** One global cap across full plans, incremental additions, retries and repeat sequences. */
+    private fun armWindow(
+        context: Context,
+        changed: Set<Int> = emptySet(),
+        exactPreferred: Boolean = true,
+        allowInexactFallback: Boolean = true,
+        restore: List<OrbitReminderRecord>? = null,
+    ): WindowResult {
+        val now = System.currentTimeMillis()
+        val state = OrbitReminderStore.metadata(context)
+        val previous = state[armedIdsKey]?.split(',')?.mapNotNull(String::toIntOrNull)?.toSet()
+        // Include just-due rows. A deferred 301st alarm can share a timestamp
+        // with the entire first window, and inexact alarms can be late in Doze.
+        val ordered = restore?.sortedWith(compareBy({ it.fireAtMillis }, { it.alarmId }))
+            ?: OrbitReminderStore.loadEarliestFuture(context, now - retryRetentionMillis, maxArmedSystemAlarms + 1)
+        val window = ordered.take(maxArmedSystemAlarms)
+        val ids = window.mapTo(mutableSetOf()) { it.alarmId }
+        // Evict before registering: some OEMs reject all new registrations at the cap.
+        val oldIds = previous ?: OrbitReminderStore.load(context).keys
+        (oldIds - ids).forEach { cancelAlarmOnly(context, it) }
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val result = WindowResult()
+        for (record in window) {
+            val id = record.alarmId
+            if (restore == null && id !in changed && previous?.contains(id) == true) {
+                result.armed.add(id)
+                continue
+            }
+            val attempt = try {
+                armAlarm(context, alarmManager, record, id !in changed || exactPreferred,
+                    id !in changed || allowInexactFallback)
+            } catch (error: RuntimeException) {
+                OrbitReminderDiagnostics.failure(context, "arm_alarm", id, error)
+                OrbitReminderScheduleResult(false)
+            }
+            if (attempt.scheduled) {
+                result.armed.add(id)
+                result.usedFallback = result.usedFallback || attempt.usedInexactFallback
+            } else {
+                cancelAlarmOnly(context, id)
+                result.failed.add(id)
+            }
+        }
+        // An OS rejection is not a delivery. Retain the record for maintenance.
+        val deferred = ordered.size > maxArmedSystemAlarms || result.failed.isNotEmpty()
+        OrbitReminderStore.updateMetadata(context, mapOf(
+            deferredAlarmsMetadataKey to if (deferred) "1" else null,
+            armedIdsKey to result.armed.joinToString(","),
+        ))
+        return result
     }
 
     private fun armAlarm(
@@ -174,13 +186,12 @@ object OrbitReminderManager {
         record: OrbitReminderRecord,
         exactPreferred: Boolean,
         allowInexactFallback: Boolean,
-        emitDiagnostics: Boolean,
     ): OrbitReminderScheduleResult {
-        cancelAlarmOnly(context, record.alarmId)
         val operation = reminderPendingIntent(
             context,
             record.alarmId,
             PendingIntent.FLAG_UPDATE_CURRENT,
+            record.fireAtMillis,
         ) ?: return OrbitReminderScheduleResult(scheduled = false)
 
         if (exactPreferred && canScheduleExact(alarmManager)) {
@@ -190,9 +201,6 @@ object OrbitReminderManager {
                     AlarmManager.AlarmClockInfo(record.fireAtMillis, showIntent),
                     operation,
                 )
-                if (emitDiagnostics) {
-                    OrbitReminderDiagnostics.event(context, "schedule_exact", record.alarmId)
-                }
                 return OrbitReminderScheduleResult(scheduled = true)
             } catch (error: SecurityException) {
                 OrbitReminderDiagnostics.event(context, "schedule_exact_rejected", record.alarmId, error.javaClass.simpleName)
@@ -204,10 +212,6 @@ object OrbitReminderManager {
         }
 
         if (!allowInexactFallback) {
-            if (emitDiagnostics) {
-                OrbitReminderDiagnostics.event(context, "schedule_rejected", record.alarmId, "exact_unavailable")
-                OrbitReminderStore.updateMetadata(context, mapOf("schedule_failure" to "schedule:exact_unavailable"))
-            }
             return OrbitReminderScheduleResult(scheduled = false)
         }
 
@@ -217,9 +221,6 @@ object OrbitReminderManager {
                 record.fireAtMillis,
                 operation,
             )
-            if (emitDiagnostics) {
-                OrbitReminderDiagnostics.event(context, "schedule_inexact", record.alarmId)
-            }
             OrbitReminderScheduleResult(
                 scheduled = true,
                 usedInexactFallback = true,
@@ -230,20 +231,23 @@ object OrbitReminderManager {
         }
     }
 
-    fun cancel(context: Context, alarmId: Int) {
+    fun cancel(context: Context, alarmId: Int) = OrbitReminderStore.withPlanLock(context) {
         OrbitReminderDiagnostics.event(context, "cancel", alarmId)
-        cancelAlarmOnly(context, alarmId)
         OrbitReminderStore.remove(context, alarmId)
+        cancelAlarmOnly(context, alarmId)
+        armNextWindowIfNeeded(context)
         OrbitReminderKeepAliveService.reconcile(context)
     }
 
-    fun cancelCourseReminders(context: Context) {
-        OrbitReminderDiagnostics.event(context, "cancel_course_reminders")
-        val records = OrbitReminderStore.removeWhere(context, ::isCourseReminder)
-        records.forEach { cancelAlarmOnly(context, it.alarmId) }
-        OrbitReminderStore.updateMetadata(context, mapOf(deferredAlarmsMetadataKey to null))
-        OrbitReminderKeepAliveService.reconcile(context)
-    }
+    fun cancelCourseReminders(context: Context) = cancelMatching(context, ::isCourseReminder)
+
+    internal fun cancelMatching(context: Context, matches: (OrbitReminderRecord) -> Boolean) =
+        OrbitReminderStore.withPlanLock(context) {
+            val records = OrbitReminderStore.removeWhere(context, matches)
+            records.forEach { cancelAlarmOnly(context, it.alarmId) }
+            armNextWindowIfNeeded(context)
+            OrbitReminderKeepAliveService.reconcile(context)
+        }
 
     fun pendingCourseReminderCount(context: Context): Int {
         pruneExpired(context)
@@ -264,15 +268,7 @@ object OrbitReminderManager {
     }
 
     fun buildNotification(context: Context, record: OrbitReminderRecord, terminal: Boolean = false): Notification? {
-        if(!notificationsAllowed(context))return null
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return null
-        }
-
+        if (!notificationsAllowed(context)) return null
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -293,7 +289,7 @@ object OrbitReminderManager {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
-        val meta = org.json.JSONObject(record.metadata)
+        val meta = JSONObject(record.metadata)
         val strong = meta.optJSONObject("strong")?.optBoolean("enabled") == true
         val deadline = strong && OrbitDeadlineStrongSession.isDeadline(record)
         // Even a tap before the service has persisted its first state must not
@@ -339,34 +335,54 @@ object OrbitReminderManager {
     }
 
     fun postNotification(context: Context, record: OrbitReminderRecord): Boolean {
-        if (OrbitDeadlineStrongSession.isDeadline(record)) {
-            val session = OrbitDeadlineStrongSession.start(context,record)
-            if (!OrbitDeadlineStrongSession.active(session)) return true
-        }
-        val notification = buildNotification(context, record) ?: run {
+        val notification = try {
+            buildNotification(context, record)
+        } catch (error: RuntimeException) {
+            OrbitReminderDiagnostics.failure(context, "build_notification", record.alarmId, error)
+            return false
+        } ?: run {
             OrbitReminderDiagnostics.event(context, "post_blocked", record.alarmId, "notifications_disabled")
             return false
         }
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(record.notificationId, notification)
+        val meta = JSONObject(record.metadata)
+        val strong = meta.optJSONObject("strong")?.optBoolean("enabled") == true
+        val deadline = strong && OrbitDeadlineStrongSession.isDeadline(record)
+        if (meta.optBoolean("fallback") && OrbitDeadlineStrongSession.isDeadline(record) &&
+            OrbitDeadlineStrongSession.resolved(context, record)) return true
+        if (deadline) {
+            val session = OrbitDeadlineStrongSession.start(context, record)
+            if (!OrbitDeadlineStrongSession.active(session)) {
+                return session.optString("phase") != "unconfirmed" || postNormalFallback(context, record)
+            }
+        }
+        try {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(record.notificationId, notification)
+        } catch (error: RuntimeException) {
+            OrbitReminderDiagnostics.failure(context, "post", record.alarmId, error)
+            if (deadline) OrbitDeadlineStrongSession.degrade(context, record)
+            return false
+        }
         OrbitReminderDiagnostics.event(context, "post", record.alarmId)
-        if (org.json.JSONObject(record.metadata).optJSONObject("strong")?.optBoolean("enabled") == true)
-            return OrbitStrongReminderService.start(context, record)
-        return true
+        return !strong || OrbitStrongReminderService.start(context, record)
     }
-    fun notificationsAllowed(context: Context): Boolean {
-        if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return false
-        val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if(!manager.areNotificationsEnabled())return false
-        return Build.VERSION.SDK_INT<26 || manager.getNotificationChannel(channelId)?.importance!=NotificationManager.IMPORTANCE_NONE
+
+    fun notificationsAllowed(context: Context): Boolean = try {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+            manager.areNotificationsEnabled() &&
+            (Build.VERSION.SDK_INT < 26 || manager.getNotificationChannel(channelId)?.importance != NotificationManager.IMPORTANCE_NONE)
+    } catch (_: RuntimeException) {
+        false
     }
+
     fun postNormalFallback(context: Context,record: OrbitReminderRecord): Boolean {
         OrbitReminderDiagnostics.event(context, "strong_fallback", record.alarmId)
         return postNotification(context, fallbackRecord(record))
     }
 
     private fun fallbackRecord(record: OrbitReminderRecord): OrbitReminderRecord {
-        val meta = org.json.JSONObject(record.metadata)
+        val meta = JSONObject(record.metadata)
         meta.optJSONObject("strong")?.put("enabled",false)
         meta.put("fallback",true)
         return record.copy(metadata = meta.toString())
@@ -382,127 +398,134 @@ object OrbitReminderManager {
         deferDelivery(context, fallbackRecord(record))
     }
 
-    /** Persist before retrying; permission denial waits for maintenance/foreground recovery. */
-    internal fun deferDelivery(context: Context, record: OrbitReminderRecord) {
+    /** Keep retry deadlines bounded after a wall-clock correction. */
+    internal fun deferDelivery(context: Context, record: OrbitReminderRecord) = OrbitReminderStore.withPlanLock(context) {
         val now = System.currentTimeMillis()
-        val meta = org.json.JSONObject(record.metadata)
-        val since = meta.optLong("deliveryPendingSince", now)
+        val current = OrbitReminderStore.get(context, record.alarmId)
+        // A delayed foreground-service failure must not replace a newer course
+        // that has since been assigned the same sequential alarm ID.
+        if (current != null && (current.fireAtMillis != record.fireAtMillis || current.payload != record.payload)) {
+            return@withPlanLock
+        }
+        val meta = JSONObject(record.metadata)
+        val since = minOf(now, meta.optLong("deliveryPendingSince", now))
         if (now - since > retryRetentionMillis) {
             OrbitReminderStore.remove(context, record.alarmId)
             OrbitReminderDiagnostics.event(context, "retry_expired", record.alarmId)
-            return
+            return@withPlanLock
         }
         val attempt = meta.optInt("deliveryAttempt", 0).coerceIn(0, 4)
         meta.put("deliveryPending", true).put("deliveryPendingSince", since)
             .put("deliveryAttempt", attempt + 1)
-        val retry = record.copy(fireAtMillis = now + (60_000L shl attempt), metadata = meta.toString())
+        if (!meta.isNull("deadlineId")) meta.put("originalFireAtMillis", record.originalFireAtMillis())
+        val allowed = notificationsAllowed(context)
+        val delay = if (allowed) 60_000L shl attempt else maintenanceIntervalMillis
+        val retry = record.copy(fireAtMillis = now + delay, metadata = meta.toString())
         OrbitReminderStore.upsert(context, retry)
-        if (notificationsAllowed(context)) {
-            if (!schedule(context, retry, true, true).scheduled) OrbitReminderStore.upsert(context, retry)
+        if (allowed) {
+            armWindow(context, setOf(record.alarmId))
+        } else {
+            cancelAlarmOnly(context, record.alarmId)
+            armNextWindowIfNeeded(context)
         }
         OrbitReminderDiagnostics.event(context, "delivery_deferred", record.alarmId)
     }
 
-    fun restorePersistedReminders(context: Context) {
+    fun restorePersistedReminders(context: Context) = OrbitReminderStore.withPlanLock(context) {
         val now = System.currentTimeMillis()
-        val records = OrbitReminderStore.load(context).values.toList()
-        val toRemove = mutableListOf<Int>()
-        val toUpsert = mutableListOf<OrbitReminderRecord>()
-        val candidates = mutableListOf<OrbitReminderRecord>()
-        val allowDeliveryRetry = notificationsAllowed(context)
-
-        records.forEach { record ->
+        val records = OrbitReminderStore.load(context)
+        val custom = try {
+            OrbitReminderLedger.nextCustomRecords(context, now)
+        } catch (error: Exception) {
+            // The Flutter DB may be migrating or locked. Preserve its native copies.
+            OrbitReminderDiagnostics.failure(context, "restore_ledger", error = error)
+            null
+        }
+        val allowed = notificationsAllowed(context)
+        val restored = linkedMapOf<Int, OrbitReminderRecord>()
+        custom?.associateByTo(restored) { it.alarmId }
+        val missedDeadlines = mutableMapOf<String, OrbitReminderRecord>()
+        val imminent = mutableSetOf<String>()
+        for (record in records.values) {
+            if (!record.restoreOnReboot) continue
             try {
-                when {
-                    !record.restoreOnReboot -> toRemove.add(record.alarmId)
-                    deliveryPending(record) -> {
-                        val since = org.json.JSONObject(record.metadata).optLong("deliveryPendingSince", now)
-                        if (now - since > retryRetentionMillis) {
-                            toRemove.add(record.alarmId)
-                        } else if (allowDeliveryRetry) {
-                            val retry = record.copy(fireAtMillis = maxOf(now + 1000L, record.fireAtMillis))
-                            toUpsert.add(retry)
-                            candidates.add(retry)
-                        }
+                val meta = JSONObject(record.metadata)
+                val deadline = !meta.isNull("deadlineId")
+                val pending = meta.optBoolean("deliveryPending")
+                if (!meta.isNull("ruleId") && custom != null && !meta.optBoolean("fallback")) {
+                    if (!pending || record.alarmId !in restored) continue
+                }
+                if (pending) {
+                    val original = when {
+                        deadline -> record.originalFireAtMillis()
+                        !meta.isNull("fireAt") -> meta.originalReminderTime()
+                        else -> null
                     }
-                    record.alarmId >= customReminderAlarmBase &&
-                        record.alarmId < deadlineReminderAlarmBase ->
-                        toRemove.add(record.alarmId)
-                    record.fireAtMillis <= now -> toRemove.add(record.alarmId)
-                    else -> {
-                        val rebased = rebaseRecord(record)
-                        if (rebased.fireAtMillis <= now) {
-                            toRemove.add(record.alarmId)
-                        } else {
-                            if (rebased.fireAtMillis != record.fireAtMillis) toUpsert.add(rebased)
-                            candidates.add(rebased)
-                        }
+                    if (deadline && original != null && now >= original + meta.optLong("leadMinutes") * 60_000L) continue
+                    if (original != null && original > now && !meta.optBoolean("fallback")) {
+                        // The clock moved behind the original event. Avoid a premature retry.
+                        meta.remove("deliveryPending")
+                        meta.remove("deliveryPendingSince")
+                        meta.remove("deliveryAttempt")
+                        restored[record.alarmId] = record.copy(fireAtMillis = original, metadata = meta.toString())
+                        continue
                     }
+                    val since = minOf(now, meta.optLong("deliveryPendingSince", now))
+                    if (now - since > retryRetentionMillis) {
+                        restored.remove(record.alarmId)
+                        continue
+                    }
+                    meta.put("deliveryPendingSince", since)
+                    val next = if (allowed) now + 1000L else now + maintenanceIntervalMillis
+                    restored[record.alarmId] = record.copy(fireAtMillis = next, metadata = meta.toString())
+                    continue
+                }
+                // Rebase BEFORE checking expiry. A westward timezone change can
+                // move an apparently past local class back into the future.
+                val at = when {
+                    deadline -> record.originalFireAtMillis()
+                    !meta.isNull("fireAt") -> meta.originalReminderTime()
+                    else -> record.fireAtMillis
+                }
+                if (at > now) {
+                    if (deadline && at <= now + 1000L) imminent.add(meta.getString("deadlineId"))
+                    restored[record.alarmId] = record.copy(fireAtMillis = at)
+                } else if (deadline) {
+                    val key = meta.getString("deadlineId")
+                    val due = at + meta.optLong("leadMinutes") * 60_000L
+                    if (now + 1000L >= due || now - at > retryRetentionMillis) continue
+                    val previous = missedDeadlines[key]
+                    if (previous == null || previous.originalFireAtMillis() < at) {
+                        meta.put("catchUp", true).put("originalFireAtMillis", at)
+                        missedDeadlines[key] = record.copy(fireAtMillis = now + 1000L, metadata = meta.toString())
+                    }
+                } else if (now - at <= courseGraceMillis &&
+                    (meta.isNull("courseEndAt") || reminderInstant(meta.getString("courseEndAt")) > now)) {
+                    restored[record.alarmId] = record.copy(fireAtMillis = now + 1000L)
                 }
             } catch (error: Exception) {
                 OrbitReminderDiagnostics.failure(context, "restore_record", record.alarmId, error)
             }
         }
-        toRemove.forEach { cancelAlarmOnly(context, it) }
-        OrbitReminderStore.removeBatch(context, toRemove)
-        OrbitReminderStore.upsertBatch(context, toUpsert)
-
-        val ordered = candidates.sortedWith(compareBy({ it.fireAtMillis }, { it.alarmId }))
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        ordered.take(maxArmedSystemAlarms).forEach { record ->
-            try {
-                armAlarm(
-                    context = context,
-                    alarmManager = alarmManager,
-                    record = record,
-                    exactPreferred = true,
-                    allowInexactFallback = true,
-                    emitDiagnostics = false,
-                )
-            } catch (error: Exception) {
-                OrbitReminderDiagnostics.failure(context, "restore_record", record.alarmId, error)
-            }
-        }
-        ordered.drop(maxArmedSystemAlarms).forEach { cancelAlarmOnly(context, it.alarmId) }
-        OrbitReminderStore.updateMetadata(
-            context,
-            mapOf(deferredAlarmsMetadataKey to if (ordered.size > maxArmedSystemAlarms) "1" else null),
-        )
+        for ((id, record) in missedDeadlines) if (id !in imminent) restored[record.alarmId] = record
+        OrbitReminderStore.upsertBatch(context, restored.values.filter { it != records[it.alarmId] }, records.keys - restored.keys)
+        armWindow(context, restore = restored.values.filter { allowed || !deliveryPending(it) })
         ensureMaintenanceAlarm(context)
-        OrbitReminderLedger.replenish(context)
         OrbitReminderKeepAliveService.reconcile(context)
     }
 
-    fun armNextWindowIfNeeded(context: Context) {
-        if (OrbitReminderStore.metadata(context)[deferredAlarmsMetadataKey] != "1") return
-        val now = System.currentTimeMillis()
-        val window = OrbitReminderStore.loadEarliestFuture(context, now, maxArmedSystemAlarms)
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        for (record in window) {
-            if (!hasPendingAlarm(context, record.alarmId)) {
-                armAlarm(
-                    context = context,
-                    alarmManager = alarmManager,
-                    record = record,
-                    exactPreferred = true,
-                    allowInexactFallback = true,
-                    emitDiagnostics = false,
-                )
-            }
-        }
-        if (OrbitReminderStore.countFutureReminders(context, now) <= maxArmedSystemAlarms) {
-            OrbitReminderStore.updateMetadata(context, mapOf(deferredAlarmsMetadataKey to null))
-        }
-    }
-    private fun rebaseRecord(record: OrbitReminderRecord): OrbitReminderRecord {
-        val time=org.json.JSONObject(record.metadata).optString("fireAt")
-        if(time.isEmpty())return record
-        val millis=try {java.time.OffsetDateTime.parse(time).toInstant().toEpochMilli()}
-            catch(_: Exception){java.time.LocalDateTime.parse(time).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()}
-        return record.copy(fireAtMillis=millis)
+    fun armNextWindowIfNeeded(context: Context) = OrbitReminderStore.withPlanLock(context) {
+        if (OrbitReminderStore.metadata(context)[deferredAlarmsMetadataKey] == "1") armWindow(context)
+        Unit
     }
 
-    fun ensureMaintenanceAlarm(context: Context) {
+    fun ensureMaintenanceAlarm(context: Context) = try {
+        registerMaintenanceAlarm(context)
+    } catch (error: RuntimeException) {
+        OrbitReminderDiagnostics.failure(context, "maintenance_alarm", error = error)
+    }
+
+    private fun registerMaintenanceAlarm(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, OrbitReminderMaintenanceReceiver::class.java).apply {
             action = "${context.packageName}.REMINDER_MAINTENANCE"
@@ -521,26 +544,34 @@ object OrbitReminderManager {
         )
     }
 
-    private fun canScheduleExact(alarmManager: AlarmManager): Boolean =
+    private fun canScheduleExact(alarmManager: AlarmManager): Boolean = try {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+    } catch (_: RuntimeException) {
+        false
+    }
 
-    private fun cancelAlarmOnly(context: Context, alarmId: Int) {
+    private fun cancelAlarmOnly(context: Context, alarmId: Int) = try {
         val pendingIntent = reminderPendingIntent(context, alarmId, PendingIntent.FLAG_NO_CREATE)
         if (pendingIntent != null) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             alarmManager.cancel(pendingIntent)
             pendingIntent.cancel()
         }
+        Unit
+    } catch (error: RuntimeException) {
+        OrbitReminderDiagnostics.failure(context, "cancel_alarm", alarmId, error)
     }
 
     private fun reminderPendingIntent(
         context: Context,
         alarmId: Int,
         behaviorFlag: Int,
+        fireAt: Long? = null,
     ): PendingIntent? {
         val intent = Intent(context, OrbitReminderReceiver::class.java).apply {
             action = "${context.packageName}.REMINDER.$alarmId"
             putExtra(alarmIdExtra, alarmId)
+            if (fireAt != null) putExtra(fireAtExtra, fireAt)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -572,7 +603,8 @@ object OrbitReminderManager {
 
     private fun pruneExpired(context: Context) {
         val now = System.currentTimeMillis()
-        OrbitReminderStore.removeWhere(context) { it.fireAtMillis <= now && !deliveryPending(it) }
+        // Querying status must not delete a due alarm before its broadcast arrives.
+        OrbitReminderStore.removeWhere(context) { it.fireAtMillis < now - retryRetentionMillis && !deliveryPending(it) }
     }
 
     private fun isCourseReminder(record: OrbitReminderRecord): Boolean =

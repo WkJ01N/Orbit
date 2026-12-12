@@ -56,7 +56,7 @@ Map<String, String> reminderValues(
   'course': session.courseName,
   'room': session.room,
   'date': reminderTimestamp(session.date).split(' ').first,
-  'weekday': weekdayNames[session.weekday - 1],
+  'weekday': _weekdayName(session, weekdayNames),
   'startTime': reminderTimestamp(session.startAt).split(' ').last,
   'endTime': reminderTimestamp(session.endAt).split(' ').last,
   'teachers': session.teachers.join(', '),
@@ -65,6 +65,13 @@ Map<String, String> reminderValues(
   'sendCount': '${rule.sendCount}',
   'scheduledTime': reminderTimestamp(at),
 };
+
+String _weekdayName(CourseSession session, List<String> names) {
+  final day = session.weekday >= 1 && session.weekday <= 7
+      ? session.weekday
+      : session.date.weekday;
+  return day <= names.length ? names[day - 1] : '$day';
+}
 
 bool matchesCustomReminder(
   CustomReminderRule rule,
@@ -95,6 +102,7 @@ List<ReminderAlarmSpec> planCustomReminders({
   required DateTime now,
   List<PeriodTimePlan> periodPlans = const [],
   List<Map<String, Object?>> states = const [],
+  Set<(String, String, int, int)> pendingCatchUps = const {},
   Map<String, String> sessionAliases = const {},
   Map<String, List<String>> seriesMemberships = const {},
   String catchUpLabel = 'Catch-up',
@@ -116,7 +124,7 @@ List<ReminderAlarmSpec> planCustomReminders({
   ],
 }) {
   final ledger = {
-    for (final row in states) '${row['rule_id']}|${row['session_id']}': row,
+    for (final row in states) (row['rule_id'], row['session_id']): row,
   };
   final result = <ReminderAlarmSpec>[];
   for (final rule in rules.where((r) => r.enabled)) {
@@ -132,22 +140,50 @@ List<ReminderAlarmSpec> planCustomReminders({
           ),
     )) {
       final sessionId = sessionAliases[session.id] ?? session.id;
-      final state = ledger['${rule.id}|$sessionId'];
+      final state = ledger[(rule.id, sessionId)];
       if (state?['acknowledged'] == 1) continue;
       final processed = state?['processed_index'] as int? ?? 0;
       final caughtUp = state?['catchup_index'] as int? ?? 0;
+      // Windows reserves queued catch-ups before receiving a delivery receipt.
+      // Rolling the clock back must not recreate those sends as future alarms.
+      var nextIndex = (processed > caughtUp ? processed : caughtUp) + 1;
       final first = rule.firstFireAt(session);
+      // A still-pending Windows catch-up is cancelled by the replacement.
+      // Rebuild it only for the same missed occurrence, using today's rule,
+      // course data and receipts. A newer missed or live send can supersede it.
+      if (caughtUp > processed &&
+          caughtUp <= rule.sendCount &&
+          pendingCatchUps.isNotEmpty) {
+        final at = first.add(
+          Duration(seconds: (caughtUp - 1) * rule.intervalSeconds),
+        );
+        if (!at.isAfter(now) &&
+            pendingCatchUps.contains((
+              rule.id,
+              sessionId,
+              caughtUp,
+              at.millisecondsSinceEpoch,
+            ))) {
+          nextIndex = caughtUp;
+        }
+      }
+      if (nextIndex > rule.sendCount) continue;
+      final catchUpAt = now.add(const Duration(seconds: 1));
       int? lastMissed;
-      for (var i = processed + 1; i <= rule.sendCount; i++) {
+      for (var i = nextIndex; i <= rule.sendCount; i++) {
         final at = first.add(Duration(seconds: (i - 1) * rule.intervalSeconds));
         if (at.isBefore(rule.activeFrom)) continue;
-        if (i > caughtUp &&
-            !at.isAfter(now) &&
-            now.difference(at) <= const Duration(hours: 24)) {
+        if (at.isAfter(now)) {
+          // Prefer a live send when it will arrive before or alongside the
+          // catch-up. Otherwise the older index can play after the newer one.
+          if (!at.isAfter(catchUpAt)) lastMissed = null;
+          break;
+        }
+        if (now.difference(at) <= const Duration(hours: 24)) {
           lastMissed = i;
         }
       }
-      for (var i = processed + 1; i <= rule.sendCount; i++) {
+      for (var i = nextIndex; i <= rule.sendCount; i++) {
         final at = first.add(Duration(seconds: (i - 1) * rule.intervalSeconds));
         if (at.isBefore(rule.activeFrom) ||
             (!at.isAfter(now) && i != lastMissed)) {
@@ -184,7 +220,7 @@ List<ReminderAlarmSpec> planCustomReminders({
               'identity': sessionId,
               'index': i,
             }),
-            fireAt: missed ? now.add(const Duration(seconds: 1)) : at,
+            fireAt: missed ? catchUpAt : at,
             originalFireAt: at,
             catchUp: missed,
             courseName: session.courseName,

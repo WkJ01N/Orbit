@@ -26,7 +26,6 @@ abstract class _AppDatabaseBase {
 
   AppDatabase get _self => this as AppDatabase;
 
-  Future<Map<String, int>> _syncRevisionMap();
   Future<Map<String, String>> reminderSessionAliases();
   Future<List<Map<String, Object?>>> reminderSchedules();
 }
@@ -241,15 +240,7 @@ class AppDatabase extends _AppDatabaseBase
           where: 'id=?',
           whereArgs: [id],
         );
-        await _queueSyncEntity(
-          txn,
-          SyncEntity(
-            type: SyncEntityType.courseSession,
-            id: next.id,
-            payload: courseSessionSyncPayload(next),
-          ),
-          SyncOperation.upsert,
-        );
+        await _queueCourseMutation(txn, next, SyncOperation.upsert);
         count++;
       }
       for (final id in deadlineIds.toSet()) {
@@ -391,8 +382,8 @@ class AppDatabase extends _AppDatabaseBase
   }
 
   Future<void> updateSession(CourseSession session) async {
-    await refreshStatistics();
     await _db.transaction((txn) async {
+      await _refreshStatisticsInTransaction(txn);
       await txn.insert(
         _tableName,
         session.toMap(),
@@ -407,8 +398,8 @@ class AppDatabase extends _AppDatabaseBase
           session.semester,
         );
       }
+      await _refreshStatisticsInTransaction(txn);
     });
-    await refreshStatistics();
     _syncChanges.add(null);
   }
 
@@ -421,44 +412,36 @@ class AppDatabase extends _AppDatabaseBase
     Map<String, String> identityChanges = const {},
     bool deleteStatistics = false,
   }) async {
-    await refreshStatistics();
     await _db.transaction((txn) async {
-      if (deleteStatistics) {
-        await _setCourseStatisticsExcluded(
-          txn,
-          deleteIds.where(
-            (id) =>
-                !identityChanges.containsKey(id) &&
-                !upsert.any((s) => s.id == id),
-          ),
-          true,
-        );
-      }
-      await _withdrawPendingStatistics(
-        txn,
-        deleteIds.where(
-          (id) =>
-              !identityChanges.containsKey(id) &&
-              !upsert.any((s) => s.id == id),
-        ),
+      await _refreshStatisticsInTransaction(txn);
+      final upsertById = {for (final s in upsert) s.id: s};
+      final unique = deleteIds.toSet().toList();
+      final removed = unique.where(
+        (id) => !identityChanges.containsKey(id) && !upsertById.containsKey(id),
       );
+      if (deleteStatistics) {
+        await _setCourseStatisticsExcluded(txn, removed, true);
+      }
+      await _withdrawPendingStatistics(txn, removed);
       for (final change in identityChanges.entries) {
-        final updated = upsert.where((s) => s.id == change.value).firstOrNull;
+        final updated = upsertById[change.value];
         if (updated != null) {
           await _rememberReminderIdentity(txn, change.key, updated);
         }
       }
-      if (deleteIds.isNotEmpty) {
-        final placeholders = List.filled(deleteIds.length, '?').join(',');
+      final deletedAt = DateTime.now().toIso8601String();
+      for (var offset = 0; offset < unique.length; offset += 400) {
+        final chunk = unique.skip(offset).take(400).toList();
+        final placeholders = List.filled(chunk.length, '?').join(',');
         final deleted = await txn.rawQuery(
           'SELECT * FROM $_tableName WHERE id IN ($placeholders) '
           'AND deleted_at IS NULL',
-          deleteIds,
+          chunk,
         );
         await txn.rawUpdate(
           'UPDATE $_tableName SET deleted_at = ? '
           'WHERE id IN ($placeholders) AND deleted_at IS NULL',
-          [DateTime.now().toIso8601String(), ...deleteIds],
+          [deletedAt, ...chunk],
         );
         for (final row in deleted) {
           await _queueCourseMutation(
@@ -492,8 +475,8 @@ class AppDatabase extends _AppDatabaseBase
     String oldId,
     CourseSession session,
   ) async {
-    await refreshStatistics();
     await _db.transaction((txn) async {
+      await _refreshStatisticsInTransaction(txn);
       final oldRows = await txn.query(
         _tableName,
         where: 'id = ?',
@@ -514,8 +497,8 @@ class AppDatabase extends _AppDatabaseBase
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       await _queueCourseMutation(txn, session, SyncOperation.upsert);
+      await _refreshStatisticsInTransaction(txn);
     });
-    await refreshStatistics();
     _syncChanges.add(null);
   }
 
@@ -668,8 +651,8 @@ class AppDatabase extends _AppDatabaseBase
     List<CourseSession> sessions, {
     bool deleteStatistics = false,
   }) async {
-    await refreshStatistics();
     await _db.transaction((txn) async {
+      await _refreshStatisticsInTransaction(txn);
       final existing = await txn.query(_tableName, where: 'deleted_at IS NULL');
       final retained = sessions.map((session) => session.id).toSet();
       final removed = existing
@@ -698,8 +681,8 @@ class AppDatabase extends _AppDatabaseBase
         );
         await _queueCourseMutation(txn, session, SyncOperation.upsert);
       }
+      await _refreshStatisticsInTransaction(txn);
     });
-    await refreshStatistics();
     _syncChanges.add(null);
   }
 
@@ -764,8 +747,19 @@ class AppDatabase extends _AppDatabaseBase
 
   Future<int> purgeAllDeleted({bool deleteStatistics = false}) async {
     final count = await _db.transaction((txn) async {
-      final rows = await txn.query(_tableName, where: 'deleted_at IS NOT NULL');
       if (deleteStatistics) {
+        // Moving a lesson leaves its old ID in trash. A surviving alias
+        // (including an archived lesson) still owns the same statistics.
+        final rows = await txn.rawQuery('''
+          WITH sources AS (
+            SELECT s.id, s.deleted_at,
+                   s.kind || '|' || COALESCE(a.stable_id, s.id) AS source_id
+            FROM course_sessions s
+            LEFT JOIN reminder_session_alias a ON a.session_id=s.id
+          )
+          SELECT id FROM sources WHERE deleted_at IS NOT NULL
+          AND source_id NOT IN (SELECT source_id FROM sources WHERE deleted_at IS NULL)
+        ''');
         await _setCourseStatisticsExcluded(
           txn,
           rows.map((r) => r['id'] as String),
@@ -784,8 +778,8 @@ class AppDatabase extends _AppDatabaseBase
   }) async {
     final unique = ids.toSet().toList();
     if (unique.isEmpty) return 0;
-    await refreshStatistics();
     final count = await _db.transaction((txn) async {
+      await _refreshStatisticsInTransaction(txn);
       var total = 0;
       final deletedAt = DateTime.now().toIso8601String();
       for (var offset = 0; offset < unique.length; offset += 400) {
@@ -836,8 +830,8 @@ class AppDatabase extends _AppDatabaseBase
     List<Object?> whereArgs, {
     bool deleteStatistics = false,
   }) async {
-    await refreshStatistics();
     final count = await _db.transaction((txn) async {
+      await _refreshStatisticsInTransaction(txn);
       final rows = await txn.query(
         _tableName,
         where: where,

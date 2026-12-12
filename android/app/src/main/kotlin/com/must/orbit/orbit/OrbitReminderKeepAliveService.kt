@@ -14,16 +14,29 @@ class OrbitReminderKeepAliveService : Service() {
     override fun onCreate() {
         super.onCreate()
         OrbitReminderDiagnostics.attach(this)
-        startForeground(notificationId, notification())
-        OrbitReminderDiagnostics.event(this, "guard_started")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!isEnabled(this) || !hasFutureReminders(this)) {
-            stopSelf()
+        try {
+            // The service runs in :guard. A rejection here cannot be caught by
+            // the process which requested the start. Promote before DB reads.
+            val labels = labelKeys.associateWith { intent?.getStringExtra(it) }
+            startForeground(notificationId, notification(labels))
+            val config = OrbitReminderStore.metadata(this)
+            if (shouldRun(this, config)) {
+                if (labelKeys.any { labels[it] != config[it] }) {
+                    startForeground(notificationId, notification(config))
+                }
+                OrbitReminderDiagnostics.event(this, "guard_started")
+                return START_STICKY
+            }
+        } catch (error: Exception) {
+            stopSelfResult(startId)
+            OrbitReminderDiagnostics.failure(this, "guard_foreground", error = error)
             return START_NOT_STICKY
         }
-        return START_STICKY
+        stopSelfResult(startId)
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -33,8 +46,7 @@ class OrbitReminderKeepAliveService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun notification(): Notification {
-        val config = OrbitReminderStore.metadata(this)
+    private fun notification(config: Map<String, String?>): Notification {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
@@ -95,6 +107,7 @@ class OrbitReminderKeepAliveService : Service() {
         const val disableAction = "com.must.orbit.orbit.DISABLE_REMINDER_GUARD"
         private const val channelId = "orbit_reminder_guard"
         private const val notificationId = 2_200_001
+        private val labelKeys = listOf("guard_channel", "guard_title", "guard_body", "guard_disable")
 
         fun isEnabled(context: Context): Boolean =
             OrbitReminderStore.metadata(context)["enhanced_reminder_mode"] == "true"
@@ -119,15 +132,17 @@ class OrbitReminderKeepAliveService : Service() {
         }
 
         fun reconcile(context: Context) {
-            val shouldRun = isEnabled(context) && hasFutureReminders(context)
-            val intent = Intent(context, OrbitReminderKeepAliveService::class.java)
             try {
-                if (shouldRun) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val config = OrbitReminderStore.metadata(context)
+                val intent = Intent(context, OrbitReminderKeepAliveService::class.java)
+                if (shouldRun(context, config)) {
+                    labelKeys.forEach { key -> intent.putExtra(key, config[key]) }
+                    val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         context.startForegroundService(intent)
                     } else {
                         context.startService(intent)
                     }
+                    checkNotNull(started) { "Guard service unavailable" }
                 } else {
                     context.stopService(intent)
                     (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
@@ -138,7 +153,9 @@ class OrbitReminderKeepAliveService : Service() {
             }
         }
 
-        private fun hasFutureReminders(context: Context): Boolean =
-            OrbitReminderStore.hasFutureReminders(context)
+        private fun shouldRun(context: Context, config: Map<String, String>): Boolean =
+            config["enhanced_reminder_mode"] == "true" &&
+                OrbitReminderManager.notificationsAllowed(context) &&
+                OrbitReminderStore.hasFutureReminders(context)
     }
 }
