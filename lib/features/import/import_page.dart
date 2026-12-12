@@ -109,6 +109,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     _invalidate();
     final generation = ++_generation;
     setState(() => _busy = true);
+    var picked = false;
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
@@ -117,6 +118,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         withData: true,
       );
       if (result == null || !mounted || generation != _generation) return;
+      picked = true;
       final config = await ref.read(importConfigurationProvider.future);
       final sheets = <_SelectedSheet>[], errors = <String>[];
       for (final file in result.files) {
@@ -158,9 +160,14 @@ class _ImportPageState extends ConsumerState<ImportPage> {
             ..addAll(errors);
         });
       }
-    } catch (e) {
+    } catch (error) {
       if (mounted && generation == _generation) {
-        setState(() => _error = importErrorMessage(importL10n(context), e));
+        final l10n = importL10n(context);
+        setState(
+          () => _error = picked
+              ? importErrorMessage(l10n, error)
+              : l10n.importPickFailed,
+        );
       }
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);

@@ -12,6 +12,7 @@ import 'package:orbit/features/session/session_edit_sheet.dart';
 import 'package:orbit/features/session/deletion_feedback.dart';
 import 'package:orbit/features/session/course_scope_dialog.dart';
 import 'package:orbit/features/session/session_note_sheet.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/course_operation.dart';
@@ -280,7 +281,7 @@ class SessionActionMenu {
           ScaffoldMessenger.of(context).showAppSnackBar(
             SnackBar(
               duration: const Duration(seconds: 6),
-              content: Text(l10n.deleteFailed('$e')),
+              content: Text(l10n.deleteFailed(l10n.errorDetail(e))),
             ),
           );
         }

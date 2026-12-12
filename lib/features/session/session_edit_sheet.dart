@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/features/session/course_scope_dialog.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/features/session/existing_course_picker.dart';
@@ -58,7 +60,7 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
   bool _examReminder = true, _examStrong = true, _nextDay = false;
   bool _pickedDate = false, _pickedStart = false, _pickedEnd = false;
   int _examLead = 30;
-  late final String _initialSignature;
+  String? _initialSignature;
 
   @override
   void initState() {
@@ -72,9 +74,6 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
       _nextDay = session.endAt.day != session.startAt.day;
       _nameController = TextEditingController(text: session.courseName);
       _roomController = TextEditingController(text: session.room);
-      _teachersController = TextEditingController(
-        text: session.teachers.join('、'),
-      );
       _courseCodeController = TextEditingController(text: session.courseCode);
       _sectionController = TextEditingController(text: session.section);
       _classTypeController = TextEditingController(text: session.classType);
@@ -87,7 +86,6 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
       final now = DateTime.now();
       _nameController = TextEditingController();
       _roomController = TextEditingController();
-      _teachersController = TextEditingController();
       _courseCodeController = TextEditingController();
       _sectionController = TextEditingController(text: '1');
       _classTypeController = TextEditingController();
@@ -101,6 +99,17 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
       final end = start.add(const Duration(hours: 1));
       _endTime = TimeOfDay(hour: end.hour, minute: end.minute);
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initialSignature != null) return;
+    _teachersController = TextEditingController(
+      text: widget.session?.teachers.join(
+        localeListSeparator(Localizations.localeOf(context)),
+      ),
+    );
     _initialSignature = _signature;
   }
 
@@ -182,7 +191,9 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
       _courseCodeController.text = course.courseCode;
       _sectionController.text = course.section;
       if (!widget.isExam) _roomController.text = course.room;
-      _teachersController.text = course.teachers.join(', ');
+      _teachersController.text = course.teachers.join(
+        localeListSeparator(Localizations.localeOf(context)),
+      );
       _facultyController.text = course.faculty;
       _semesterController.text = course.semester;
       _semesterId = course.semesterId;
@@ -545,7 +556,7 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
         ScaffoldMessenger.of(context).showAppSnackBar(
           SnackBar(
             duration: const Duration(seconds: 6),
-            content: Text(l10n.sessionSaveFailed('$e')),
+            content: Text(l10n.sessionSaveFailed(l10n.errorDetail(e))),
           ),
         );
       }

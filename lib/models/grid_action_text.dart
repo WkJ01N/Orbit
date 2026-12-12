@@ -34,12 +34,13 @@ class GridActionText extends OrbitFeatureText {
   String get clearAll => pick('Clear selection', '清空选择', '清空選擇');
   String get chooseCourses => pick('Select courses', '选择课程', '選擇課程');
   String selected(int n) => pick('$n selected', '已选 $n 节课', '已選 $n 節課');
-  String classCount(int n) => pick('$n classes', '$n 节课', '$n 節課');
+  String _englishClasses(int n) => n == 1 ? '1 class' : '$n classes';
+  String classCount(int n) => pick(_englishClasses(n), '$n 节课', '$n 節課');
   String archivedCount(int n) =>
       pick('$n archived', '其中 $n 节已归档', '其中 $n 節已歸檔');
   String get preview => pick('Review deletion', '查看删除预览', '查看刪除預覽');
   String deleting(int n) =>
-      pick('Delete $n classes?', '即将删除 $n 节课', '即將刪除 $n 節課');
+      pick('Delete ${_englishClasses(n)}?', '即将删除 $n 节课', '即將刪除 $n 節課');
   String get list => pick('Classes to delete', '即将删除的课程', '即將刪除的課程');
   String get trashHint => pick(
     'Deleted classes go to Trash and can be restored.',
@@ -61,7 +62,7 @@ class GridActionText extends OrbitFeatureText {
   String get cancelSelection => pick('Cancel selection', '取消选择', '取消選擇');
   String get keepSelecting => pick('Keep selecting', '继续选择', '繼續選擇');
   String cancelHint(int n) => pick(
-    'Discard your selection of $n classes?',
+    'Discard your selection of ${_englishClasses(n)}?',
     '已选择 $n 节课，是否取消本次选择？',
     '已選擇 $n 節課，是否取消本次選擇？',
   );

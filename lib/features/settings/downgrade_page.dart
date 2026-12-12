@@ -1,4 +1,7 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
+import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/sync_update_text.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'dart:io';
 import 'package:archive/archive_io.dart';
@@ -187,7 +190,11 @@ class _DowngradePageState extends ConsumerState<DowngradePage> {
         await encoder.addFile(widget.file, widget.asset.name, 0);
         final readme = await File(p.join(staging.path, 'README.txt')).writeAsString(
           [
-            'Orbit downgrade to ${widget.release.version}',
+            t.pick(
+              'Downgrade Orbit to ${widget.release.version}',
+              '将 Orbit 降级到 ${widget.release.version}',
+              '將 Orbit 降級至 ${widget.release.version}',
+            ),
             t.pick(
               'Keep current-protection.orbit for returning to v1.6.1 or later.',
               'current-protection.orbit 用于恢复到 v1.6.1 或后续兼容版本。',
@@ -214,7 +221,14 @@ class _DowngradePageState extends ConsumerState<DowngradePage> {
       final saved = await exportPersistentFile(bundle);
       if (mounted && saved) setState(() => _exported = true);
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) {
+        final l10n = AppLocalizations.of(context)!;
+        setState(
+          () => _error = error is UpdateVerificationException
+              ? SyncUpdateText.of(context).verificationFailed
+              : l10n.exportFailed(l10n.errorDetail(error)),
+        );
+      }
     } finally {
       if (staging != null && await staging.exists()) {
         await staging.delete(recursive: true);

@@ -45,7 +45,7 @@ class BackgroundSettingsPage extends ConsumerWidget {
     Future<void> save(BackgroundSettings settings) async {
       try {
         await ref.read(backgroundSettingsProvider.notifier).save(settings);
-      } catch (e) {
+      } catch (_) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showAppSnackBar(
             SnackBar(
@@ -64,7 +64,13 @@ class BackgroundSettingsPage extends ConsumerWidget {
       appBar: AppBar(title: PageModule(child: Text(text.title))),
       body: value.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: PageModule(child: Text('$e'))),
+        error: (_, _) => Center(
+          child: PageModule(
+            child: Text(
+              text.t('Could not load backgrounds.', '无法加载背景。', '無法載入背景。'),
+            ),
+          ),
+        ),
         data: (settings) => ListView(
           children: [
             PageModule(
@@ -311,11 +317,12 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
       setState(() {
         _draft = next;
       });
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(
-          () => _error =
-              '${BackgroundText(context).t('Could not decode this media', '无法解码此素材', '無法解碼此素材')}：$e',
+          () => _error = BackgroundText(
+            context,
+          ).t('Could not decode this media.', '无法解码此素材。', '無法解碼此素材。'),
         );
       }
     } finally {
@@ -363,11 +370,12 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
       );
       await _close();
       return true;
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(
-          () => _error =
-              '${BackgroundText(context).t('Could not save. Please retry.', '保存失败，请重试。', '儲存失敗，請重試。')} $e',
+          () => _error = BackgroundText(
+            context,
+          ).t('Could not save. Please retry.', '保存失败，请重试。', '儲存失敗，請重試。'),
         );
       }
       return false;

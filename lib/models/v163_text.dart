@@ -8,8 +8,8 @@ class V163Text extends OrbitFeatureText {
 
   String get fallbackDescription => pick(
     'Use fallback fonts when glyphs are missing',
-    '当字体缺失时使用替补字体',
-    '當字型缺失時使用替補字型',
+    '缺少字形时使用替补字体',
+    '缺少字形時使用替補字型',
   );
   String endedCourses(int count) =>
       pick('View ended courses ($count)', '查看已结束课程（$count）', '查看已結束課程（$count）');

@@ -32,6 +32,11 @@ class V162Text extends OrbitFeatureText {
   String get currentSemester => pick('This semester', '本学期', '本學期');
   String get semester => pick('Semester', '学期', '學期');
   String get manageSemesters => pick('Manage semesters', '管理学期', '管理學期');
+  String get saveSemesterFailed => pick(
+    'Could not save semester changes. Try again.',
+    '学期更改保存失败，请重试。',
+    '學期變更儲存失敗，請重試。',
+  );
   String get unknownSemester => pick('Unidentified semester', '未识别学期', '未識別學期');
   String get allCourses => pick('All finished courses', '全部已学完课程', '全部已學完課程');
   String get viewAll => pick('View all', '查看全部', '查看全部');
@@ -70,9 +75,4 @@ class V162Text extends OrbitFeatureText {
       pick('Play entrances when', '入场动画播放时机', '入場動畫播放時機');
   String get onStartup => pick('Starting the app', '启动应用时', '啟動應用程式時');
   String get onResume => pick('Returning to foreground', '切回前台时', '切回前景時');
-  String get onSwitch => pick(
-    'Switching pages or returning from a subpage',
-    '切换页面或从二级页返回时',
-    '切換頁面或從次級頁返回時',
-  );
 }

@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'dart:convert';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/models/reminder_alarm_spec.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -202,12 +203,12 @@ String windowsReminderXml(ReminderAlarmSpec spec) {
     'session': spec.sessionId,
     'payload': spec.payload,
   });
-  final english =
-      spec.localeTag?.startsWith('en') ?? (spec.stopLabel == 'Stop');
-  final traditional = spec.localeTag != null
-      ? spec.localeTag!.contains('Hant') ||
-            spec.localeTag == 'zh' ||
-            spec.localeTag!.contains('TW')
+  final locale = spec.localeTag == null ? null : localeFromTag(spec.localeTag!);
+  final english = locale == null
+      ? spec.stopLabel == 'Stop'
+      : locale.languageCode == 'en';
+  final traditional = locale != null
+      ? isTraditionalChinese(locale)
       : spec.stopLabel != 'Stop' &&
             (spec.body.contains('課') || spec.body.contains('彙'));
   final deadline = spec.acknowledgementMode == 'openApp';

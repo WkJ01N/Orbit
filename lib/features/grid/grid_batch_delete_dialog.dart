@@ -8,6 +8,7 @@ import 'package:orbit/features/grid/grid_delete_confirmation.dart';
 import 'package:orbit/features/grid/grid_delete_targets.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
 import 'package:orbit/features/session/session_metadata.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/grid_action_text.dart';
@@ -104,9 +105,8 @@ class _GridBatchDeleteFormState extends ConsumerState<_GridBatchDeleteForm> {
       if (mounted) setState(() => _sessions = sessions);
     } catch (e) {
       if (mounted) {
-        setState(
-          () => _error = AppLocalizations.of(context)!.gridLoadFailed('$e'),
-        );
+        final l10n = AppLocalizations.of(context)!;
+        setState(() => _error = l10n.gridLoadFailed(l10n.errorDetail(e)));
       }
     }
   }

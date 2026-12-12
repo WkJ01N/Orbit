@@ -16,11 +16,6 @@ class LaunchText {
   String get standard => t('Standard (360 ms)', '标准（360 ms）', '標準（360 ms）');
   String get relaxed => t('Relaxed (440 ms)', '舒缓（440 ms）', '舒緩（440 ms）');
   String get icon => t('Startup icon', '启动页图标', '啟動頁圖示');
-  String get iconHint => t(
-    'Choose a circular image for the startup screen.',
-    '选择启动画面中的圆形图标。',
-    '選擇啟動畫面中的圓形圖示。',
-  );
   String get choose => t('Choose image', '选择图片', '選擇圖片');
   String get crop => t('Crop startup icon', '裁剪启动页图标', '裁切啟動頁圖示');
   String get restore => t('Restore default', '恢复默认', '恢復預設');
@@ -44,8 +39,8 @@ class LaunchText {
     '儲存失敗，請重試或選擇其他圖片。',
   );
   String get tooLarge => t(
-    'Choose an image smaller than 10 MB.',
-    '请选择小于 10 MB 的图片。',
-    '請選擇小於 10 MB 的圖片。',
+    'Choose an image of 10 MiB or less.',
+    '请选择不超过 10 MiB 的图片。',
+    '請選擇不超過 10 MiB 的圖片。',
   );
 }

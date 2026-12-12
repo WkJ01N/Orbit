@@ -546,7 +546,8 @@ void main() {
       await capture('mobile');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('disk unavailable'), findsOneWidget);
+      expect(find.text('Could not save. Please retry.'), findsOneWidget);
+      expect(find.textContaining('disk unavailable'), findsNothing);
       expect(find.byType(BackgroundEditorPage), findsOneWidget);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();

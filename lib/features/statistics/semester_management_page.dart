@@ -198,10 +198,10 @@ class _SemesterManagementPageState
                           if (dialogContext.mounted) {
                             Navigator.pop(dialogContext, true);
                           }
-                        } catch (e) {
+                        } catch (_) {
                           if (dialogContext.mounted) {
                             update(() {
-                              error = '$e';
+                              error = t.saveSemesterFailed;
                               saving = false;
                             });
                           }
@@ -329,11 +329,11 @@ class _SemesterManagementPageState
           _data = _load();
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showAppSnackBar(SnackBar(content: PageModule(child: Text('$e'))));
+        ScaffoldMessenger.of(context).showAppSnackBar(
+          SnackBar(content: PageModule(child: Text(t.saveSemesterFailed))),
+        );
       }
     }
   }
@@ -347,7 +347,13 @@ class _SemesterManagementPageState
         future: _data,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
-            return Center(child: PageModule(child: Text('${snapshot.error}')));
+            return Center(
+              child: PageModule(
+                child: Text(
+                  t.pick('Could not load semesters.', '无法加载学期。', '無法載入學期。'),
+                ),
+              ),
+            );
           }
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/batch_course.dart';
 import 'package:orbit/models/course_session.dart';
@@ -326,7 +327,9 @@ class _BatchSessionEditSheetState extends ConsumerState<BatchSessionEditSheet> {
         ),
       );
     } catch (error) {
-      if (mounted) _showMessage(l10n.sessionSaveFailed('$error'));
+      if (mounted) {
+        _showMessage(l10n.sessionSaveFailed(l10n.errorDetail(error)));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }

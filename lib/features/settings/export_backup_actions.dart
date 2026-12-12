@@ -21,6 +21,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/deadline_text.dart';
@@ -142,7 +143,7 @@ Future<void> exportScheduleJson(BuildContext context, WidgetRef ref) async {
     }
   } catch (e) {
     if (context.mounted) {
-      _showSnackBar(context, l10n.exportFailed('$e'), isError: true);
+      _showSnackBar(context, _exportErrorMessage(l10n, e), isError: true);
     }
   }
 }
@@ -181,7 +182,7 @@ Future<void> exportScheduleXlsx(BuildContext context, WidgetRef ref) async {
     }
   } catch (e) {
     if (context.mounted) {
-      _showSnackBar(context, l10n.exportFailed('$e'), isError: true);
+      _showSnackBar(context, _exportErrorMessage(l10n, e), isError: true);
     }
   }
 }
@@ -236,7 +237,7 @@ Future<void> exportScheduleIcs(BuildContext context, WidgetRef ref) async {
     }
   } catch (e) {
     if (context.mounted) {
-      _showSnackBar(context, l10n.exportFailed('$e'), isError: true);
+      _showSnackBar(context, _exportErrorMessage(l10n, e), isError: true);
     }
   }
 }
@@ -267,7 +268,14 @@ Future<void> restoreFromBackup(BuildContext context, WidgetRef ref) async {
     } else if (file.path != null) {
       raw = await File(file.path!).readAsString();
     } else {
-      throw FormatException(l10n.importPickMissingPath(file.name));
+      if (context.mounted) {
+        _showSnackBar(
+          context,
+          l10n.importPickMissingPath(file.name),
+          isError: true,
+        );
+      }
+      return;
     }
 
     OrbitBackup backup;
@@ -436,7 +444,13 @@ Future<void> restoreFromBackup(BuildContext context, WidgetRef ref) async {
     }
   } catch (e) {
     if (context.mounted) {
-      _showSnackBar(context, l10n.restoreFailed('$e'), isError: true);
+      _showSnackBar(
+        context,
+        e is ScheduleBackupException
+            ? _backupErrorMessage(l10n, e.message)
+            : l10n.restoreFailed(l10n.errorDetail(e)),
+        isError: true,
+      );
     }
   } finally {
     if (!committed) await package?.rollback();
@@ -612,9 +626,15 @@ Future<_RestoreSelection?> _showRestoreOptions(
   );
 }
 
+String _exportErrorMessage(AppLocalizations l10n, Object error) =>
+    error is ScheduleBackupException
+    ? _backupErrorMessage(l10n, error.message)
+    : l10n.exportFailed(l10n.errorDetail(error));
+
 String _backupErrorMessage(AppLocalizations l10n, String code) {
   return switch (code) {
     'unsupported_version' => l10n.backupUnsupportedVersion,
+    'audio_size' => l10n.reminderAudioInvalid,
     _ => l10n.backupInvalidFormat,
   };
 }

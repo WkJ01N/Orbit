@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/schedule_import.dart';
 
@@ -50,7 +51,9 @@ String importErrorMessage(AppLocalizations l, Object error) {
     'cancelled' => l.importErrorCancelled,
     'workerFailed' => l.importErrorWorkerFailed,
     'emptySheet' => l.xlsxErrorEmptySheet,
-    _ => l.importParseFailed(code),
+    _ => l.importParseFailed(
+      error is String ? l.errorInvalidData : l.errorDetail(error),
+    ),
   };
 }
 

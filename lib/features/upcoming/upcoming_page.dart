@@ -29,6 +29,7 @@ import 'package:orbit/features/session/session_add_action.dart';
 import 'package:orbit/features/session/session_countdown.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/features/upcoming/upcoming_scroll_to_top.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/course_icon_catalog.dart';
@@ -312,7 +313,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
       final l10n = AppLocalizations.of(context)!;
       return PageModule(
         child: ErrorState(
-          message: l10n.upcomingLoadFailed('${upcoming.error}'),
+          message: l10n.upcomingLoadFailed(l10n.errorDetail(upcoming.error)),
           retryLabel: l10n.actionRetry,
           onRetry: () => ref.invalidate(upcomingSessionsProvider),
         ),

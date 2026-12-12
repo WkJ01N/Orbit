@@ -30,6 +30,7 @@ const localActionKeys = [
 class MemoryPicker extends FilePicker {
   MemoryPicker(this.text);
   final String text;
+  bool fail = false;
   List<String>? extensions;
   @override
   Future<FilePickerResult?> pickFiles({
@@ -47,6 +48,7 @@ class MemoryPicker extends FilePicker {
     bool readSequential = false,
   }) async {
     extensions = allowedExtensions;
+    if (fail) throw StateError('Raw picker failure');
     final bytes = Uint8List.fromList(utf8.encode(text));
     return FilePickerResult([
       PlatformFile(name: 'courses.csv', size: bytes.length, bytes: bytes),
@@ -115,6 +117,23 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  testWidgets('file picker failures use the selected language', (tester) async {
+    final picker = MemoryPicker('')..fail = true;
+    FilePicker.platform = picker;
+    for (final locale in AppLocalizations.supportedLocales) {
+      final strings = lookupAppLocalizations(locale);
+      await tester.pumpWidget(app(const ImportPage(), locale: locale));
+      await tester.pumpAndSettle();
+      final action = find.text(strings.importPickTitle);
+      await reveal(tester, action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      await reveal(tester, find.text(strings.importPickFailed));
+      expect(find.text(strings.importPickFailed), findsOneWidget);
+      expect(find.textContaining('Raw picker failure'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
   testWidgets(
     'import previews without database writes, errors require explicit skip, edits invalidate preview',
     (tester) async {

@@ -98,11 +98,21 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
         ),
       );
       await ref.read(componentServiceProvider).remove(id);
-    } catch (error) {
+    } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showAppSnackBar(SnackBar(content: PageModule(child: Text('$error'))));
+        ScaffoldMessenger.of(context).showAppSnackBar(
+          SnackBar(
+            content: PageModule(
+              child: Text(
+                t.pick(
+                  'Could not remove the component. Try again.',
+                  '移除组件失败，请重试。',
+                  '移除元件失敗，請重試。',
+                ),
+              ),
+            ),
+          ),
+        );
       }
     }
   }
@@ -129,7 +139,11 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
           builder: (context, snapshot) {
             if (snapshot.hasError) {
               return Center(
-                child: PageModule(child: Text('${snapshot.error}')),
+                child: PageModule(
+                  child: Text(
+                    t.pick('Could not load components.', '无法加载组件。', '無法載入元件。'),
+                  ),
+                ),
               );
             }
             if (!snapshot.hasData) {

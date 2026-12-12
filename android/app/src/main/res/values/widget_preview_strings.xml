@@ -8,5 +8,6 @@
     <string name="widget_sample_due">Today 23:59</string>
     <string name="widget_sample_section">Upcoming DDLs</string>
     <string name="widget_sample_date">Mon, Nov 30</string>
-    <string name="widget_sample_summary">1/1 left · 1 DDL</string>
+    <string name="widget_sample_subtitle">14:00 - 15:30, A204</string>
+    <string name="widget_sample_summary">1/1 left, 1 DDL</string>
 </resources>

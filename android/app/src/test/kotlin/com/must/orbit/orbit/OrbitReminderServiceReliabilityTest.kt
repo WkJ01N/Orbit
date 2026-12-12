@@ -3,6 +3,7 @@ package com.must.orbit.orbit
 import android.Manifest
 import android.app.Application
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.ComponentName
@@ -59,6 +60,53 @@ class OrbitReminderServiceReliabilityTest {
 
     private fun command(record: OrbitReminderRecord) = Intent(app, OrbitStrongReminderService::class.java)
         .putExtra("record", record.toJson().toString())
+
+    @Test fun courseGuideAndDeadlineActionUseTheSameLocaleAsTheWidget() {
+        fun notice(id: Int, tag: String?, body: String = "Body", stop: String = "Stop"): Notification {
+            val record = reminder(id)
+            val meta = JSONObject(record.metadata).put("localeTag", tag).put("stopLabel", stop)
+            return OrbitReminderManager.buildNotification(app, record.copy(body = body, metadata = meta.toString()))!!
+        }
+        for (tag in listOf("zh", "zh_CN", "zh-SG", "ZH-HANS-TW")) {
+            val course = notice(17, tag)
+            assertTrue(course.extras.getCharSequence(Notification.EXTRA_TEXT).toString().startsWith("Body（强提醒"))
+            assertEquals("打开并答题", course.actions.single().title)
+            assertEquals("打开 Orbit", notice(4_000_001, tag).actions.single().title)
+        }
+        for (tag in listOf("zh_HK", "zh-MO", "zh-TW", "zh_Hant_CN")) {
+            val course = notice(17, tag)
+            assertTrue(course.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString().startsWith("Body\n強提醒"))
+            assertEquals("開啟並答題", course.actions.single().title)
+            assertEquals("開啟 Orbit", notice(4_000_001, tag).actions.single().title)
+        }
+        assertEquals("Open and answer", notice(17, null).actions.single().title)
+        assertEquals("開啟並答題", notice(17, null, "課程", "停止").actions.single().title)
+        assertEquals("打开并答题", notice(17, null, "课程", "停止").actions.single().title)
+    }
+
+    @Test fun expiredDeadlineTitlesUseTheOriginalReminderLocale() {
+        val controller = Robolectric.buildService(OrbitStrongReminderService::class.java).create()
+        val tags = listOf("zh", "zh-Hant-CN", null)
+        try {
+            tags.forEachIndexed { index, tag ->
+                val record = reminder(4_000_001 + index)
+                val meta = JSONObject(record.metadata).put("localeTag", tag)
+                controller.get().onStartCommand(command(record.copy(metadata = meta.toString())), 0, index + 1)
+            }
+            OrbitReminderStore.mutateJsonState(app, "deadline_strong_sessions") { state ->
+                val sessions = state!!.getJSONArray("sessions")
+                for (i in 0 until sessions.length()) sessions.getJSONObject(i).put("expiresAt", System.currentTimeMillis() - 1)
+                state
+            }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        } finally {
+            controller.destroy()
+        }
+        listOf("Title（未确认）", "Title（未確認）", "Title (Not confirmed)").forEachIndexed { index, expected ->
+            val notice = shadowOf(notifications).getNotification(4_000_001 + index)
+            assertEquals(expected, notice.extras.getCharSequence(Notification.EXTRA_TITLE))
+        }
+    }
 
     @Test fun malformedSessionAndReceiptDoNotBlockOtherDeadlineConfirmations() {
         val first = reminder(4_000_001)

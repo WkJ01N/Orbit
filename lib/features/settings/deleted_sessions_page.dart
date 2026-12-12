@@ -10,6 +10,7 @@ import 'package:orbit/core/widgets/error_state.dart';
 import 'package:orbit/core/widgets/step_confirm_dialog.dart';
 import 'package:orbit/features/session/deletion_feedback.dart';
 import 'package:orbit/features/session/session_metadata.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/providers/app_providers.dart';
@@ -108,7 +109,7 @@ class _DeletedSessionsPageState extends ConsumerState<DeletedSessionsPage> {
           if (snapshot.hasError) {
             return PageModule(
               child: ErrorState(
-                message: '${snapshot.error}',
+                message: l10n.gridLoadFailed(l10n.errorDetail(snapshot.error)),
                 retryLabel: l10n.actionRetry,
                 onRetry: _reload,
               ),

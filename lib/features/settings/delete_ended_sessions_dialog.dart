@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/widgets/step_confirm_dialog.dart';
 import 'package:orbit/features/session/deletion_feedback.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/app_providers.dart';
 
@@ -79,7 +80,7 @@ Future<void> deleteEndedSessionsWithFeedback(
       ScaffoldMessenger.of(context).showAppSnackBar(
         SnackBar(
           duration: const Duration(seconds: 6),
-          content: Text(l10n.deleteFailed('$e')),
+          content: Text(l10n.deleteFailed(l10n.errorDetail(e))),
         ),
       );
     }

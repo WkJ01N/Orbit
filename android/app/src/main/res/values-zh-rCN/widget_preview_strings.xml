@@ -7,5 +7,6 @@
     <string name="widget_sample_due">今天 23:59</string>
     <string name="widget_sample_section">近期 DDL</string>
     <string name="widget_sample_date">11月30日 周一</string>
-    <string name="widget_sample_summary">剩余 1/1 节 · 1 项 DDL</string>
+    <string name="widget_sample_subtitle">14:00 - 15:30，A204</string>
+    <string name="widget_sample_summary">剩余 1/1 节，1 项 DDL</string>
 </resources>

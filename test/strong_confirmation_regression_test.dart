@@ -509,9 +509,9 @@ void main() {
           'wrong': false,
         };
       }, now: clock.now);
-      expect(find.text('Get ready · 2 s'), findsOneWidget);
+      expect(find.text('Get ready (2 s)'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Get ready · 1 s'), findsOneWidget);
+      expect(find.text('Get ready (1 s)'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('Retry task'), findsOneWidget);
       state = {...state, 'phase': 'task'};

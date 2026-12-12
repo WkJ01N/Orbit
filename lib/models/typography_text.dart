@@ -28,12 +28,11 @@ class TypographyText {
       t('Import TTF / OTF', '导入 TTF / OTF 字体', '匯入 TTF / OTF 字型');
   String get importHint => t(
     'Up to 50 MiB per file. Fonts in use are included in full backups; cloud sync does not carry fonts.',
-    '每个文件不超过 50MiB；已使用字体随完整备份迁移，字体不参与云同步。',
-    '每個檔案不超過 50MiB；使用中的字型隨完整備份遷移，字型不參與雲端同步。',
+    '每个文件不超过 50 MiB。使用中的字体随完整备份迁移，不参与云同步。',
+    '每個檔案不超過 50 MiB。使用中的字型隨完整備份遷移，不參與雲端同步。',
   );
   String get imported => t('Imported fonts', '导入的字体', '匯入的字型');
   String get apply => t('Use this font', '使用此字体', '使用此字型');
-  String get preview => t('Font preview', '字体预览', '字型預覽');
   String get rename => t('Rename', '重命名', '重新命名');
   String get delete => t('Delete', '删除', '刪除');
   String get cancel => t('Cancel', '取消', '取消');
@@ -44,9 +43,9 @@ class TypographyText {
     '如果此字型正在使用，刪除後介面將恢復系統預設，啟動畫面字標將恢復 Nunito。',
   );
   String get failed => t(
-    'Could not load or save this font. Choose a valid TTF / OTF file under 50 MiB.',
-    '字体加载或保存失败，请选择有效且不超过 50MiB 的 TTF / OTF 文件。',
-    '字型載入或儲存失敗，請選擇有效且不超過 50MiB 的 TTF / OTF 檔案。',
+    'Could not load or save this font. Choose a valid TTF / OTF file of 50 MiB or less.',
+    '字体加载或保存失败，请选择有效且不超过 50 MiB 的 TTF / OTF 文件。',
+    '字型載入或儲存失敗，請選擇有效且不超過 50 MiB 的 TTF / OTF 檔案。',
   );
   String get warning => t(
     'A saved font is unavailable. A default is being used. Download the font component or choose another font.',

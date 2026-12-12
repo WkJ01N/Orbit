@@ -217,10 +217,10 @@ class OrbitStrongReminderService : Service() {
     }
     private fun terminalNotice(record: OrbitReminderRecord) = safely("strong_terminal") {
         OrbitReminderManager.buildNotification(this, record, terminal = true)?.let {
-            val locale=JSONObject(record.metadata).optString("localeTag","en")
-            val label=if(locale.startsWith("en")) "Not confirmed" else if(locale.contains("Hans")) "未确认" else "未確認"
+            val locale = OrbitNativeLocale.fromTag(JSONObject(record.metadata).optString("localeTag")) ?: OrbitNativeLocale.EN
+            val label = locale.pick("Not confirmed", "未确认", "未確認")
             val notice=Notification.Builder.recoverBuilder(this,it)
-                .setContentTitle("${record.title} · $label").setContentText(record.body)
+                .setContentTitle(locale.withDetail(record.title, label)).setContentText(record.body)
                 .setStyle(Notification.BigTextStyle().bigText(record.body)).setDeleteIntent(null)
                 .setActions(*emptyArray<Notification.Action>()).setSound(null).setVibrate(null).build()
             finalNotices[record.notificationId] = notice

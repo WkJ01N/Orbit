@@ -16,6 +16,7 @@ import 'package:orbit/features/grid/grid_batch_delete_dialog.dart';
 import 'package:orbit/features/search/session_search_page.dart';
 import 'package:orbit/features/session/session_add_action.dart';
 import 'package:orbit/features/grid/grid_week_view.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/core/motion/launch_motion.dart';
@@ -48,7 +49,9 @@ class GridPage extends ConsumerWidget {
     ) {
       if (sessions != null && next.hasError && previous?.error != next.error) {
         ScaffoldMessenger.of(context).showAppSnackBar(
-          SnackBar(content: Text(l10n.gridLoadFailed('${next.error}'))),
+          SnackBar(
+            content: Text(l10n.gridLoadFailed(l10n.errorDetail(next.error))),
+          ),
         );
       }
     }
@@ -135,7 +138,7 @@ class GridPage extends ConsumerWidget {
                     const _GridFallbackEntrance(child: _GridSkeleton()),
                 error: (error, _) => _GridFallbackEntrance(
                   child: ErrorState(
-                    message: l10n.gridLoadFailed('$error'),
+                    message: l10n.gridLoadFailed(l10n.errorDetail(error)),
                     retryLabel: l10n.actionRetry,
                     onRetry: () => ref.invalidate(sessionsProvider),
                   ),
@@ -179,11 +182,10 @@ class GridPage extends ConsumerWidget {
       if (deleted) notifier.exit();
     } catch (e) {
       if (context.mounted) {
+        final l10n = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showAppSnackBar(
           SnackBar(
-            content: Text(
-              AppLocalizations.of(context)!.gridBatchDeleteFailed('$e'),
-            ),
+            content: Text(l10n.gridBatchDeleteFailed(l10n.errorDetail(e))),
           ),
         );
       }

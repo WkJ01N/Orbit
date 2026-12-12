@@ -178,12 +178,6 @@ abstract class AppLocalizations {
   /// **'Field mapping'**
   String get importFieldsStep;
 
-  /// No description provided for @importRegexStep.
-  ///
-  /// In en, this message translates to:
-  /// **'Extraction rules'**
-  String get importRegexStep;
-
   /// No description provided for @importTestStep.
   ///
   /// In en, this message translates to:
@@ -616,12 +610,6 @@ abstract class AppLocalizations {
   /// **'Original table — tap a cell to select coordinates'**
   String get importRawTable;
 
-  /// No description provided for @importChooseCoordinate.
-  ///
-  /// In en, this message translates to:
-  /// **'Use selected cell as'**
-  String get importChooseCoordinate;
-
   /// No description provided for @importNoSelection.
   ///
   /// In en, this message translates to:
@@ -976,6 +964,42 @@ abstract class AppLocalizations {
   /// **'Back to this week'**
   String get gridBackToThisWeek;
 
+  /// No description provided for @errorRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'please try again'**
+  String get errorRetry;
+
+  /// No description provided for @errorInvalidData.
+  ///
+  /// In en, this message translates to:
+  /// **'the data is invalid or incomplete'**
+  String get errorInvalidData;
+
+  /// No description provided for @errorFileAccess.
+  ///
+  /// In en, this message translates to:
+  /// **'check file permissions and available space'**
+  String get errorFileAccess;
+
+  /// No description provided for @errorConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'check your connection and try again'**
+  String get errorConnection;
+
+  /// No description provided for @errorTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'the operation timed out'**
+  String get errorTimeout;
+
+  /// No description provided for @errorPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'check access permissions'**
+  String get errorPermission;
+
   /// No description provided for @gridLoadFailed.
   ///
   /// In en, this message translates to:
@@ -1012,46 +1036,10 @@ abstract class AppLocalizations {
   /// **'End'**
   String get gridBatchDeleteEnd;
 
-  /// No description provided for @gridBatchDeletePreview.
-  ///
-  /// In en, this message translates to:
-  /// **'Will delete {count} class sessions'**
-  String gridBatchDeletePreview(int count);
-
-  /// No description provided for @gridBatchDeleteConfirm1Title.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete classes in range?'**
-  String get gridBatchDeleteConfirm1Title;
-
-  /// No description provided for @gridBatchDeleteConfirm1Content.
-  ///
-  /// In en, this message translates to:
-  /// **'This will delete {count} class sessions fully within the selected time range.'**
-  String gridBatchDeleteConfirm1Content(int count);
-
-  /// No description provided for @gridBatchDeleteConfirm2Title.
-  ///
-  /// In en, this message translates to:
-  /// **'Confirm deletion'**
-  String get gridBatchDeleteConfirm2Title;
-
-  /// No description provided for @gridBatchDeleteConfirm2Content.
-  ///
-  /// In en, this message translates to:
-  /// **'The selected sessions will stay in Recently Deleted for 7 days. Continue?'**
-  String get gridBatchDeleteConfirm2Content;
-
-  /// No description provided for @gridBatchDeleteNone.
-  ///
-  /// In en, this message translates to:
-  /// **'No classes fully within the selected range'**
-  String get gridBatchDeleteNone;
-
   /// No description provided for @gridBatchDeleteDone.
   ///
   /// In en, this message translates to:
-  /// **'Deleted {count} class sessions'**
+  /// **'Deleted {count, plural, =1{1 class session} other{{count} class sessions}}'**
   String gridBatchDeleteDone(int count);
 
   /// No description provided for @gridBatchDeleteInvalidRange.
@@ -1059,18 +1047,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'End time must be after start time'**
   String get gridBatchDeleteInvalidRange;
-
-  /// No description provided for @gridWeekPickerYear.
-  ///
-  /// In en, this message translates to:
-  /// **'Change year'**
-  String get gridWeekPickerYear;
-
-  /// No description provided for @gridWeekPickerMonth.
-  ///
-  /// In en, this message translates to:
-  /// **'Change month'**
-  String get gridWeekPickerMonth;
 
   /// No description provided for @gridWeekPickerPreviousYear.
   ///
@@ -1089,12 +1065,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No classes this week'**
   String get gridNoSessionsThisWeek;
-
-  /// No description provided for @gridTimeColumn.
-  ///
-  /// In en, this message translates to:
-  /// **'Time'**
-  String get gridTimeColumn;
 
   /// No description provided for @weekdayMon.
   ///
@@ -1417,13 +1387,13 @@ abstract class AppLocalizations {
   /// No description provided for @wemustEveryHours.
   ///
   /// In en, this message translates to:
-  /// **'Every {hours} hours'**
+  /// **'{hours, plural, =1{Every hour} other{Every {hours} hours}}'**
   String wemustEveryHours(int hours);
 
   /// No description provided for @wemustHours.
   ///
   /// In en, this message translates to:
-  /// **'{hours} hours'**
+  /// **'{hours, plural, =1{1 hour} other{{hours} hours}}'**
   String wemustHours(int hours);
 
   /// No description provided for @wemustUnmeteredNetwork.
@@ -1519,7 +1489,7 @@ abstract class AppLocalizations {
   /// No description provided for @resyncPartialFailed.
   ///
   /// In en, this message translates to:
-  /// **'{count} reminder(s) could not be scheduled'**
+  /// **'{count, plural, =1{1 reminder} other{{count} reminders}} could not be scheduled'**
   String resyncPartialFailed(int count);
 
   /// No description provided for @trayInitFailed.
@@ -1540,23 +1510,11 @@ abstract class AppLocalizations {
   /// **'View schedule'**
   String get upcomingGoToGrid;
 
-  /// No description provided for @gridUntilTime.
-  ///
-  /// In en, this message translates to:
-  /// **'until {time}'**
-  String gridUntilTime(String time);
-
   /// No description provided for @gridEmptyTitle.
   ///
   /// In en, this message translates to:
   /// **'No schedule imported'**
   String get gridEmptyTitle;
-
-  /// No description provided for @gridEmptySubtitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Go to Import and select your XLSX or CSV schedule files'**
-  String get gridEmptySubtitle;
 
   /// No description provided for @gridImportNow.
   ///
@@ -1675,7 +1633,7 @@ abstract class AppLocalizations {
   /// No description provided for @importSuccess.
   ///
   /// In en, this message translates to:
-  /// **'Imported {count} class sessions'**
+  /// **'Imported {count, plural, =1{1 class session} other{{count} class sessions}}'**
   String importSuccess(int count);
 
   /// No description provided for @importFailed.
@@ -1687,8 +1645,8 @@ abstract class AppLocalizations {
   /// No description provided for @importPickFailed.
   ///
   /// In en, this message translates to:
-  /// **'Failed to pick files: {error}'**
-  String importPickFailed(String error);
+  /// **'Could not open the file picker. Please try again.'**
+  String get importPickFailed;
 
   /// No description provided for @importParseFailed.
   ///
@@ -1699,7 +1657,7 @@ abstract class AppLocalizations {
   /// No description provided for @sessionCount.
   ///
   /// In en, this message translates to:
-  /// **'{count} classes'**
+  /// **'{count, plural, =1{1 class} other{{count} classes}}'**
   String sessionCount(int count);
 
   /// No description provided for @settingsTitle.
@@ -1915,13 +1873,13 @@ abstract class AppLocalizations {
   /// No description provided for @scheduleMultiDayCountSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'This window can show up to {maxCount} readable days'**
+  /// **'This window can show up to {maxCount, plural, =1{1 readable day} other{{maxCount} readable days}}'**
   String scheduleMultiDayCountSubtitle(int maxCount);
 
   /// No description provided for @scheduleDayCountOption.
   ///
   /// In en, this message translates to:
-  /// **'{count} days'**
+  /// **'{count, plural, =1{1 day} other{{count} days}}'**
   String scheduleDayCountOption(int count);
 
   /// No description provided for @scheduleShowEmptyDaysTitle.
@@ -1987,7 +1945,7 @@ abstract class AppLocalizations {
   /// No description provided for @scheduleCourseCount.
   ///
   /// In en, this message translates to:
-  /// **'{count} courses'**
+  /// **'{count, plural, =1{1 course} other{{count} courses}}'**
   String scheduleCourseCount(int count);
 
   /// No description provided for @classLeadCustomizeTemplates.
@@ -2070,12 +2028,6 @@ abstract class AppLocalizations {
     String roomToken,
     String timeToken,
   );
-
-  /// No description provided for @sessionColor.
-  ///
-  /// In en, this message translates to:
-  /// **'Course color'**
-  String get sessionColor;
 
   /// No description provided for @sessionColorShort.
   ///
@@ -2239,12 +2191,6 @@ abstract class AppLocalizations {
   /// **'{days}d {hours}h {minutes}m'**
   String countdownStartsIn(int days, int hours, int minutes);
 
-  /// No description provided for @countdownSoon.
-  ///
-  /// In en, this message translates to:
-  /// **'Starts in {countdown}'**
-  String countdownSoon(String countdown);
-
   /// No description provided for @countdownSoonLabel.
   ///
   /// In en, this message translates to:
@@ -2272,7 +2218,7 @@ abstract class AppLocalizations {
   /// No description provided for @leadTimeSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Notify {minutes} minutes before class'**
+  /// **'Notify {minutes, plural, =1{1 minute} other{{minutes} minutes}} before class'**
   String leadTimeSubtitle(int minutes);
 
   /// No description provided for @leadTimeOption.
@@ -2310,12 +2256,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Check reminder permissions'**
   String get androidCheckReminderPermissions;
-
-  /// No description provided for @androidPermissionsChecked.
-  ///
-  /// In en, this message translates to:
-  /// **'Notification and exact alarm permissions requested'**
-  String get androidPermissionsChecked;
 
   /// No description provided for @androidBatteryOptimization.
   ///
@@ -2395,12 +2335,6 @@ abstract class AppLocalizations {
   /// **'Registers the same native alarm as class reminders. After one minute, reopen Orbit to inspect registration, receiver, and notification stages.'**
   String get androidTestBackgroundReminderSubtitle;
 
-  /// No description provided for @androidTestBackgroundReminderScheduled.
-  ///
-  /// In en, this message translates to:
-  /// **'Stage 1 passed: the one-minute alarm is registered. Leave Orbit, wait, then check Reminder diagnostics.'**
-  String get androidTestBackgroundReminderScheduled;
-
   /// No description provided for @androidTestBackgroundReminderScheduledAt.
   ///
   /// In en, this message translates to:
@@ -2458,7 +2392,7 @@ abstract class AppLocalizations {
   /// No description provided for @deleteEndedConfirm1Content.
   ///
   /// In en, this message translates to:
-  /// **'This will delete {count} ended class sessions from your schedule.'**
+  /// **'This will delete {count, plural, =1{1 ended class session} other{{count} ended class sessions}} from your schedule.'**
   String deleteEndedConfirm1Content(int count);
 
   /// No description provided for @deleteEndedConfirm2Title.
@@ -2482,7 +2416,7 @@ abstract class AppLocalizations {
   /// No description provided for @deleteEndedDone.
   ///
   /// In en, this message translates to:
-  /// **'Deleted {count} ended class sessions'**
+  /// **'Deleted {count, plural, =1{1 ended class session} other{{count} ended class sessions}}'**
   String deleteEndedDone(int count);
 
   /// No description provided for @clearAllData.
@@ -2551,12 +2485,6 @@ abstract class AppLocalizations {
   /// **'Clear'**
   String get actionClear;
 
-  /// No description provided for @actionClose.
-  ///
-  /// In en, this message translates to:
-  /// **'Close'**
-  String get actionClose;
-
   /// No description provided for @actionRefresh.
   ///
   /// In en, this message translates to:
@@ -2598,12 +2526,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'English'**
   String get langEn;
-
-  /// No description provided for @languageChangedHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Language updated. Tap Resync reminders to update notification text.'**
-  String get languageChangedHint;
 
   /// No description provided for @notificationChannelName.
   ///
@@ -2652,12 +2574,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not provided'**
   String get teachersNotProvided;
-
-  /// No description provided for @sectionAdvancedReminders.
-  ///
-  /// In en, this message translates to:
-  /// **'Advanced reminders'**
-  String get sectionAdvancedReminders;
 
   /// No description provided for @enableNextDaySummary.
   ///
@@ -2899,7 +2815,7 @@ abstract class AppLocalizations {
   /// No description provided for @notificationNextDayBody.
   ///
   /// In en, this message translates to:
-  /// **'{count} classes tomorrow. First class at {time}.'**
+  /// **'{count, plural, =1{1 class} other{{count} classes}} tomorrow. First class at {time}.'**
   String notificationNextDayBody(int count, String time);
 
   /// No description provided for @notificationNextDayNoClassTitle.
@@ -2919,12 +2835,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Export JSON backup'**
   String get exportScheduleJson;
-
-  /// No description provided for @exportScheduleJsonSubtitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Save all schedule data for restore or migration'**
-  String get exportScheduleJsonSubtitle;
 
   /// No description provided for @exportScheduleXlsx.
   ///
@@ -2965,7 +2875,7 @@ abstract class AppLocalizations {
   /// No description provided for @exportDone.
   ///
   /// In en, this message translates to:
-  /// **'Exported {count} class sessions'**
+  /// **'Exported {count, plural, =1{1 class session} other{{count} class sessions}}'**
   String exportDone(int count);
 
   /// No description provided for @exportFailed.
@@ -2986,16 +2896,10 @@ abstract class AppLocalizations {
   /// **'Restore backup?'**
   String get restoreConfirmTitle;
 
-  /// No description provided for @restoreConfirmContent.
-  ///
-  /// In en, this message translates to:
-  /// **'This will merge {count} class sessions from the backup.'**
-  String restoreConfirmContent(int count);
-
   /// No description provided for @restoreDone.
   ///
   /// In en, this message translates to:
-  /// **'Restored {count} class sessions'**
+  /// **'Restored {count, plural, =1{1 class session} other{{count} class sessions}}'**
   String restoreDone(int count);
 
   /// No description provided for @restoreFailed.
@@ -3064,16 +2968,10 @@ abstract class AppLocalizations {
   /// **'Course name and room are required'**
   String get sessionCreateRequiredFields;
 
-  /// No description provided for @sessionTimeConflict.
-  ///
-  /// In en, this message translates to:
-  /// **'Another class overlaps this time slot'**
-  String get sessionTimeConflict;
-
   /// No description provided for @sessionSavedWithOverride.
   ///
   /// In en, this message translates to:
-  /// **'Saved. Replaced {count} overlapping class(es).'**
+  /// **'Saved. Replaced {count, plural, =1{1 overlapping class} other{{count} overlapping classes}}.'**
   String sessionSavedWithOverride(int count);
 
   /// No description provided for @importStrategyTitle.
@@ -3085,7 +2983,7 @@ abstract class AppLocalizations {
   /// No description provided for @importStrategyMessage.
   ///
   /// In en, this message translates to:
-  /// **'{count} week(s) in this import already contain classes. Choose how to import them.'**
+  /// **'{count, plural, =1{1 week in this import already contains classes.} other{{count} weeks in this import already contain classes.}} Choose how to import them.'**
   String importStrategyMessage(int count);
 
   /// No description provided for @importStrategyReplaceWeek.
@@ -3181,7 +3079,7 @@ abstract class AppLocalizations {
   /// No description provided for @searchResultsTruncated.
   ///
   /// In en, this message translates to:
-  /// **'Showing first {count} results only'**
+  /// **'{count, plural, =1{Showing only the first result} other{Showing only the first {count} results}}'**
   String searchResultsTruncated(int count);
 
   /// No description provided for @gridBatchDeleteFailed.
@@ -3493,14 +3391,8 @@ abstract class AppLocalizations {
   /// No description provided for @reminderScheduledCount.
   ///
   /// In en, this message translates to:
-  /// **'{count} reminder(s) scheduled'**
+  /// **'{count, plural, =1{1 reminder} other{{count} reminders}} scheduled'**
   String reminderScheduledCount(int count);
-
-  /// No description provided for @reminderRegisteredAlarmCount.
-  ///
-  /// In en, this message translates to:
-  /// **'{count} background reminder(s) registered'**
-  String reminderRegisteredAlarmCount(int count);
 
   /// No description provided for @androidNotificationsEnabled.
   ///
@@ -3554,7 +3446,7 @@ abstract class AppLocalizations {
   ///
   /// In en, this message translates to:
   /// **'Deleted {time}'**
-  String trashDeletedAt(Object time);
+  String trashDeletedAt(String time);
 
   /// No description provided for @trashRestoreSelected.
   ///
@@ -3601,8 +3493,8 @@ abstract class AppLocalizations {
   /// No description provided for @trashRestoreResult.
   ///
   /// In en, this message translates to:
-  /// **'Restored {restored}; skipped {skipped} conflicting class(es)'**
-  String trashRestoreResult(Object restored, Object skipped);
+  /// **'Restored {restored} and skipped {skipped, plural, =1{1 conflicting class} other{{skipped} conflicting classes}}'**
+  String trashRestoreResult(int restored, int skipped);
 
   /// No description provided for @courseScopeTitle.
   ///
@@ -3631,25 +3523,25 @@ abstract class AppLocalizations {
   /// No description provided for @courseOperationSummary.
   ///
   /// In en, this message translates to:
-  /// **'{count} class(es), {start} to {end}. {conflicts} conflict(s) will be replaced.'**
+  /// **'{count, plural, =1{1 class} other{{count} classes}}, {start} to {end}. {conflicts, plural, =1{1 conflict} other{{conflicts} conflicts}} will be replaced.'**
   String courseOperationSummary(
-    Object conflicts,
-    Object count,
-    Object end,
-    Object start,
+    int count,
+    String start,
+    String end,
+    int conflicts,
   );
 
   /// No description provided for @courseBatchUpdated.
   ///
   /// In en, this message translates to:
-  /// **'Updated {count} class(es)'**
-  String courseBatchUpdated(Object count);
+  /// **'Updated {count, plural, =1{1 class} other{{count} classes}}'**
+  String courseBatchUpdated(int count);
 
   /// No description provided for @courseBatchDeleted.
   ///
   /// In en, this message translates to:
-  /// **'Deleted {count} class(es)'**
-  String courseBatchDeleted(Object count);
+  /// **'Deleted {count, plural, =1{1 class} other{{count} classes}}'**
+  String courseBatchDeleted(int count);
 
   /// No description provided for @backupIncludesSettings.
   ///
@@ -3792,13 +3684,13 @@ abstract class AppLocalizations {
   ///
   /// In en, this message translates to:
   /// **'Meeting {index}'**
-  String batchMeetingTitle(Object index);
+  String batchMeetingTitle(int index);
 
   /// No description provided for @batchWeekOption.
   ///
   /// In en, this message translates to:
   /// **'Week {week}'**
-  String batchWeekOption(Object week);
+  String batchWeekOption(int week);
 
   /// No description provided for @batchRequiredFields.
   ///
@@ -3839,8 +3731,8 @@ abstract class AppLocalizations {
   /// No description provided for @batchPreviewSummary.
   ///
   /// In en, this message translates to:
-  /// **'{generated} classes will be created; {conflicts} existing classes conflict.'**
-  String batchPreviewSummary(Object conflicts, Object generated);
+  /// **'{generated, plural, =1{1 class} other{{generated} classes}} will be created. {conflicts, plural, =1{1 existing class conflicts.} other{{conflicts} existing classes conflict.}}'**
+  String batchPreviewSummary(int generated, int conflicts);
 
   /// No description provided for @batchSkipConflicts.
   ///
@@ -3857,8 +3749,8 @@ abstract class AppLocalizations {
   /// No description provided for @batchCreateResult.
   ///
   /// In en, this message translates to:
-  /// **'Added {created}, skipped {skipped}, and replaced {overwritten} conflicting classes'**
-  String batchCreateResult(Object created, Object overwritten, Object skipped);
+  /// **'Added {created}, skipped {skipped}, and replaced {overwritten, plural, =1{1 conflicting class} other{{overwritten} conflicting classes}}'**
+  String batchCreateResult(int created, int skipped, int overwritten);
 
   /// No description provided for @courseScopeMeetingFromSelected.
   ///
@@ -4196,12 +4088,6 @@ abstract class AppLocalizations {
   /// **'Vibration'**
   String get reminderVibration;
 
-  /// No description provided for @reminderDuration.
-  ///
-  /// In en, this message translates to:
-  /// **'Duration (5–300 seconds)'**
-  String get reminderDuration;
-
   /// No description provided for @reminderSystemSound.
   ///
   /// In en, this message translates to:
@@ -4327,12 +4213,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Multicolor palette'**
   String get themeMulticolor;
-
-  /// No description provided for @themeMulticolorOff.
-  ///
-  /// In en, this message translates to:
-  /// **'Original palette'**
-  String get themeMulticolorOff;
 
   /// No description provided for @themeSchemeNames.
   ///
@@ -4712,12 +4592,6 @@ abstract class AppLocalizations {
   /// **'In system settings, allow autostart and remove background battery restrictions. If available, lock Orbit in Recents.'**
   String get androidOriginOsSettingsSubtitle;
 
-  /// No description provided for @androidOpenAutostartSettings.
-  ///
-  /// In en, this message translates to:
-  /// **'Open settings'**
-  String get androidOpenAutostartSettings;
-
   /// No description provided for @androidForcedStopDetected.
   ///
   /// In en, this message translates to:
@@ -4739,7 +4613,7 @@ abstract class AppLocalizations {
   /// No description provided for @androidReminderReliabilityStatus.
   ///
   /// In en, this message translates to:
-  /// **'{registered} of {stored} future reminders are registered with Android.'**
+  /// **'Android has registered {registered} of {stored, plural, =1{1 future reminder} other{{stored} future reminders}}.'**
   String androidReminderReliabilityStatus(int registered, int stored);
 
   /// No description provided for @androidReminderDiagnostics.
@@ -5360,12 +5234,6 @@ abstract class AppLocalizations {
   /// **'Conflicts'**
   String get webdavHasConflicts;
 
-  /// No description provided for @webdavWaitingMerge.
-  ///
-  /// In en, this message translates to:
-  /// **'Initial merge required'**
-  String get webdavWaitingMerge;
-
   /// No description provided for @webdavSyncContent.
   ///
   /// In en, this message translates to:
@@ -5552,12 +5420,6 @@ abstract class AppLocalizations {
   /// **'Confirm and sync'**
   String get webdavConfirmMerge;
 
-  /// No description provided for @webdavReviewMerge.
-  ///
-  /// In en, this message translates to:
-  /// **'Review initial merge'**
-  String get webdavReviewMerge;
-
   /// No description provided for @webdavPrivacy.
   ///
   /// In en, this message translates to:
@@ -5587,12 +5449,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Conflict history'**
   String get webdavConflictHistoryTitle;
-
-  /// No description provided for @webdavConflictHistoryHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Past conflicting edits, newest first. Resolved conflicts remain here.'**
-  String get webdavConflictHistoryHint;
 
   /// No description provided for @webdavConflictHistoryEmpty.
   ///
@@ -5663,7 +5519,7 @@ abstract class AppLocalizations {
   /// No description provided for @webdavMergeProgress.
   ///
   /// In en, this message translates to:
-  /// **'Resolved {resolved}/{total} conflicts'**
+  /// **'Resolved {resolved}/{total, plural, =1{1 conflict} other{{total} conflicts}}'**
   String webdavMergeProgress(int resolved, int total);
 
   /// No description provided for @webdavConflictExpand.

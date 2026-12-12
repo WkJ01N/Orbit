@@ -48,9 +48,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importFieldsStep => 'Field mapping';
 
   @override
-  String get importRegexStep => 'Extraction rules';
-
-  @override
   String get importTestStep => 'Test & preview';
 
   @override
@@ -283,9 +280,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Original table — tap a cell to select coordinates';
 
   @override
-  String get importChooseCoordinate => 'Use selected cell as';
-
-  @override
   String get importNoSelection => 'No worksheet selected';
 
   @override
@@ -483,6 +477,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gridBackToThisWeek => 'Back to this week';
 
   @override
+  String get errorRetry => 'please try again';
+
+  @override
+  String get errorInvalidData => 'the data is invalid or incomplete';
+
+  @override
+  String get errorFileAccess => 'check file permissions and available space';
+
+  @override
+  String get errorConnection => 'check your connection and try again';
+
+  @override
+  String get errorTimeout => 'the operation timed out';
+
+  @override
+  String get errorPermission => 'check access permissions';
+
+  @override
   String gridLoadFailed(String error) {
     return 'Failed to load: $error';
   }
@@ -504,42 +516,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gridBatchDeleteEnd => 'End';
 
   @override
-  String gridBatchDeletePreview(int count) {
-    return 'Will delete $count class sessions';
-  }
-
-  @override
-  String get gridBatchDeleteConfirm1Title => 'Delete classes in range?';
-
-  @override
-  String gridBatchDeleteConfirm1Content(int count) {
-    return 'This will delete $count class sessions fully within the selected time range.';
-  }
-
-  @override
-  String get gridBatchDeleteConfirm2Title => 'Confirm deletion';
-
-  @override
-  String get gridBatchDeleteConfirm2Content =>
-      'The selected sessions will stay in Recently Deleted for 7 days. Continue?';
-
-  @override
-  String get gridBatchDeleteNone =>
-      'No classes fully within the selected range';
-
-  @override
   String gridBatchDeleteDone(int count) {
-    return 'Deleted $count class sessions';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count class sessions',
+      one: '1 class session',
+    );
+    return 'Deleted $_temp0';
   }
 
   @override
   String get gridBatchDeleteInvalidRange => 'End time must be after start time';
-
-  @override
-  String get gridWeekPickerYear => 'Change year';
-
-  @override
-  String get gridWeekPickerMonth => 'Change month';
 
   @override
   String get gridWeekPickerPreviousYear => 'Previous year';
@@ -549,9 +537,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get gridNoSessionsThisWeek => 'No classes this week';
-
-  @override
-  String get gridTimeColumn => 'Time';
 
   @override
   String get weekdayMon => 'Mon';
@@ -741,12 +726,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String wemustEveryHours(int hours) {
-    return 'Every $hours hours';
+    String _temp0 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: 'Every $hours hours',
+      one: 'Every hour',
+    );
+    return '$_temp0';
   }
 
   @override
   String wemustHours(int hours) {
-    return '$hours hours';
+    String _temp0 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: '$hours hours',
+      one: '1 hour',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -816,7 +813,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String resyncPartialFailed(int count) {
-    return '$count reminder(s) could not be scheduled';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count reminders',
+      one: '1 reminder',
+    );
+    return '$_temp0 could not be scheduled';
   }
 
   @override
@@ -831,16 +834,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get upcomingGoToGrid => 'View schedule';
 
   @override
-  String gridUntilTime(String time) {
-    return 'until $time';
-  }
-
-  @override
   String get gridEmptyTitle => 'No schedule imported';
-
-  @override
-  String get gridEmptySubtitle =>
-      'Go to Import and select your XLSX or CSV schedule files';
 
   @override
   String get gridImportNow => 'Import now';
@@ -911,7 +905,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String importSuccess(int count) {
-    return 'Imported $count class sessions';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count class sessions',
+      one: '1 class session',
+    );
+    return 'Imported $_temp0';
   }
 
   @override
@@ -920,9 +920,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String importPickFailed(String error) {
-    return 'Failed to pick files: $error';
-  }
+  String get importPickFailed =>
+      'Could not open the file picker. Please try again.';
 
   @override
   String importParseFailed(String error) {
@@ -931,7 +930,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String sessionCount(int count) {
-    return '$count classes';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count classes',
+      one: '1 class',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -1046,12 +1051,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String scheduleMultiDayCountSubtitle(int maxCount) {
-    return 'This window can show up to $maxCount readable days';
+    String _temp0 = intl.Intl.pluralLogic(
+      maxCount,
+      locale: localeName,
+      other: '$maxCount readable days',
+      one: '1 readable day',
+    );
+    return 'This window can show up to $_temp0';
   }
 
   @override
   String scheduleDayCountOption(int count) {
-    return '$count days';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count days',
+      one: '1 day',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -1088,7 +1105,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String scheduleCourseCount(int count) {
-    return '$count courses';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count courses',
+      one: '1 course',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -1141,9 +1164,6 @@ class AppLocalizationsEn extends AppLocalizations {
   ) {
     return 'Use $courseToken, $roomToken, $timeToken. Leave blank for defaults.';
   }
-
-  @override
-  String get sessionColor => 'Course color';
 
   @override
   String get sessionColorShort => 'Color';
@@ -1233,11 +1253,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String countdownSoon(String countdown) {
-    return 'Starts in $countdown';
-  }
-
-  @override
   String get countdownSoonLabel => 'Soon';
 
   @override
@@ -1252,7 +1267,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String leadTimeSubtitle(int minutes) {
-    return 'Notify $minutes minutes before class';
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutes',
+      one: '1 minute',
+    );
+    return 'Notify $_temp0 before class';
   }
 
   @override
@@ -1276,10 +1297,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get androidCheckReminderPermissions => 'Check reminder permissions';
-
-  @override
-  String get androidPermissionsChecked =>
-      'Notification and exact alarm permissions requested';
 
   @override
   String get androidBatteryOptimization => 'Battery optimization exemption';
@@ -1330,10 +1347,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Registers the same native alarm as class reminders. After one minute, reopen Orbit to inspect registration, receiver, and notification stages.';
 
   @override
-  String get androidTestBackgroundReminderScheduled =>
-      'Stage 1 passed: the one-minute alarm is registered. Leave Orbit, wait, then check Reminder diagnostics.';
-
-  @override
   String androidTestBackgroundReminderScheduledAt(String time) {
     return 'Stage 1 passed: Android registered the alarm for $time. Leave Orbit, wait, then check Reminder diagnostics.';
   }
@@ -1370,7 +1383,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String deleteEndedConfirm1Content(int count) {
-    return 'This will delete $count ended class sessions from your schedule.';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ended class sessions',
+      one: '1 ended class session',
+    );
+    return 'This will delete $_temp0 from your schedule.';
   }
 
   @override
@@ -1385,7 +1404,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String deleteEndedDone(int count) {
-    return 'Deleted $count ended class sessions';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ended class sessions',
+      one: '1 ended class session',
+    );
+    return 'Deleted $_temp0';
   }
 
   @override
@@ -1425,9 +1450,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get actionClear => 'Clear';
 
   @override
-  String get actionClose => 'Close';
-
-  @override
   String get actionRefresh => 'Refresh';
 
   @override
@@ -1447,10 +1469,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get langEn => 'English';
-
-  @override
-  String get languageChangedHint =>
-      'Language updated. Tap Resync reminders to update notification text.';
 
   @override
   String get notificationChannelName => 'Class reminders';
@@ -1485,9 +1503,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get teachersNotProvided => 'Not provided';
-
-  @override
-  String get sectionAdvancedReminders => 'Advanced reminders';
 
   @override
   String get enableNextDaySummary => 'Next-day schedule preview';
@@ -1632,7 +1647,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String notificationNextDayBody(int count, String time) {
-    return '$count classes tomorrow. First class at $time.';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count classes',
+      one: '1 class',
+    );
+    return '$_temp0 tomorrow. First class at $time.';
   }
 
   @override
@@ -1644,10 +1665,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exportScheduleJson => 'Export JSON backup';
-
-  @override
-  String get exportScheduleJsonSubtitle =>
-      'Save all schedule data for restore or migration';
 
   @override
   String get exportScheduleXlsx => 'Export as xlsx';
@@ -1672,7 +1689,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String exportDone(int count) {
-    return 'Exported $count class sessions';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count class sessions',
+      one: '1 class session',
+    );
+    return 'Exported $_temp0';
   }
 
   @override
@@ -1687,13 +1710,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get restoreConfirmTitle => 'Restore backup?';
 
   @override
-  String restoreConfirmContent(int count) {
-    return 'This will merge $count class sessions from the backup.';
-  }
-
-  @override
   String restoreDone(int count) {
-    return 'Restored $count class sessions';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count class sessions',
+      one: '1 class session',
+    );
+    return 'Restored $_temp0';
   }
 
   @override
@@ -1732,11 +1756,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionCreateRequiredFields => 'Course name and room are required';
 
   @override
-  String get sessionTimeConflict => 'Another class overlaps this time slot';
-
-  @override
   String sessionSavedWithOverride(int count) {
-    return 'Saved. Replaced $count overlapping class(es).';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count overlapping classes',
+      one: '1 overlapping class',
+    );
+    return 'Saved. Replaced $_temp0.';
   }
 
   @override
@@ -1744,7 +1771,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String importStrategyMessage(int count) {
-    return '$count week(s) in this import already contain classes. Choose how to import them.';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count weeks in this import already contain classes.',
+      one: '1 week in this import already contains classes.',
+    );
+    return '$_temp0 Choose how to import them.';
   }
 
   @override
@@ -1803,7 +1836,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String searchResultsTruncated(int count) {
-    return 'Showing first $count results only';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Showing only the first $count results',
+      one: 'Showing only the first result',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -1979,12 +2018,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String reminderScheduledCount(int count) {
-    return '$count reminder(s) scheduled';
-  }
-
-  @override
-  String reminderRegisteredAlarmCount(int count) {
-    return '$count background reminder(s) registered';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count reminders',
+      one: '1 reminder',
+    );
+    return '$_temp0 scheduled';
   }
 
   @override
@@ -2012,7 +2052,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get trashEmpty => 'No recently deleted classes';
 
   @override
-  String trashDeletedAt(Object time) {
+  String trashDeletedAt(String time) {
     return 'Deleted $time';
   }
 
@@ -2039,8 +2079,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get trashEmptyConfirm2Content => 'This action cannot be undone.';
 
   @override
-  String trashRestoreResult(Object restored, Object skipped) {
-    return 'Restored $restored; skipped $skipped conflicting class(es)';
+  String trashRestoreResult(int restored, int skipped) {
+    String _temp0 = intl.Intl.pluralLogic(
+      skipped,
+      locale: localeName,
+      other: '$skipped conflicting classes',
+      one: '1 conflicting class',
+    );
+    return 'Restored $restored and skipped $_temp0';
   }
 
   @override
@@ -2057,22 +2103,46 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String courseOperationSummary(
-    Object conflicts,
-    Object count,
-    Object end,
-    Object start,
+    int count,
+    String start,
+    String end,
+    int conflicts,
   ) {
-    return '$count class(es), $start to $end. $conflicts conflict(s) will be replaced.';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count classes',
+      one: '1 class',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      conflicts,
+      locale: localeName,
+      other: '$conflicts conflicts',
+      one: '1 conflict',
+    );
+    return '$_temp0, $start to $end. $_temp1 will be replaced.';
   }
 
   @override
-  String courseBatchUpdated(Object count) {
-    return 'Updated $count class(es)';
+  String courseBatchUpdated(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count classes',
+      one: '1 class',
+    );
+    return 'Updated $_temp0';
   }
 
   @override
-  String courseBatchDeleted(Object count) {
-    return 'Deleted $count class(es)';
+  String courseBatchDeleted(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count classes',
+      one: '1 class',
+    );
+    return 'Deleted $_temp0';
   }
 
   @override
@@ -2157,12 +2227,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get batchClearWeeks => 'Clear';
 
   @override
-  String batchMeetingTitle(Object index) {
+  String batchMeetingTitle(int index) {
     return 'Meeting $index';
   }
 
   @override
-  String batchWeekOption(Object week) {
+  String batchWeekOption(int week) {
     return 'Week $week';
   }
 
@@ -2187,8 +2257,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get batchPreviewTitle => 'Confirm recurring classes';
 
   @override
-  String batchPreviewSummary(Object conflicts, Object generated) {
-    return '$generated classes will be created; $conflicts existing classes conflict.';
+  String batchPreviewSummary(int generated, int conflicts) {
+    String _temp0 = intl.Intl.pluralLogic(
+      generated,
+      locale: localeName,
+      other: '$generated classes',
+      one: '1 class',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      conflicts,
+      locale: localeName,
+      other: '$conflicts existing classes conflict.',
+      one: '1 existing class conflicts.',
+    );
+    return '$_temp0 will be created. $_temp1';
   }
 
   @override
@@ -2198,8 +2280,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get batchOverwriteConflicts => 'Replace conflicts';
 
   @override
-  String batchCreateResult(Object created, Object overwritten, Object skipped) {
-    return 'Added $created, skipped $skipped, and replaced $overwritten conflicting classes';
+  String batchCreateResult(int created, int skipped, int overwritten) {
+    String _temp0 = intl.Intl.pluralLogic(
+      overwritten,
+      locale: localeName,
+      other: '$overwritten conflicting classes',
+      one: '1 conflicting class',
+    );
+    return 'Added $created, skipped $skipped, and replaced $_temp0';
   }
 
   @override
@@ -2378,9 +2466,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reminderVibration => 'Vibration';
 
   @override
-  String get reminderDuration => 'Duration (5–300 seconds)';
-
-  @override
   String get reminderSystemSound => 'Choose system sound';
 
   @override
@@ -2449,9 +2534,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get themeMulticolor => 'Multicolor palette';
-
-  @override
-  String get themeMulticolorOff => 'Original palette';
 
   @override
   String get themeSchemeNames =>
@@ -2656,9 +2738,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'In system settings, allow autostart and remove background battery restrictions. If available, lock Orbit in Recents.';
 
   @override
-  String get androidOpenAutostartSettings => 'Open settings';
-
-  @override
   String get androidForcedStopDetected => 'Orbit was force-stopped';
 
   @override
@@ -2670,7 +2749,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String androidReminderReliabilityStatus(int registered, int stored) {
-    return '$registered of $stored future reminders are registered with Android.';
+    String _temp0 = intl.Intl.pluralLogic(
+      stored,
+      locale: localeName,
+      other: '$stored future reminders',
+      one: '1 future reminder',
+    );
+    return 'Android has registered $registered of $_temp0.';
   }
 
   @override
@@ -3022,9 +3107,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get webdavHasConflicts => 'Conflicts';
 
   @override
-  String get webdavWaitingMerge => 'Initial merge required';
-
-  @override
   String get webdavSyncContent => 'Sync content';
 
   @override
@@ -3128,9 +3210,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get webdavConfirmMerge => 'Confirm and sync';
 
   @override
-  String get webdavReviewMerge => 'Review initial merge';
-
-  @override
   String get webdavPrivacy => 'Privacy policy';
 
   @override
@@ -3145,10 +3224,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get webdavConflictHistoryTitle => 'Conflict history';
-
-  @override
-  String get webdavConflictHistoryHint =>
-      'Past conflicting edits, newest first. Resolved conflicts remain here.';
 
   @override
   String get webdavConflictHistoryEmpty => 'No conflicts yet.';
@@ -3198,7 +3273,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String webdavMergeProgress(int resolved, int total) {
-    return 'Resolved $resolved/$total conflicts';
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: '$total conflicts',
+      one: '1 conflict',
+    );
+    return 'Resolved $resolved/$_temp0';
   }
 
   @override

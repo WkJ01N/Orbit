@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/color_picker_dialog.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/features/settings/background_editor_page.dart';
@@ -421,7 +422,9 @@ class _LaunchAtStartupTileState extends ConsumerState<_LaunchAtStartupTile> {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showAppSnackBar(
                       SnackBar(
-                        content: Text(l10n.launchAtStartupFailed('$error')),
+                        content: Text(
+                          l10n.launchAtStartupFailed(l10n.errorDetail(error)),
+                        ),
                       ),
                     );
                   }

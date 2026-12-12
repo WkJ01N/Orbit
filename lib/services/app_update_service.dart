@@ -7,6 +7,11 @@ import 'package:orbit/models/app_update.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/core/app_info.dart';
 
+/// Distinguish a rejected installer from malformed release metadata in the UI.
+class UpdateVerificationException extends FormatException {
+  const UpdateVerificationException(super.message);
+}
+
 class UpdateOperation {
   bool cancelled = false;
   final _clients = <HttpClient>{};
@@ -349,7 +354,7 @@ class AppUpdateService {
         throw HttpException('HTTP ${response.statusCode}');
       }
       if (response.contentLength >= 0 && response.contentLength != asset.size) {
-        throw const FormatException('Package size mismatch');
+        throw const UpdateVerificationException('Package size mismatch');
       }
       sink = partial.openWrite();
       var received = 0;
@@ -357,7 +362,7 @@ class AppUpdateService {
         operation.check();
         received += chunk.length;
         if (received > asset.size) {
-          throw const FormatException('Package size mismatch');
+          throw const UpdateVerificationException('Package size mismatch');
         }
         sink.add(chunk);
         onProgress(received, asset.size);
@@ -381,11 +386,11 @@ class AppUpdateService {
 
   static Future<void> verify(File file, UpdateAsset asset) async {
     if (!asset.verifiable || await file.length() != asset.size) {
-      throw const FormatException('Package size mismatch');
+      throw const UpdateVerificationException('Package size mismatch');
     }
     final digest = await sha256.bind(file.openRead()).first;
     if (digest.toString() != asset.sha256) {
-      throw const FormatException('SHA-256 mismatch');
+      throw const UpdateVerificationException('SHA-256 mismatch');
     }
   }
 
@@ -420,7 +425,9 @@ class AppUpdateService {
         (info['versionName'] != release.version ||
             (release.buildNumber > 0 &&
                 info['versionCode'] != release.buildNumber))) {
-      throw const FormatException('APK version differs from release metadata');
+      throw const UpdateVerificationException(
+        'APK version differs from release metadata',
+      );
     }
     return info;
   }

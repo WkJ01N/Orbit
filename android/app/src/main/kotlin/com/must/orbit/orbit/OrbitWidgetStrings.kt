@@ -5,16 +5,50 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal enum class OrbitWidgetLocale { EN, ZH_HANS, ZH_HANT }
+/** Flutter sends both persisted keys (zh_Hans) and BCP 47 tags (zh-HK). */
+internal enum class OrbitNativeLocale {
+    EN, ZH_HANS, ZH_HANT;
 
-internal class OrbitWidgetStrings(private val locale: OrbitWidgetLocale) {
+    fun pick(en: String, hans: String, hant: String): String = when (this) {
+        EN -> en
+        ZH_HANS -> hans
+        ZH_HANT -> hant
+    }
+
+    fun withDetail(text: String, detail: String): String = when {
+        text.isBlank() -> detail
+        this == EN -> "$text ($detail)"
+        else -> "$text（$detail）"
+    }
+
+    companion object {
+        // Older notifications and widgets have different fallback languages.
+        fun fromTag(tag: String?): OrbitNativeLocale? =
+            tag?.takeIf { it.isNotBlank() }?.let { fromLocale(Locale.forLanguageTag(it.trim().replace('_', '-'))) }
+
+        fun fromLocale(locale: Locale): OrbitNativeLocale? = when (locale.language) {
+            "en" -> EN
+            "zh" -> when {
+                locale.script == "Hant" -> ZH_HANT
+                locale.script.isNotEmpty() -> ZH_HANS
+                locale.country in setOf("TW", "HK", "MO") -> ZH_HANT
+                else -> ZH_HANS
+            }
+            else -> null
+        }
+    }
+}
+
+internal class OrbitWidgetStrings(private val locale: OrbitNativeLocale) {
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 
-    private fun pick(en: String, hans: String, hant: String): String = when (locale) {
-        OrbitWidgetLocale.EN -> en
-        OrbitWidgetLocale.ZH_HANS -> hans
-        OrbitWidgetLocale.ZH_HANT -> hant
-    }
+    private fun pick(en: String, hans: String, hant: String) = locale.pick(en, hans, hant)
+
+    val separator: String get() = if (locale == OrbitNativeLocale.EN) ", " else "，"
+    val teacherSeparator: String get() = if (locale == OrbitNativeLocale.EN) ", " else "、"
+
+    fun nextClassAt(time: String, name: String): String =
+        if (locale == OrbitNativeLocale.EN) "$nextClassBadge: $time $name" else "$nextClassBadge：$time $name"
 
     val ongoingBadge: String get() = pick("In progress", "进行中", "進行中")
     val examBadge: String get() = pick("Exam", "考试", "考試")
@@ -67,12 +101,12 @@ internal class OrbitWidgetStrings(private val locale: OrbitWidgetLocale) {
         pick("Tomorrow: $summary", "明日首节：$summary", "明日首節：$summary")
 
     fun pendingDeadlinesSummary(count: Int): String =
-        pick("$count pending DDLs", "$count 项待完成 DDL", "$count 項待完成 DDL")
+        pick(if (count == 1) "1 pending DDL" else "$count pending DDLs", "$count 项待完成 DDL", "$count 項待完成 DDL")
 
     fun headerDate(today: LocalDate): String = when (locale) {
-        OrbitWidgetLocale.EN -> today.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH))
-        OrbitWidgetLocale.ZH_HANS -> "${today.monthValue}月${today.dayOfMonth}日 ${weekdayZh(today.dayOfWeek.value, hant = false)}"
-        OrbitWidgetLocale.ZH_HANT -> "${today.monthValue}月${today.dayOfMonth}日 ${weekdayZh(today.dayOfWeek.value, hant = true)}"
+        OrbitNativeLocale.EN -> today.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.ENGLISH))
+        OrbitNativeLocale.ZH_HANS -> "${today.monthValue}月${today.dayOfMonth}日 ${weekdayZh(today.dayOfWeek.value, hant = false)}"
+        OrbitNativeLocale.ZH_HANT -> "${today.monthValue}月${today.dayOfMonth}日 ${weekdayZh(today.dayOfWeek.value, hant = true)}"
     }
 
     fun headerSummary(totalSessions: Int, remainingSessions: Int, deadlineCount: Int): String {
@@ -82,7 +116,8 @@ internal class OrbitWidgetStrings(private val locale: OrbitWidgetLocale) {
             else -> pick("$remainingSessions/$totalSessions left", "剩余 $remainingSessions/$totalSessions 节", "剩餘 $remainingSessions/$totalSessions 節")
         }
         return if (deadlineCount > 0) {
-            "$coursePart · ${pick("$deadlineCount DDL", "$deadlineCount 项 DDL", "$deadlineCount 項 DDL")}"
+            val english = if (deadlineCount == 1) "1 DDL" else "$deadlineCount DDLs"
+            coursePart + separator + pick(english, "$deadlineCount 项 DDL", "$deadlineCount 項 DDL")
         } else {
             coursePart
         }
@@ -113,26 +148,7 @@ internal class OrbitWidgetStrings(private val locale: OrbitWidgetLocale) {
         fun forConfig(config: OrbitWidgetConfig): OrbitWidgetStrings =
             OrbitWidgetStrings(resolveLocale(config.localeTag))
 
-        internal fun resolveLocale(tag: String?): OrbitWidgetLocale {
-            val normalized = tag?.trim()?.replace('-', '_')?.lowercase(Locale.US)
-            return when {
-                normalized == "en" -> OrbitWidgetLocale.EN
-                normalized == "zh_hans" -> OrbitWidgetLocale.ZH_HANS
-                normalized == "zh_hant" -> OrbitWidgetLocale.ZH_HANT
-                else -> {
-                    val sys = Locale.getDefault()
-                    if (sys.language != "zh") {
-                        OrbitWidgetLocale.EN
-                    } else if (sys.script.equals("Hans", ignoreCase = true) ||
-                        sys.country.equals("CN", ignoreCase = true) ||
-                        sys.country.equals("SG", ignoreCase = true)
-                    ) {
-                        OrbitWidgetLocale.ZH_HANS
-                    } else {
-                        OrbitWidgetLocale.ZH_HANT
-                    }
-                }
-            }
-        }
+        internal fun resolveLocale(tag: String?): OrbitNativeLocale =
+            OrbitNativeLocale.fromTag(tag) ?: OrbitNativeLocale.fromLocale(Locale.getDefault()) ?: OrbitNativeLocale.EN
     }
 }

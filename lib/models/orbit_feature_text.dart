@@ -23,14 +23,18 @@ class OrbitFeatureText {
   );
   String get noEndedToArchive =>
       pick('No ended classes to archive.', '暂无可归档的已结束课程。', '暫無可歸檔的已結束課程。');
-  String archivedClasses(int count) =>
-      pick('Archived $count classes.', '已归档 $count 个课次。', '已歸檔 $count 個課次。');
+  String archivedClasses(int count) => pick(
+    count == 1 ? 'Archived 1 class.' : 'Archived $count classes.',
+    '已归档 $count 个课次。',
+    '已歸檔 $count 個課次。',
+  );
   String get hide => pick('Hide', '隐藏', '隱藏');
   String get show => pick('Show', '重新显示', '重新顯示');
   String get restore => pick('Unarchive', '取消归档', '取消歸檔');
   String get hideArchive =>
       pick('Hide in schedule and Upcoming', '在课表与接下来中隐藏', '在課表與接下來中隱藏');
-  String count(int n) => pick('$n records', '$n 条记录', '$n 筆記錄');
+  String count(int n) =>
+      pick(n == 1 ? '1 record' : '$n records', '$n 条记录', '$n 筆記錄');
   String get empty => pick('No archived records', '暂无归档记录', '暫無歸檔記錄');
   String get search => pick('Search name or code', '搜索名称或编号', '搜尋名稱或編號');
   String get settings => pick('Archive settings', '归档设置', '歸檔設定');

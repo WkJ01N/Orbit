@@ -1,6 +1,7 @@
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 
@@ -31,7 +32,11 @@ Future<void> applyReminderUpdate(
       ScaffoldMessenger.of(context).showAppSnackBar(
         SnackBar(
           duration: const Duration(seconds: 6),
-          content: Text(l10n.reminderSyncFailed(syncError)),
+          content: Text(switch (syncError) {
+            'strong' => l10n.reminderStrongDegraded,
+            'maintenance' => l10n.reminderMaintenanceFailed,
+            _ => l10n.reminderResyncFailedBanner,
+          }),
         ),
       );
     } else if (failures > 0) {
@@ -47,7 +52,7 @@ Future<void> applyReminderUpdate(
       ScaffoldMessenger.of(context).showAppSnackBar(
         SnackBar(
           duration: const Duration(seconds: 6),
-          content: Text(l10n.reminderSyncFailed('$e')),
+          content: Text(l10n.reminderSyncFailed(l10n.errorDetail(e))),
         ),
       );
     }

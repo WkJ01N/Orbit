@@ -7,6 +7,7 @@ import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/features/session/session_metadata.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/providers/app_providers.dart';
@@ -67,7 +68,9 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
         ScaffoldMessenger.of(context).showAppSnackBar(
           SnackBar(
             duration: const Duration(seconds: 6),
-            content: PageModule(child: Text(l10n.searchFailed('$e'))),
+            content: PageModule(
+              child: Text(l10n.searchFailed(l10n.errorDetail(e))),
+            ),
           ),
         );
       }

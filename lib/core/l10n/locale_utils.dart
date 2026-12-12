@@ -5,12 +5,9 @@ const defaultLocale = Locale.fromSubtags(
   languageCode: 'zh',
   scriptCode: 'Hant',
 );
+const _simplified = Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans');
 
-const supportedAppLocales = [
-  Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
-  Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
-  Locale('en'),
-];
+const supportedAppLocales = [defaultLocale, _simplified, Locale('en')];
 
 /// Whether [locale] reads as Traditional Chinese.
 ///
@@ -51,25 +48,38 @@ String localeStorageKey(Locale locale) {
   if (locale.languageCode == 'en') {
     return 'en';
   }
-  if (locale.scriptCode == 'Hans') {
+  if (locale.languageCode == 'zh' && !isTraditionalChinese(locale)) {
     return 'zh_Hans';
   }
   return 'zh_Hant';
 }
 
-Locale localeFromStorage(String? value) {
-  switch (value) {
-    case 'en':
-      return const Locale('en');
-    case 'zh_Hans':
-      return const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans');
-    case 'zh_Hant':
-    default:
-      return defaultLocale;
-  }
+/// Accept both persisted keys (zh_Hans) and notification tags (zh-HK).
+Locale localeFromTag(String tag) {
+  final parts = tag.trim().toLowerCase().split(RegExp('[-_]'));
+  if (parts.first == 'en') return const Locale('en');
+  if (parts.first != 'zh') return defaultLocale;
+  final subtag = parts.elementAtOrNull(1);
+  if (subtag == 'hant') return defaultLocale;
+  if (subtag == 'hans') return _simplified;
+  final region = subtag != null && subtag.length == 2
+      ? subtag.toUpperCase()
+      : null;
+  return isTraditionalChinese(Locale('zh', region))
+      ? defaultLocale
+      : _simplified;
 }
 
+Locale localeFromStorage(String? value) =>
+    value == null ? defaultLocale : localeFromTag(value);
+
 AppLocalizations lookupL10n(Locale locale) {
+  if (locale.languageCode == 'zh') {
+    // The generated delegate matches Chinese by script, not by region.
+    return lookupAppLocalizations(
+      isTraditionalChinese(locale) ? defaultLocale : _simplified,
+    );
+  }
   return lookupAppLocalizations(locale);
 }
 

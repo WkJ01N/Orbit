@@ -27,25 +27,26 @@ class SyncUpdateText extends OrbitFeatureText {
       '一般提醒與自訂規則',
     ),
     SyncCategory.strong => pick('Strong reminders', '强提醒', '強提醒'),
-    SyncCategory.archive => pick('Archive preferences', '归档偏好', '封存偏好'),
+    SyncCategory.archive => pick('Archive preferences', '归档偏好', '歸檔偏好'),
   };
   String get device =>
       pick('Set separately on each device', '每台设备分别设置', '每台裝置分別設定');
-  String get shared => pick('Use one account scope', '账号统一设置', '帳號統一設定');
+  String get shared => pick('Share across devices', '在设备间共享', '在裝置間共享');
   String get scopeHint => pick(
     'Turning a category off keeps local and cloud data. Strong reminders are local by default.',
     '关闭类别会保留本地和云端数据。强提醒默认仅在本机设置。',
     '關閉類別會保留本機及雲端資料。強提醒預設僅在本機設定。',
   );
   String get sharedConfirm => pick(
-    'Use the categories selected on this device as the account scope? This applies after an online save succeeds.',
-    '以当前设备所选的类别作为账号统一范围？联网保存成功后生效。',
-    '以目前裝置所選的類別作為帳號統一範圍？連線儲存成功後生效。',
+    'Share these categories with other devices using this WebDAV folder? Changes take effect after saving online.',
+    '与使用同一 WebDAV 目录的设备共享所选类别？联网保存后生效。',
+    '與使用同一 WebDAV 資料夾的裝置共享所選類別？連線儲存後生效。',
   );
   String get preview =>
       pick('Review full snapshot merge', '预览完整快照合并', '預覽完整快照合併');
   String mergeCounts(int local, int remote) => pick(
-    'Upload $local local items; receive $remote cloud items. Deletion markers are included.',
+    'Upload $local local ${local == 1 ? 'item' : 'items'} and receive '
+        '$remote cloud ${remote == 1 ? 'item' : 'items'}. Deletion markers are included.',
     '上传 $local 项本地记录；接收 $remote 项云端记录（包括删除标记）。',
     '上傳 $local 筆本機記錄；接收 $remote 筆雲端記錄（含刪除標記）。',
   );
@@ -82,6 +83,11 @@ class SyncUpdateText extends OrbitFeatureText {
     'Size and SHA-256 verified',
     '文件大小及 SHA-256 校验通过',
     '檔案大小及 SHA-256 驗證通過',
+  );
+  String get verificationFailed => pick(
+    'Package verification failed. Download the package again.',
+    '安装包校验失败，请重新下载。',
+    '安裝包驗證失敗，請重新下載。',
   );
   String get installPermission => pick(
     'Allow Orbit to install apps in the system screen, then return and tap Install again.',

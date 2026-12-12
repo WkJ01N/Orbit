@@ -169,7 +169,7 @@
                     android:includeFontPadding="false"
                     android:maxLines="1"
                     android:textSize="11sp"
-                    android:text="14:00 – 15:30 · A204"
+                    android:text="@string/widget_sample_subtitle"
                     android:textColor="@color/widget_secondary_text"
                     android:layout_marginTop="1dp" />
             </LinearLayout>

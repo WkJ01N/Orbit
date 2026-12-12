@@ -12,6 +12,7 @@ import 'package:orbit/features/settings/delete_ended_sessions_dialog.dart';
 import 'package:orbit/features/settings/debug_page.dart';
 import 'package:orbit/features/settings/deleted_sessions_page.dart';
 import 'package:orbit/features/settings/export_backup_actions.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/features/import/import_templates_page.dart';
@@ -242,7 +243,9 @@ class SettingsDataSection extends ConsumerWidget {
         ScaffoldMessenger.of(context).showAppSnackBar(
           SnackBar(
             duration: const Duration(seconds: 6),
-            content: PageModule(child: Text(l10n.clearAllFailed('$error'))),
+            content: PageModule(
+              child: Text(l10n.clearAllFailed(l10n.errorDetail(error))),
+            ),
           ),
         );
       }

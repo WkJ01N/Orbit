@@ -1,4 +1,6 @@
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:orbit/features/settings/downgrade_page.dart';
@@ -19,6 +21,30 @@ final appUpdateServiceProvider = Provider(
   (ref) => AppUpdateService(ref.watch(settingsServiceProvider)),
 );
 
+String updateErrorMessage(BuildContext context, Object error) {
+  final t = SyncUpdateText.of(context);
+  final l10n = AppLocalizations.of(context)!;
+  return switch (error) {
+    PlatformException(code: 'install_permission') => t.installPermission,
+    PlatformException(code: 'update_inspection') ||
+    UpdateVerificationException() => t.verificationFailed,
+    _DownloadSourceError() => t.pick(
+      'Choose another download source or check your connection.',
+      '请选择其他下载来源或检查网络连接。',
+      '請選擇其他下載來源或檢查網路連線。',
+    ),
+    _ => localeLabelValue(
+      t.locale,
+      t.pick('Update failed', '更新失败', '更新失敗'),
+      l10n.errorDetail(error),
+    ),
+  };
+}
+
+class _DownloadSourceError implements Exception {
+  const _DownloadSourceError();
+}
+
 class UpdatePage extends ConsumerStatefulWidget {
   const UpdatePage({super.key, this.release});
   final AppRelease? release;
@@ -34,7 +60,7 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
   String? _source;
   UpdateOperation? _operation;
   File? _file;
-  String? _error;
+  Object? _error;
   bool _checked = false, _busy = false;
   bool _assetsReady = false;
   String? _assetName;
@@ -93,16 +119,8 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
       await work();
     } on UpdateCancelled {
       /* Cancellation is a user action. */
-    } on PlatformException catch (e) {
-      if (mounted) {
-        setState(
-          () => _error = e.code == 'install_permission'
-              ? SyncUpdateText.of(context).installPermission
-              : (e.message ?? e.code),
-        );
-      }
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) {
         setState(() {
@@ -174,13 +192,13 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
           (await _test()).where((r) => r.milliseconds != null).toList()
             ..sort((a, b) => a.milliseconds!.compareTo(b.milliseconds!));
       if (results.isEmpty) {
-        throw const HttpException('No available download source');
+        throw const _DownloadSourceError();
       }
       source = results.first.source;
     } else {
       source = _sources.where((s) => s.prefix == _source).firstOrNull;
     }
-    if (source == null) throw const FormatException('Choose a download source');
+    if (source == null) throw const _DownloadSourceError();
     final file = await ref
         .read(appUpdateServiceProvider)
         .download(
@@ -344,7 +362,8 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
               padding: EdgeInsets.symmetric(vertical: 8),
               child: LinearProgressIndicator(),
             ),
-          if (_error != null) SelectableText('${t.failed}\n$_error'),
+          if (_error != null)
+            SelectableText(updateErrorMessage(context, _error!)),
           if (_release != null) ...[
             const SizedBox(height: 16),
             PageModule(
@@ -507,7 +526,12 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
                   dense: true,
                   title: Text(r.source.name),
                   subtitle: Text(
-                    '${r.testedAt.toLocal()}${r.error == null ? '' : '\n${r.error}'}',
+                    MaterialLocalizations.of(context).formatTimeOfDay(
+                      TimeOfDay.fromDateTime(r.testedAt.toLocal()),
+                      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(
+                        context,
+                      ),
+                    ),
                   ),
                   trailing: Text(
                     r.milliseconds == null ? t.failed : '${r.milliseconds} ms',
@@ -561,7 +585,7 @@ class _ReleaseHistoryPageState extends ConsumerState<_ReleaseHistoryPage> {
   final List<AppRelease> _items = [];
   int _page = 1;
   bool _busy = false, _more = true;
-  String? _error;
+  Object? _error;
   @override
   void initState() {
     super.initState();
@@ -590,7 +614,7 @@ class _ReleaseHistoryPageState extends ConsumerState<_ReleaseHistoryPage> {
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) setState(() => _error = error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -619,7 +643,9 @@ class _ReleaseHistoryPageState extends ConsumerState<_ReleaseHistoryPage> {
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
-                child: PageModule(child: Text(_error!)),
+                child: PageModule(
+                  child: Text(updateErrorMessage(context, _error!)),
+                ),
               ),
             if (_busy)
               const LinearProgressIndicator()

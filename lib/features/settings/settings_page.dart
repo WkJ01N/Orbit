@@ -32,6 +32,7 @@ import 'package:orbit/features/settings/reminder_setting_actions.dart';
 import 'package:orbit/features/settings/settings_appearance_section.dart';
 import 'package:orbit/features/settings/settings_data_section.dart';
 import 'package:orbit/features/settings/settings_category_viewport.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/grid_density.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
@@ -63,7 +64,7 @@ class SettingsPage extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => PageModule(
           child: ErrorState(
-            message: l10n.settingsLoadFailed('$e'),
+            message: l10n.settingsLoadFailed(l10n.errorDetail(e)),
             retryLabel: l10n.actionRetry,
             onRetry: () => ref.invalidate(reminderSettingsProvider),
           ),

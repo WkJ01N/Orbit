@@ -12,7 +12,6 @@
   "importLoadTemplate": "Import template JSON",
   "importLayoutStep": "Layout & region",
   "importFieldsStep": "Field mapping",
-  "importRegexStep": "Extraction rules",
   "importTestStep": "Test & preview",
   "importAdvanced": "Advanced settings",
   "importTapCellHint": "Choose a marker, then tap the corresponding cell in the table.",
@@ -86,7 +85,6 @@
   "importCancelTask": "Cancel parsing",
   "importSelectSheet": "Select worksheets to import",
   "importRawTable": "Original table — tap a cell to select coordinates",
-  "importChooseCoordinate": "Use selected cell as",
   "importNoSelection": "No worksheet selected",
   "importNone": "None",
   "importValid": "Valid",
@@ -147,6 +145,12 @@
   "gridSelectWeek": "Select a week",
   "gridThisWeek": "This week",
   "gridBackToThisWeek": "Back to this week",
+  "errorRetry": "please try again",
+  "errorInvalidData": "the data is invalid or incomplete",
+  "errorFileAccess": "check file permissions and available space",
+  "errorConnection": "check your connection and try again",
+  "errorTimeout": "the operation timed out",
+  "errorPermission": "check access permissions",
   "gridLoadFailed": "Failed to load: {error}",
   "@gridLoadFailed": {
     "placeholders": {
@@ -160,27 +164,7 @@
   "gridBatchDeleteTitle": "Batch delete classes",
   "gridBatchDeleteStart": "Start",
   "gridBatchDeleteEnd": "End",
-  "gridBatchDeletePreview": "Will delete {count} class sessions",
-  "@gridBatchDeletePreview": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "gridBatchDeleteConfirm1Title": "Delete classes in range?",
-  "gridBatchDeleteConfirm1Content": "This will delete {count} class sessions fully within the selected time range.",
-  "@gridBatchDeleteConfirm1Content": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "gridBatchDeleteConfirm2Title": "Confirm deletion",
-  "gridBatchDeleteConfirm2Content": "The selected sessions will stay in Recently Deleted for 7 days. Continue?",
-  "gridBatchDeleteNone": "No classes fully within the selected range",
-  "gridBatchDeleteDone": "Deleted {count} class sessions",
+  "gridBatchDeleteDone": "Deleted {count, plural, =1{1 class session} other{{count} class sessions}}",
   "@gridBatchDeleteDone": {
     "placeholders": {
       "count": {
@@ -189,12 +173,9 @@
     }
   },
   "gridBatchDeleteInvalidRange": "End time must be after start time",
-  "gridWeekPickerYear": "Change year",
-  "gridWeekPickerMonth": "Change month",
   "gridWeekPickerPreviousYear": "Previous year",
   "gridWeekPickerNextYear": "Next year",
   "gridNoSessionsThisWeek": "No classes this week",
-  "gridTimeColumn": "Time",
   "weekdayMon": "Mon",
   "weekdayTue": "Tue",
   "weekdayWed": "Wed",
@@ -252,9 +233,9 @@
   "wemustAutoUpdateTitle": "Automatic timetable updates",
   "wemustManualOnly": "Manual",
   "wemustManualOnlyDescription": "Manual updates only",
-  "wemustEveryHours": "Every {hours} hours",
+  "wemustEveryHours": "{hours, plural, =1{Every hour} other{Every {hours} hours}}",
   "@wemustEveryHours": {"placeholders": {"hours": {"type": "int"}}},
-  "wemustHours": "{hours} hours",
+  "wemustHours": "{hours, plural, =1{1 hour} other{{hours} hours}}",
   "@wemustHours": {"placeholders": {"hours": {"type": "int"}}},
   "wemustUnmeteredNetwork": "Wi-Fi & Ethernet",
   "wemustAnyNetwork": "Wi-Fi & mobile data",
@@ -276,7 +257,7 @@
   "@moodleSyncAuthError": {"placeholders": {"reason": {"type": "String"}}},
   "wemustMoodleCombinedResult": "{timetable}\n{moodle}",
   "@wemustMoodleCombinedResult": {"placeholders": {"timetable": {"type": "String"}, "moodle": {"type": "String"}}},
-  "resyncPartialFailed": "{count} reminder(s) could not be scheduled",
+  "resyncPartialFailed": "{count, plural, =1{1 reminder} other{{count} reminders}} could not be scheduled",
   "@resyncPartialFailed": {
     "placeholders": {
       "count": {
@@ -294,16 +275,7 @@
     }
   },
   "upcomingGoToGrid": "View schedule",
-  "gridUntilTime": "until {time}",
-  "@gridUntilTime": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
   "gridEmptyTitle": "No schedule imported",
-  "gridEmptySubtitle": "Go to Import and select your XLSX or CSV schedule files",
   "gridImportNow": "Import now",
   "upcomingTitle": "Upcoming classes",
   "upcomingLoadFailed": "Failed to load: {error}",
@@ -351,7 +323,7 @@
   "importCancel": "Cancel",
   "importPickTitle": "Select XLSX / CSV schedule files",
   "importPickSubtitle": "You can select multiple weekly schedules at once",
-  "importSuccess": "Imported {count} class sessions",
+  "importSuccess": "Imported {count, plural, =1{1 class session} other{{count} class sessions}}",
   "@importSuccess": {
     "placeholders": {
       "count": {
@@ -367,14 +339,7 @@
       }
     }
   },
-  "importPickFailed": "Failed to pick files: {error}",
-  "@importPickFailed": {
-    "placeholders": {
-      "error": {
-        "type": "String"
-      }
-    }
-  },
+  "importPickFailed": "Could not open the file picker. Please try again.",
   "importParseFailed": "Parse failed ({error})",
   "@importParseFailed": {
     "placeholders": {
@@ -383,7 +348,7 @@
       }
     }
   },
-  "sessionCount": "{count} classes",
+  "sessionCount": "{count, plural, =1{1 class} other{{count} classes}}",
   "@sessionCount": {
     "placeholders": {
       "count": {
@@ -433,7 +398,7 @@
   "scheduleNarrowLayoutCompactWeek": "Compact full week",
   "scheduleNarrowLayoutAdaptive": "Classic adaptive",
   "scheduleMultiDayCountTitle": "Days in multi-day view",
-  "scheduleMultiDayCountSubtitle": "This window can show up to {maxCount} readable days",
+  "scheduleMultiDayCountSubtitle": "This window can show up to {maxCount, plural, =1{1 readable day} other{{maxCount} readable days}}",
   "@scheduleMultiDayCountSubtitle": {
     "placeholders": {
       "maxCount": {
@@ -441,7 +406,7 @@
       }
     }
   },
-  "scheduleDayCountOption": "{count} days",
+  "scheduleDayCountOption": "{count, plural, =1{1 day} other{{count} days}}",
   "@scheduleDayCountOption": {
     "placeholders": {
       "count": {
@@ -459,7 +424,7 @@
   "upcomingDateDisplayDateOnly": "Date only",
   "upcomingDateDisplayWeekdayOnly": "Weekday only",
   "scheduleJumpToNearestCourse": "Nearest class day",
-  "scheduleCourseCount": "{count} courses",
+  "scheduleCourseCount": "{count, plural, =1{1 course} other{{count} courses}}",
   "@scheduleCourseCount": {
     "placeholders": {
       "count": {
@@ -508,7 +473,6 @@
       }
     }
   },
-  "sessionColor": "Course color",
   "sessionColorShort": "Color",
   "sessionAppearance": "Color & icon",
   "courseAppearanceIconTab": "Icon",
@@ -556,19 +520,11 @@
       }
     }
   },
-  "countdownSoon": "Starts in {countdown}",
-  "@countdownSoon": {
-    "placeholders": {
-      "countdown": {
-        "type": "String"
-      }
-    }
-  },
   "countdownSoonLabel": "Soon",
   "enableReminders": "Enable class reminders",
   "enableRemindersSubtitle": "Send system notifications before class",
   "leadTimeTitle": "Reminder lead time",
-  "leadTimeSubtitle": "Notify {minutes} minutes before class",
+  "leadTimeSubtitle": "Notify {minutes, plural, =1{1 minute} other{{minutes} minutes}} before class",
   "@leadTimeSubtitle": {
     "placeholders": {
       "minutes": {
@@ -589,7 +545,6 @@
   "sectionAndroidBackground": "Background reminders (Android)",
   "androidBackgroundSubtitle": "Reminders use background scheduled reminders and do not require the app to stay open. Complete the settings below for best reliability.",
   "androidCheckReminderPermissions": "Check reminder permissions",
-  "androidPermissionsChecked": "Notification and exact alarm permissions requested",
   "androidBatteryOptimization": "Battery optimization exemption",
   "androidBatteryOptimizationSubtitleOn": "Exempt from battery optimization for more reliable reminders",
   "androidBatteryOptimizationSubtitleOff": "Enable to improve background reminder reliability",
@@ -603,7 +558,6 @@
   "androidTestImmediateReminderShown": "Test notification sent.",
   "androidTestBackgroundReminder": "Test background reminder (1 min)",
   "androidTestBackgroundReminderSubtitle": "Registers the same native alarm as class reminders. After one minute, reopen Orbit to inspect registration, receiver, and notification stages.",
-  "androidTestBackgroundReminderScheduled": "Stage 1 passed: the one-minute alarm is registered. Leave Orbit, wait, then check Reminder diagnostics.",
   "androidTestBackgroundReminderScheduledAt": "Stage 1 passed: Android registered the alarm for {time}. Leave Orbit, wait, then check Reminder diagnostics.",
   "@androidTestBackgroundReminderScheduledAt": {
     "placeholders": {
@@ -620,7 +574,7 @@
   "deleteEndedSessions": "Delete ended classes",
   "deleteEndedSessionsSubtitle": "Remove class sessions that have already finished",
   "deleteEndedConfirm1Title": "Delete ended classes?",
-  "deleteEndedConfirm1Content": "This will delete {count} ended class sessions from your schedule.",
+  "deleteEndedConfirm1Content": "This will delete {count, plural, =1{1 ended class session} other{{count} ended class sessions}} from your schedule.",
   "@deleteEndedConfirm1Content": {
     "placeholders": {
       "count": {
@@ -631,7 +585,7 @@
   "deleteEndedConfirm2Title": "Confirm deletion",
   "deleteEndedConfirm2Content": "Ended sessions will stay in Recently Deleted for 7 days. Continue?",
   "deleteEndedNone": "No ended classes to delete",
-  "deleteEndedDone": "Deleted {count} ended class sessions",
+  "deleteEndedDone": "Deleted {count, plural, =1{1 ended class session} other{{count} ended class sessions}}",
   "@deleteEndedDone": {
     "placeholders": {
       "count": {
@@ -657,14 +611,13 @@
   "confirmClearContent": "All imported schedule data will be moved to Recently Deleted and kept for 7 days.",
   "actionCancel": "Cancel",
   "actionClear": "Clear",
-  "actionClose": "Close",   "actionRefresh": "Refresh",
+  "actionRefresh": "Refresh",
   "dataCleared": "Schedule data cleared",
   "languageTitle": "App language",
   "languageSubtitle": "Choose display language",
   "langZhHant": "Traditional Chinese",
   "langZhHans": "Simplified Chinese",
   "langEn": "English",
-  "languageChangedHint": "Language updated. Tap Resync reminders to update notification text.",
   "notificationChannelName": "Class reminders",
   "notificationChannelDesc": "Notifications before class starts",
   "notificationTitle": "Class starting in {minutes} min",
@@ -711,7 +664,6 @@
     }
   },
   "teachersNotProvided": "Not provided",
-  "sectionAdvancedReminders": "Advanced reminders",
   "enableNextDaySummary": "Next-day schedule preview",
   "enableNextDaySummarySubtitle": "Notify the evening before with tomorrow's first class and class count",
   "nextDaySummaryTimeTitle": "Preview notification time",
@@ -806,7 +758,7 @@
     }
   },
   "notificationNextDayTitle": "Tomorrow's schedule",
-  "notificationNextDayBody": "{count} classes tomorrow. First class at {time}.",
+  "notificationNextDayBody": "{count, plural, =1{1 class} other{{count} classes}} tomorrow. First class at {time}.",
   "@notificationNextDayBody": {
     "placeholders": {
       "count": {
@@ -820,14 +772,13 @@
   "notificationNextDayNoClassTitle": "Tomorrow's schedule",
   "notificationNextDayNoClassBody": "No classes scheduled for tomorrow.",
   "exportScheduleJson": "Export JSON backup",
-  "exportScheduleJsonSubtitle": "Save all schedule data for restore or migration",
   "exportScheduleXlsx": "Export as xlsx",
   "exportScheduleXlsxSubtitle": "Export in the same format as import",
   "exportScheduleIcs": "Export calendar (.ics)",
   "exportScheduleIcsSubtitle": "Open in any calendar app; times follow the device time zone",
   "restoreFromBackup": "Restore from backup",
   "restoreFromBackupSubtitle": "Import schedule from a JSON backup file",
-  "exportDone": "Exported {count} class sessions",
+  "exportDone": "Exported {count, plural, =1{1 class session} other{{count} class sessions}}",
   "@exportDone": {
     "placeholders": {
       "count": {
@@ -845,15 +796,7 @@
   },
   "exportNothingToExport": "No schedule data to export",
   "restoreConfirmTitle": "Restore backup?",
-  "restoreConfirmContent": "This will merge {count} class sessions from the backup.",
-  "@restoreConfirmContent": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "restoreDone": "Restored {count} class sessions",
+  "restoreDone": "Restored {count, plural, =1{1 class session} other{{count} class sessions}}",
   "@restoreDone": {
     "placeholders": {
       "count": {
@@ -879,8 +822,7 @@
   "defaultClassType": "General class",
   "sessionCreated": "Class added",
   "sessionCreateRequiredFields": "Course name and room are required",
-  "sessionTimeConflict": "Another class overlaps this time slot",
-  "sessionSavedWithOverride": "Saved. Replaced {count} overlapping class(es).",
+  "sessionSavedWithOverride": "Saved. Replaced {count, plural, =1{1 overlapping class} other{{count} overlapping classes}}.",
   "@sessionSavedWithOverride": {
     "placeholders": {
       "count": {
@@ -889,7 +831,7 @@
     }
   },
   "importStrategyTitle": "Duplicate weeks detected",
-  "importStrategyMessage": "{count} week(s) in this import already contain classes. Choose how to import them.",
+  "importStrategyMessage": "{count, plural, =1{1 week in this import already contains classes.} other{{count} weeks in this import already contain classes.}} Choose how to import them.",
   "@importStrategyMessage": {
     "placeholders": {
       "count": {
@@ -933,7 +875,7 @@
       }
     }
   },
-  "searchResultsTruncated": "Showing first {count} results only",
+  "searchResultsTruncated": "{count, plural, =1{Showing only the first result} other{Showing only the first {count} results}}",
   "@searchResultsTruncated": {
     "placeholders": {
       "count": {
@@ -1041,15 +983,7 @@
   "reminderResyncFailedBanner": "Reminders could not be synced. Tap Resync to try again.",
   "reminderScheduleVerifyFailed": "Reminders were saved, but Android did not queue them. Check notification, exact alarm, and battery settings, then resync.",
   "reminderScheduleVerifyFailedBanner": "Android did not queue any reminders. Check notification, exact alarm, and battery settings, then resync.",
-  "reminderScheduledCount": "{count} reminder(s) scheduled",
-  "reminderRegisteredAlarmCount": "{count} background reminder(s) registered",
-  "@reminderRegisteredAlarmCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
+  "reminderScheduledCount": "{count, plural, =1{1 reminder} other{{count} reminders}} scheduled",
   "@reminderScheduledCount": {
     "placeholders": {
       "count": {
@@ -1066,6 +1000,7 @@
   "trashSubtitle": "Deleted classes are kept for 7 days",
   "trashEmpty": "No recently deleted classes",
   "trashDeletedAt": "Deleted {time}",
+  "@trashDeletedAt": {"placeholders": {"time": {"type": "String"}}},
   "trashRestoreSelected": "Restore selected",
   "trashRestoreAll": "Restore all",
   "trashEmptyAction": "Empty trash",
@@ -1073,14 +1008,18 @@
   "trashEmptyConfirm1Content": "All recently deleted classes will be permanently removed.",
   "trashEmptyConfirm2Title": "Permanently delete?",
   "trashEmptyConfirm2Content": "This action cannot be undone.",
-  "trashRestoreResult": "Restored {restored}; skipped {skipped} conflicting class(es)",
+  "trashRestoreResult": "Restored {restored} and skipped {skipped, plural, =1{1 conflicting class} other{{skipped} conflicting classes}}",
+  "@trashRestoreResult": {"placeholders": {"restored": {"type": "int"}, "skipped": {"type": "int"}}},
   "courseScopeTitle": "Apply changes to",
   "courseScopeSingle": "This class only",
   "courseScopeFromSelected": "This and future classes",
   "courseScopeAll": "All matching classes",
-  "courseOperationSummary": "{count} class(es), {start} to {end}. {conflicts} conflict(s) will be replaced.",
-  "courseBatchUpdated": "Updated {count} class(es)",
-  "courseBatchDeleted": "Deleted {count} class(es)",
+  "courseOperationSummary": "{count, plural, =1{1 class} other{{count} classes}}, {start} to {end}. {conflicts, plural, =1{1 conflict} other{{conflicts} conflicts}} will be replaced.",
+  "@courseOperationSummary": {"placeholders": {"count": {"type": "int"}, "start": {"type": "String"}, "end": {"type": "String"}, "conflicts": {"type": "int"}}},
+  "courseBatchUpdated": "Updated {count, plural, =1{1 class} other{{count} classes}}",
+  "@courseBatchUpdated": {"placeholders": {"count": {"type": "int"}}},
+  "courseBatchDeleted": "Deleted {count, plural, =1{1 class} other{{count} classes}}",
+  "@courseBatchDeleted": {"placeholders": {"count": {"type": "int"}}},
   "backupIncludesSettings": "Includes appearance, schedule, reminder and course color settings",
   "restorePreviewSummary": "Backup v{version} ({count, plural, =1{1 class} other{{count} classes}})\n{start} to {end}",
   "@restorePreviewSummary": {"placeholders": {"version": {"type": "int"}, "count": {"type": "int"}, "start": {"type": "String"}, "end": {"type": "String"}}},
@@ -1105,17 +1044,21 @@
   "batchSelectEven": "Even weeks",
   "batchClearWeeks": "Clear",
   "batchMeetingTitle": "Meeting {index}",
+  "@batchMeetingTitle": {"placeholders": {"index": {"type": "int"}}},
   "batchWeekOption": "Week {week}",
+  "@batchWeekOption": {"placeholders": {"week": {"type": "int"}}},
   "batchRequiredFields": "Enter a course name and a room for every meeting",
   "batchNoWeeks": "Select at least one class week",
   "batchNoMeetings": "Add at least one weekly meeting",
   "batchInvalidTime": "Every meeting must end after it starts",
   "batchMeetingOverlap": "Weekly meetings on the same day cannot overlap",
   "batchPreviewTitle": "Confirm recurring classes",
-  "batchPreviewSummary": "{generated} classes will be created; {conflicts} existing classes conflict.",
+  "batchPreviewSummary": "{generated, plural, =1{1 class} other{{generated} classes}} will be created. {conflicts, plural, =1{1 existing class conflicts.} other{{conflicts} existing classes conflict.}}",
+  "@batchPreviewSummary": {"placeholders": {"generated": {"type": "int"}, "conflicts": {"type": "int"}}},
   "batchSkipConflicts": "Skip conflicts",
   "batchOverwriteConflicts": "Replace conflicts",
-  "batchCreateResult": "Added {created}, skipped {skipped}, and replaced {overwritten} conflicting classes",
+  "batchCreateResult": "Added {created}, skipped {skipped}, and replaced {overwritten, plural, =1{1 conflicting class} other{{overwritten} conflicting classes}}",
+  "@batchCreateResult": {"placeholders": {"created": {"type": "int"}, "skipped": {"type": "int"}, "overwritten": {"type": "int"}}},
   "courseScopeMeetingFromSelected": "This meeting from here",
   "courseScopeMeetingAll": "All weeks of this meeting",
   "courseScopeCourseCommon": "Common details for the whole course",
@@ -1172,7 +1115,6 @@
   "reminderInvalid": "Check numeric ranges, the required name and invalid placeholders",
   "reminderSound": "Sound",
   "reminderVibration": "Vibration",
-  "reminderDuration": "Duration (5–300 seconds)",
   "reminderSystemSound": "Choose system sound",
   "reminderImportSound": "Import audio (MP3/M4A/WAV, up to 5 MiB)",
   "reminderPreviewSound": "Preview / stop",
@@ -1194,7 +1136,6 @@
   "scheduleFitPage": "Fit to page",
   "scheduleFitPageHint": "Show 08:00–22:00 in full. Course text may be hidden; select a course for details.",
   "themeMulticolor": "Multicolor palette",
-  "themeMulticolorOff": "Original palette",
   "themeSchemeNames": "Vibrant|Expressive|Rainbow|Fruit salad|Content|Fidelity|Neutral|Monochrome",
   "templateLeadMinutes": "Lead minutes",
   "templateCourseCount": "Course count",
@@ -1258,11 +1199,10 @@
   "androidEnhancedReminderDisable": "Turn off",
   "androidOriginOsSettings": "System background settings",
   "androidOriginOsSettingsSubtitle": "In system settings, allow autostart and remove background battery restrictions. If available, lock Orbit in Recents.",
-  "androidOpenAutostartSettings": "Open settings",
   "androidForcedStopDetected": "Orbit was force-stopped",
   "androidForcedStopDetectedSubtitle": "Force-stopping Orbit cancels its scheduled alarms. Check the background settings below, then run the one-minute test again.",
   "androidReminderReliability": "Reminder registration",
-  "androidReminderReliabilityStatus": "{registered} of {stored} future reminders are registered with Android.",
+  "androidReminderReliabilityStatus": "Android has registered {registered} of {stored, plural, =1{1 future reminder} other{{stored} future reminders}}.",
   "@androidReminderReliabilityStatus": {"placeholders": {"registered": {"type": "int"}, "stored": {"type": "int"}}},
   "androidReminderDiagnostics": "Reminder diagnostics",
   "androidReminderDiagnosticsEmpty": "No native reminder events recorded yet.",
@@ -1370,7 +1310,6 @@
   "webdavOffline": "Offline",
   "webdavSyncFailed": "Sync failed",
   "webdavHasConflicts": "Conflicts",
-  "webdavWaitingMerge": "Initial merge required",
   "webdavSyncContent": "Sync content",
   "webdavSyncPreferences": "Sync preferences",
   "webdavAutoSync": "Automatic sync",
@@ -1406,13 +1345,11 @@
   "webdavKeepLocal": "Keep local",
   "webdavUseRemote": "Use cloud version",
   "webdavConfirmMerge": "Confirm and sync",
-  "webdavReviewMerge": "Review initial merge",
   "webdavPrivacy": "Privacy policy",
   "webdavConflictTitle": "Sync conflicts",
   "webdavNoConflicts": "No unresolved conflicts",
   "webdavConflictHint": "The local and cloud versions differ. Choose the version to keep.",
   "webdavConflictHistoryTitle": "Conflict history",
-  "webdavConflictHistoryHint": "Past conflicting edits, newest first. Resolved conflicts remain here.",
   "webdavConflictHistoryEmpty": "No conflicts yet.",
   "webdavConflictHistoryResolved": "Resolved",
   "webdavConflictHistoryPending": "Pending",
@@ -1427,7 +1364,7 @@
   "webdavConfirmingMerge": "Merging…",
   "webdavMergeAllLocal": "Keep all local",
   "webdavMergeAllRemote": "Use cloud for all",
-  "webdavMergeProgress": "Resolved {resolved}/{total} conflicts",
+  "webdavMergeProgress": "Resolved {resolved}/{total, plural, =1{1 conflict} other{{total} conflicts}}",
   "@webdavMergeProgress": {"placeholders": {"resolved": {"type": "int"}, "total": {"type": "int"}}},
   "webdavConflictExpand": "{count, plural, =1{Review 1 conflict} other{Review {count} conflicts}}",
   "@webdavConflictExpand": {"placeholders": {"count": {"type": "int"}}},

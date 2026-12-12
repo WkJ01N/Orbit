@@ -7,6 +7,7 @@ import 'package:orbit/features/grid/grid_delete_targets.dart';
 import 'package:orbit/features/grid/grid_selection.dart';
 import 'package:orbit/features/session/deletion_feedback.dart';
 import 'package:orbit/features/session/session_metadata.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/grid_action_text.dart';
@@ -130,7 +131,9 @@ class _GridDeleteConfirmationState
       Navigator.pop(context, true);
     } catch (error) {
       if (mounted) {
-        setState(() => _error = l10n.gridBatchDeleteFailed('$error'));
+        setState(
+          () => _error = l10n.gridBatchDeleteFailed(l10n.errorDetail(error)),
+        );
       }
     } finally {
       if (container.read(gridSelectionProvider).active) {

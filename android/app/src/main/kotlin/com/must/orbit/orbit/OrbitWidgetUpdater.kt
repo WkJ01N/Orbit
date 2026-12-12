@@ -204,14 +204,14 @@ object OrbitWidgetUpdater {
 
             val roomText = focusSession.room.ifBlank { strings.noLocationFallback }
             val timeRange = strings.formatTimeRange(focusSession.startAt, focusSession.endAt)
-            views.setTextViewText(R.id.widget_subtitle, "$timeRange · $roomText")
+            views.setTextViewText(R.id.widget_subtitle, timeRange + strings.separator + roomText)
             views.setTextColor(R.id.widget_subtitle, palette.onSurfaceVariant)
 
             val extraParts = buildList {
                 if (isOngoing && nextToday != null) {
-                    add("${strings.nextClassBadge}: ${strings.formatTime(nextToday.startAt)} ${nextToday.displayName}")
+                    add(strings.nextClassAt(strings.formatTime(nextToday.startAt), nextToday.displayName))
                 } else if (focusSession.teachers.isNotEmpty()) {
-                    add(focusSession.teachers.joinToString(", "))
+                    add(focusSession.teachers.joinToString(strings.teacherSeparator))
                 }
                 if (config.showDeadlines && snapshot.upcomingDeadlines.isNotEmpty()) {
                     add(strings.pendingDeadlinesSummary(snapshot.upcomingDeadlines.size))
@@ -219,7 +219,7 @@ object OrbitWidgetUpdater {
             }
             if (spacious && extraParts.isNotEmpty()) {
                 views.setViewVisibility(R.id.widget_extra, View.VISIBLE)
-                views.setTextViewText(R.id.widget_extra, extraParts.joinToString(" · "))
+                views.setTextViewText(R.id.widget_extra, extraParts.joinToString(strings.separator))
                 views.setTextColor(R.id.widget_extra, palette.onSurfaceVariant)
             } else {
                 views.setViewVisibility(R.id.widget_extra, View.GONE)

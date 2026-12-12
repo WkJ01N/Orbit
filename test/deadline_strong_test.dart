@@ -123,6 +123,14 @@ void main() {
     final d = sample().copyWith(strongReminderEnabled: true);
     for (final entry in {
       const Locale('en'): 'Open Orbit',
+      const Locale('zh'): '打开 Orbit',
+      const Locale('zh', 'HK'): '開啟 Orbit',
+      const Locale('zh', 'MO'): '開啟 Orbit',
+      const Locale.fromSubtags(
+        languageCode: 'zh',
+        scriptCode: 'Hans',
+        countryCode: 'TW',
+      ): '打开 Orbit',
       const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'):
           '打开 Orbit',
       const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'):
@@ -137,7 +145,11 @@ void main() {
       final spec = specs.single;
       expect(spec.localeTag, entry.key.toLanguageTag());
       expect(spec.acknowledgeLabel, entry.value);
-      expect(windowsReminderXml(spec), contains(entry.value));
+      final xml = windowsReminderXml(spec);
+      expect(xml, contains(entry.value));
+      if (entry.key.languageCode == 'zh') {
+        expect(xml, contains(entry.value == '打开 Orbit' ? '强提醒：打开' : '強提醒：開啟'));
+      }
     }
   });
   test(

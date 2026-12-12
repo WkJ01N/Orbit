@@ -1,3 +1,4 @@
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/notification_copy.dart';
 import 'package:orbit/models/reminder_settings.dart';
@@ -24,7 +25,7 @@ ClassLeadNotificationText buildClassLeadNotificationText({
 }) {
   final teachers = session.teachers.isEmpty
       ? copy.teachersNotProvided
-      : session.teachers.join('、');
+      : session.teachers.join(localeListSeparator(copy.deadlineText.locale));
   final timeLabel = formatTimeOfDay(session.startAt);
   final variables = {
     'course': session.courseName,

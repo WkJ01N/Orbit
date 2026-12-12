@@ -2,6 +2,7 @@ import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
+import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/providers/app_providers.dart';
@@ -67,7 +68,7 @@ class _SessionNoteSheetState extends ConsumerState<SessionNoteSheet> {
         ScaffoldMessenger.of(context).showAppSnackBar(
           SnackBar(
             duration: const Duration(seconds: 6),
-            content: Text(l10n.sessionSaveFailed('$e')),
+            content: Text(l10n.sessionSaveFailed(l10n.errorDetail(e))),
           ),
         );
       }

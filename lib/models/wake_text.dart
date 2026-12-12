@@ -57,7 +57,7 @@ class WakeText extends OrbitFeatureText {
     '剩餘 $n 秒',
   );
   String preparing(int n) =>
-      pick('Get ready · $n s', '准备倒计时 $n 秒', '準備倒數 $n 秒');
+      pick('Get ready ($n s)', '准备倒计时 $n 秒', '準備倒數 $n 秒');
   String numberDone(String n) => pick('$n completed', '已完成 $n', '已完成 $n');
   String get retry => pick('Retry task', '重新答题', '重新答題');
   String get timeout => pick(

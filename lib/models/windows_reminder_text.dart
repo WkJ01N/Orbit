@@ -32,8 +32,11 @@ class WindowsReminderText extends OrbitFeatureText {
     '音频正在播放，但通知不可用，请检查通知设置。',
     '音訊正在播放，但通知無法使用，請檢查通知設定。',
   );
-  String pending(int n) =>
-      pick('$n scheduled reminders', '已安排 $n 条提醒', '已排程 $n 則提醒');
+  String pending(int n) => pick(
+    n == 1 ? '1 scheduled reminder' : '$n scheduled reminders',
+    '已安排 $n 条提醒',
+    '已排程 $n 則提醒',
+  );
   String stage(String value) => switch (value) {
     'task' => pick('Task registration', '计划任务注册', '排程工作註冊'),
     'registration' => pick('Notification registration', '通知注册', '通知註冊'),

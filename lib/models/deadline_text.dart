@@ -9,13 +9,7 @@ class DeadlineText {
   factory DeadlineText.of(BuildContext context) =>
       DeadlineText(Localizations.localeOf(context));
 
-  factory DeadlineText.fromTag(String tag) => DeadlineText(
-    tag.startsWith('en')
-        ? const Locale('en')
-        : tag.toLowerCase().contains('hans')
-        ? const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans')
-        : const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
-  );
+  factory DeadlineText.fromTag(String tag) => DeadlineText(localeFromTag(tag));
 
   String pick(String en, String hans, String hant) =>
       pickLocalized(locale, en, hans, hant);
@@ -38,7 +32,8 @@ class DeadlineText {
   String get reopen => pick('Reopen', '重新打开', '重新開啟');
   String get completed => pick('Completed', '已完成', '已完成');
   String get overdue => pick('Overdue', '已逾期', '已逾期');
-  String completedCount(int count) => '$completed ($count)';
+  String completedCount(int count) =>
+      localeParenthetical(locale, completed, '$count');
   String timeLeft(Duration remaining) {
     if (remaining > const Duration(days: 1)) {
       final days = remaining.inDays;
@@ -75,7 +70,6 @@ class DeadlineText {
       pick('Could not save DDL.', '无法保存 DDL。', '無法儲存 DDL。');
   String get deleteConfirm =>
       pick('Delete this DDL?', '删除这条 DDL？', '刪除這條 DDL？');
-  String get none => pick('No DDL yet', '暂无 DDL', '暫無 DDL');
   String get due => pick('Due', '截止', '截止');
   String reminderTitle(String subject, String task) => subject.trim().isEmpty
       ? pick('DDL: $task', '赶 DDL：$task', '趕 DDL：$task')

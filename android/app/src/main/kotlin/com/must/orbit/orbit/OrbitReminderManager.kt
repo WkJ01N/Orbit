@@ -320,13 +320,30 @@ object OrbitReminderManager {
         val acknowledge = meta.optString("acknowledgeLabel")
         if (!strong && rule.isNotEmpty() && rule != "null" && acknowledge.isNotEmpty()) action("ack", acknowledge)
         if (strong && !terminal) {
-            val label=meta.optString("stopLabel","Stop")
-            val locale=meta.optString("localeTag")
-            val english=if(locale.isNotEmpty()) locale.startsWith("en") else label=="Stop"
-            val traditional=if(locale.isNotEmpty()) locale.contains("Hant") || locale=="zh" || locale.contains("TW") else label.contains("停") && record.body.contains("課")
-            val guide=if(deadline) { if(english) "Strong reminder: open Orbit to stop" else if(traditional) "強提醒：開啟 Orbit 即可關閉" else "强提醒：打开 Orbit 即可关闭" } else if(english) "Strong reminder: open Orbit and finish the task to stop" else if(traditional) "強提醒：點擊開啟 Orbit，完成答題後結束提醒" else "强提醒：点击打开 Orbit，完成答题后结束提醒"
-            builder.setContentText("${record.body} · $guide").setStyle(Notification.BigTextStyle().bigText("${record.body}\n$guide"))
-            builder.addAction(Notification.Action.Builder(null,if(deadline) meta.optString("acknowledgeLabel","Open Orbit") else if(english) "Open and answer" else if(traditional) "開啟並答題" else "打开并答题",content).build())
+            val label = meta.optString("stopLabel", "Stop")
+            val locale = OrbitNativeLocale.fromTag(meta.optString("localeTag")) ?: when {
+                label == "Stop" -> OrbitNativeLocale.EN
+                label.contains("停") && record.body.contains("課") -> OrbitNativeLocale.ZH_HANT
+                else -> OrbitNativeLocale.ZH_HANS
+            }
+            val guide = if (deadline) {
+                locale.pick("Strong reminder: open Orbit to stop", "强提醒：打开 Orbit 即可关闭", "強提醒：開啟 Orbit 即可關閉")
+            } else {
+                locale.pick(
+                    "Strong reminder: open Orbit and finish the task to stop",
+                    "强提醒：点击打开 Orbit，完成答题后结束提醒",
+                    "強提醒：點擊開啟 Orbit，完成答題後結束提醒",
+                )
+            }
+            builder.setContentText(locale.withDetail(record.body, guide))
+                .setStyle(Notification.BigTextStyle().bigText("${record.body}\n$guide"))
+            val actionLabel = if (deadline) {
+                acknowledge.takeIf { it.isNotBlank() && it != "null" }
+                    ?: locale.pick("Open Orbit", "打开 Orbit", "開啟 Orbit")
+            } else {
+                locale.pick("Open and answer", "打开并答题", "開啟並答題")
+            }
+            builder.addAction(Notification.Action.Builder(null, actionLabel, content).build())
             val dismiss=Intent(context,OrbitReminderActionReceiver::class.java).setAction("strong_dismiss")
             dismiss.data=android.net.Uri.parse("orbit://reminder/${record.notificationId}/dismiss")
             builder.setDeleteIntent(PendingIntent.getBroadcast(context,record.notificationId,dismiss,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))

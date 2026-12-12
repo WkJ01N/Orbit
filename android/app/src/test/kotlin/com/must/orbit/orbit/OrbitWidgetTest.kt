@@ -3,6 +3,7 @@ package com.must.orbit.orbit
 import android.app.AlarmManager
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.res.Configuration
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Rect
 import android.os.Bundle
@@ -26,6 +27,7 @@ import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -264,6 +266,39 @@ class OrbitWidgetTest {
     }
 
     @Test
+    fun explicitScriptTakesPrecedenceAndMissingTagsFollowTheDevice() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("zh-Hant-CN"))
+            for (tag in listOf("zh", "zh_CN", "zh-SG", "zh-Hans-HK", " zh_hans_TW ")) {
+                assertEquals(tag, OrbitNativeLocale.ZH_HANS, OrbitWidgetStrings.resolveLocale(tag))
+            }
+            assertEquals(OrbitNativeLocale.EN, OrbitWidgetStrings.resolveLocale("en_US"))
+            assertEquals(OrbitNativeLocale.ZH_HANT, OrbitWidgetStrings.resolveLocale(null))
+            Locale.setDefault(Locale.ENGLISH)
+            for (tag in listOf("zh-TW", "zh-HK", "zh_mo", "zh_Hant_CN", "ZH-HANT-SG")) {
+                assertEquals(tag, OrbitNativeLocale.ZH_HANT, OrbitWidgetStrings.resolveLocale(tag))
+            }
+            assertEquals(OrbitNativeLocale.EN, OrbitWidgetStrings.resolveLocale(""))
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun widgetPreviewSummaryMatchesTheLocalizedRuntimeText() {
+        for (tag in listOf("en-US", "zh-CN", "zh-TW")) {
+            val configuration = Configuration(context.resources.configuration).apply {
+                setLocale(Locale.forLanguageTag(tag))
+            }
+            val localized = context.createConfigurationContext(configuration)
+            val strings = OrbitWidgetStrings.forConfig(OrbitWidgetStore.load(context).copy(localeTag = tag))
+            assertEquals(tag, strings.headerSummary(1, 1, 1), localized.getString(R.string.widget_sample_summary))
+            assertEquals(tag, "14:00 - 15:30" + strings.separator + "A204", localized.getString(R.string.widget_sample_subtitle))
+        }
+    }
+
+    @Test
     fun updaterBuildsCompactAndSpaciousNextClassViewsAndDdlFallback() {
         insertSession("next", "2026-11-27", "2026-11-27T14:00:00", "2026-11-27T15:30:00", name = "Compiler Design", room = "B301")
         insertDeadline("d1", "Homework 5", "2026-11-27T15:00:00Z", subject = "Compilers")
@@ -296,7 +331,7 @@ class OrbitWidgetTest {
         )
         compactRoot.layout(0, 0, width, height)
         val subtitle = compactRoot.findViewById<TextView>(R.id.widget_subtitle)
-        assertEquals("14:00 - 15:30 · B301", subtitle.text.toString())
+        assertEquals("14:00 - 15:30, B301", subtitle.text.toString())
         val subtitleBounds = Rect().also {
             subtitle.getDrawingRect(it)
             compactRoot.offsetDescendantRectToMyCoords(subtitle, it)
@@ -313,7 +348,14 @@ class OrbitWidgetTest {
         )
         val spaciousRoot = spaciousViews.apply(context, FrameLayout(context))
         assertEquals(View.VISIBLE, spaciousRoot.findViewById<TextView>(R.id.widget_extra).visibility)
-        assertTrue(spaciousRoot.findViewById<TextView>(R.id.widget_extra).text.toString().contains("DDL"))
+        assertEquals("Prof. Chen, 1 pending DDL", spaciousRoot.findViewById<TextView>(R.id.widget_extra).text.toString())
+
+        val traditional = OrbitWidgetUpdater.buildNextClassViews(
+            context, beforeNext, config.copy(localeTag = "zh-HK"),
+            Bundle().apply { putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120) }, zone,
+        ).apply(context, FrameLayout(context))
+        assertEquals("14:00 - 15:30，B301", traditional.findViewById<TextView>(R.id.widget_subtitle).text.toString())
+        assertEquals("Prof. Chen，1 項待完成 DDL", traditional.findViewById<TextView>(R.id.widget_extra).text.toString())
 
         val afterClasses = OrbitWidgetRepository.loadSnapshot(context, config, millis(2026, 11, 27, 20, 0), zone)
         val ddlFallback = OrbitWidgetUpdater.buildNextClassViews(context, afterClasses, config, zoneId = zone)

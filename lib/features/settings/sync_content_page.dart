@@ -1,3 +1,7 @@
+import 'package:orbit/features/settings/webdav_connection_form.dart'
+    show webDavErrorMessage;
+import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:flutter/material.dart';
@@ -19,7 +23,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
   SyncScopeMode _mode = SyncScopeMode.perDevice;
   bool _busy = false;
   Set<SyncCategory> _pending = {};
-  String? _error;
+  Object? _error;
   @override
   void initState() {
     super.initState();
@@ -46,7 +50,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = e);
     }
   }
 
@@ -92,7 +96,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
       }
       await ref.read(accountSyncProvider.notifier).synchronizeNow();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -173,7 +177,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                 title: Text(t.shared),
                 content: PageModule(
                   child: Text(
-                    '${t.sharedConfirm}\n\n${_selection!.enabled.map(t.category).join('、')}',
+                    '${t.sharedConfirm}\n\n${_selection!.enabled.map(t.category).join(localeListSeparator(t.locale))}',
                   ),
                 ),
                 actions: [
@@ -203,7 +207,7 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
       await ref.read(syncScopeServiceProvider).setMode(value);
       await _load();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -212,13 +216,16 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
   @override
   Widget build(BuildContext context) {
     final t = SyncUpdateText.of(context);
+    final error = _error == null
+        ? null
+        : webDavErrorMessage(AppLocalizations.of(context)!, _error!);
     return BackgroundScaffold(
       appBar: AppBar(title: PageModule(child: Text(t.content))),
       body: _selection == null
           ? Center(
-              child: _error == null
+              child: error == null
                   ? const CircularProgressIndicator()
-                  : PageModule(child: Text(_error!)),
+                  : PageModule(child: Text(error)),
             )
           : ListView(
               children: [
@@ -227,10 +234,10 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                   child: PageModule(child: Text(t.scopeHint)),
                 ),
                 if (_busy) const LinearProgressIndicator(),
-                if (_error != null)
+                if (error != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: PageModule(child: Text(_error!)),
+                    child: PageModule(child: Text(error)),
                   ),
                 RadioGroup<SyncScopeMode>(
                   groupValue: _mode,
