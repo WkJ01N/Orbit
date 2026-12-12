@@ -1159,7 +1159,7 @@ abstract class AppLocalizations {
   /// No description provided for @wemustImportDescription.
   ///
   /// In en, this message translates to:
-  /// **'Sign in to import your Macau University of Science and Technology timetable from WeMUST. Update it in one tap or automatically. Credentials are encrypted on this device.'**
+  /// **'Sign in to WeMUST to sync classes and exams in one tap or automatically. Your credentials are encrypted on this device.'**
   String get wemustImportDescription;
 
   /// No description provided for @wemustSignInImport.
@@ -1351,7 +1351,7 @@ abstract class AppLocalizations {
   /// No description provided for @wemustSummary.
   ///
   /// In en, this message translates to:
-  /// **'Term {term} ({total, plural, one{1 class} other{{total} classes}})\n{changes}'**
+  /// **'Term {term} ({total, plural, one{1 entry} other{{total} entries}})\n{changes}'**
   String wemustSummary(String term, int total, String changes);
 
   /// No description provided for @wemustLastChecked.

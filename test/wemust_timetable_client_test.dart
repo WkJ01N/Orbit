@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/services/wemust_signature.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
 
 const _appUrl = 'https://classtimetable-coes-wmweb.must.edu.mo/';
@@ -21,12 +22,14 @@ class _MockTransport implements WemustHttpTransport {
 
   final List<WemustHttpResponse> responses;
   final requests = <WemustHttpRequest>[];
+  Future<void> Function(WemustHttpRequest)? beforeResponse;
 
   @override
   Future<WemustHttpResponse> send(WemustHttpRequest request) async {
     final index = requests.length;
     requests.add(request);
     expect(index, lessThan(responses.length), reason: 'Unexpected $request');
+    await beforeResponse?.call(request);
     return responses[index];
   }
 }
@@ -365,6 +368,193 @@ void main() {
   });
 
   group('timetable API', () {
+    test('collects mixed windows and signs one detail GET per exam', () async {
+      const lesson = {'id': 17, 'lessonDate': '2026-09-01'};
+      const exam = {
+        'id': 17,
+        'termCode': '2609',
+        'examDate': '2026-09-15',
+        'type': 'FINAL_EXAM',
+        'course': {'courseCode': 'CS101'},
+        'seatNo': 'A1',
+      };
+      const fallback = {
+        'examDate': '2026-10-20',
+        'examStartTime': '08:30',
+        'classCode': 'A',
+        'courseCode': 'CS101',
+      };
+      final transport = _MockTransport([
+        _jsonResponse({
+          'model': {
+            'lesson': [lesson],
+            'exam': [exam, fallback],
+          },
+        }),
+        _jsonResponse({
+          'model': {
+            'exams': [
+              {'examId': '17', 'termCode': 2609},
+              {...exam, 'termCode': '2606'},
+            ],
+            'examList': [
+              {...fallback, 'roomCode': 'R4'},
+              {'examId': 'e-2', 'classroomCode': 'R5'},
+            ],
+          },
+        }),
+        _jsonResponse({
+          'model': {
+            'type': 'OPEN_BOOK',
+            'course': {'courseName': '算法'},
+            'classdata': {'code': 'A'},
+            'seatNo': 'A12',
+            'useToolList': ['CALC'],
+            'otherRequirement': 'Bring ID',
+          },
+        }),
+        _jsonResponse({'success': false}, statusCode: 503),
+        _jsonResponse({
+          'model': {'seatNo': 12},
+        }),
+      ]);
+      final result = await WemustTimetableClient(transport: transport)
+          .fetchTermLessons(
+            token: _token,
+            termCode: '2609',
+            start: DateTime(2026, 9),
+            end: DateTime(2026, 10, 20),
+          );
+      expect(result.lessons, [lesson]);
+      expect(result.exams, [
+        {
+          ...exam,
+          'examType': 'FINAL_EXAM',
+          'type': 'OPEN_BOOK',
+          'course': {'courseCode': 'CS101', 'courseName': '算法'},
+          'classdata': {'code': 'A'},
+          'seatNo': 'A12',
+          'useToolList': ['CALC'],
+          'otherRequirement': 'Bring ID',
+        },
+        fallback,
+        {...exam, 'termCode': '2606'},
+        {'examId': 'e-2', 'classroomCode': 'R5', 'seatNo': 12},
+      ]);
+      final details = transport.requests.skip(2);
+      expect(details.map((r) => r.uri.queryParameters['examId']), [
+        '17',
+        '17',
+        'e-2',
+      ]);
+      final nonces = <String>{};
+      for (final request in details) {
+        expect(request.method, 'GET');
+        expect(request.uri.path, '/classtimetable-coes/lessons/exams');
+        expect(request.headers['authorization'], _token);
+        final query = Map.of(request.uri.queryParameters);
+        final signature = query.remove('signature');
+        expect(query['lang'], 'zh_MO');
+        expect(query['nonce'], isNotEmpty);
+        expect(nonces.add(query['nonce']!), isTrue);
+        expect(signature, createWemustSignature(query));
+      }
+    });
+
+    test('a later cancellation prevents an obsolete detail lookup', () async {
+      const cancelled = {'examId': '42', 'status': 'CANCEL'};
+      final transport = _MockTransport([
+        _jsonResponse({
+          'model': {
+            'exam': [
+              {'id': 42},
+            ],
+          },
+        }),
+        _jsonResponse({
+          'model': {
+            'examList': [cancelled],
+          },
+        }),
+      ]);
+      final result = await WemustTimetableClient(transport: transport)
+          .fetchTermLessons(
+            token: _token,
+            termCode: '2609',
+            start: DateTime(2026, 9),
+            end: DateTime(2026, 10, 20),
+          );
+      expect(result.exams, [cancelled]);
+      expect(transport.requests, hasLength(2));
+    });
+
+    test('limits concurrent lookups and degrades per exam', () async {
+      final rows = [
+        for (var id = 1; id <= 7; id++)
+          {'id': id, 'seatNo': 'list-$id', 'currUserno': 'student'},
+      ];
+      var inFlight = 0;
+      var peak = 0;
+      final transport =
+          _MockTransport([
+              _jsonResponse({
+                'model': {'exam': rows},
+              }),
+              for (var id = 1; id <= rows.length; id++)
+                _jsonResponse({
+                  'model': id == 3 ? [] : {'seatNo': 'detail-$id'},
+                }),
+            ])
+            ..beforeResponse = (request) async {
+              final id = request.uri.queryParameters['examId'];
+              if (id == null) return;
+              inFlight++;
+              if (inFlight > peak) peak = inFlight;
+              await Future<void>.delayed(Duration.zero);
+              inFlight--;
+              if (id == '2') throw const SocketException('offline');
+            };
+      final result = await WemustTimetableClient(transport: transport)
+          .fetchTermLessons(
+            token: _token,
+            termCode: '2609',
+            start: DateTime(2026, 9),
+            end: DateTime(2026, 9),
+          );
+      expect(peak, 3);
+      expect(result.studentNumber, 'student');
+      expect(result.lessons, isEmpty);
+      expect(result.exams.map((e) => e['seatNo']), [
+        'detail-1',
+        'list-2',
+        'list-3',
+        'detail-4',
+        'detail-5',
+        'detail-6',
+        'detail-7',
+      ]);
+    });
+
+    test('attendance ignores exams without requesting their details', () async {
+      final transport = _MockTransport([
+        _jsonResponse({
+          'model': {
+            'exam': [
+              {'id': 17},
+            ],
+          },
+        }),
+      ]);
+      final lessons = await WemustTimetableClient(transport: transport)
+          .fetchLessonsInRange(
+            _token,
+            start: DateTime(2026, 9),
+            end: DateTime(2026, 9),
+          );
+      expect(lessons, isEmpty);
+      expect(transport.requests, hasLength(1));
+    });
+
     test('does not fall back to terms when the session expired', () async {
       for (final response in [
         const WemustHttpResponse(statusCode: 401, body: '<html>login</html>'),

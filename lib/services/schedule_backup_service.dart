@@ -499,7 +499,7 @@ class ScheduleBackupService {
             !_validDate(item['date']) ||
             session.examLeadMinutes < 0 ||
             session.examLeadMinutes > 10080 ||
-            (session.isExam && !session.id.startsWith('exam|')) ||
+            (session.isExam && !CourseSession.isExamId(session.id)) ||
             (item['kind'] != null &&
                 !['course', 'exam'].contains(item['kind']))) {
           throw const FormatException('session');

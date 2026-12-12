@@ -19,11 +19,13 @@ export 'must_cas_client.dart'
 class WemustTermFetchResult {
   const WemustTermFetchResult({
     required this.lessons,
+    this.exams = const [],
     this.studentName,
     this.studentNumber,
   });
 
   final List<Map<String, dynamic>> lessons;
+  final List<Map<String, dynamic>> exams;
   final String? studentName;
   final String? studentNumber;
 }
@@ -191,6 +193,15 @@ class WemustTimetableClient {
 
     final lessons = <Map<String, dynamic>>[];
     final seen = <Object>{};
+    final examsByKey = <(String?, String), Map<String, dynamic>>{};
+    void collectExam(Map<String, dynamic> exam) {
+      final key = (_nonemptyText(exam['termCode']), wemustExamKey(exam));
+      // A cancellation in a later window supersedes an earlier active row.
+      if (!examsByKey.containsKey(key) || isWemustCancelled(exam)) {
+        examsByKey[key] = exam;
+      }
+    }
+
     while (!windowStart.isAfter(lastDay)) {
       final limit = windowStart.add(const Duration(days: 41));
       final windowEnd = limit.isBefore(lastDay) ? limit : lastDay;
@@ -202,7 +213,7 @@ class WemustTimetableClient {
           'endDate': _dateString(windowEnd),
         },
       );
-      for (final lesson in _lessons(model)) {
+      for (final lesson in _lessons(model, onExam: collectExam)) {
         final id = _nonemptyText(lesson['id']);
         final code = _nonemptyText(lesson['courseCode']);
         // Without a code the mapper derives identity from localized fields.
@@ -227,12 +238,93 @@ class WemustTimetableClient {
       }
       windowStart = windowEnd.add(const Duration(days: 1));
     }
-    final first = lessons.firstOrNull;
+    // Enrich only once per exam, keeping the original order. Await the
+    // entire batch before retrying an expired token or starting more work.
+    const concurrency = 3;
+    final exams = examsByKey.values.toList();
+    final enriched = <Map<String, dynamic>>[];
+    for (var i = 0; i < exams.length; i += concurrency) {
+      enriched.addAll(
+        await Future.wait(
+          exams
+              .skip(i)
+              .take(concurrency)
+              .map((exam) => _enrichExam(token, exam)),
+        ),
+      );
+    }
+    final rows = lessons.followedBy(enriched);
+    String? firstValue(String key) =>
+        rows.map((row) => _nonemptyText(row[key])).nonNulls.firstOrNull;
     return WemustTermFetchResult(
       lessons: List.unmodifiable(lessons),
-      studentName: _nonemptyText(first?['currUsername']),
-      studentNumber: _nonemptyText(first?['currUserno']),
+      exams: List.unmodifiable(enriched),
+      studentName: firstValue('currUsername'),
+      studentNumber: firstValue('currUserno'),
     );
+  }
+
+  Future<Map<String, dynamic>> fetchExamDetails(
+    String token,
+    Object examId,
+  ) async {
+    final model = await _signedGet(
+      token,
+      '/lessons/exams',
+      query: {'examId': '$examId'},
+    );
+    if (model is Map<String, dynamic>) return model;
+    throw const WemustClientException(
+      WemustAuthErrorCode.unexpectedResponse,
+      'WeMUST 考试详情格式无效。',
+    );
+  }
+
+  Future<Map<String, dynamic>> _enrichExam(
+    String token,
+    Map<String, dynamic> exam,
+  ) async {
+    final id = wemustExamId(exam);
+    if (id == null || isWemustCancelled(exam)) return exam;
+    final Map<String, dynamic> details;
+    try {
+      details = await fetchExamDetails(token, id);
+    } on WemustClientException catch (error) {
+      if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
+      return exam;
+    } on Exception {
+      // Transports can also fail before a response reaches the API parser.
+      return exam;
+    }
+    final term = _nonemptyText(exam['termCode']);
+    final detailTerm = _nonemptyText(details['termCode']);
+    if (term != null && detailTerm != null && term != detailTerm) return exam;
+    final student = _nonemptyText(exam['currUserno']);
+    final detailStudent = _nonemptyText(details['currUserno']);
+    if (student != null && detailStudent != null && student != detailStudent) {
+      throw const WemustClientException(
+        WemustAuthErrorCode.unexpectedResponse,
+        'WeMUST 课表身份不一致。',
+      );
+    }
+
+    final merged = {...exam};
+    // The list may call the exam category "type". Details use that same
+    // field for OPEN_BOOK / CLOSED_BOOK, so keep both pieces of information.
+    if (_nonemptyText(exam['examType']) == null &&
+        exam['type'] != null &&
+        details['type'] != null) {
+      merged['examType'] = exam['type'];
+    }
+    for (final MapEntry(:key, :value) in details.entries) {
+      if (key == 'id' || key == 'examId' || value == null) continue;
+      if (value is String && value.trim().isEmpty) continue;
+      final original = exam[key];
+      merged[key] = value is Map && original is Map
+          ? {...original, ...value}
+          : value;
+    }
+    return merged;
   }
 
   Future<List<WemustLesson>> fetchLessonsInRange(
@@ -605,20 +697,34 @@ String _dateString(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-'
     '${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
-Iterable<Map<String, dynamic>> _lessons(Object? value) sync* {
+Iterable<Map<String, dynamic>> _lessons(
+  Object? value, {
+  void Function(Map<String, dynamic>)? onExam,
+}) sync* {
   if (value is List) {
     for (final item in value) {
-      yield* _lessons(item);
+      yield* _lessons(item, onExam: onExam);
     }
   } else if (value is Map<String, dynamic>) {
     if (value.isEmpty) return;
     const wrappers = {'lesson', 'list', 'records', 'items', 'data'};
     var hasChildren = false;
     for (final entry in value.entries) {
+      if (const {'exam', 'exams', 'examList'}.contains(entry.key)) {
+        hasChildren = true;
+        final rows = entry.value;
+        if (onExam == null || rows == null) continue;
+        if (rows is! List) throw _invalidLessonWindow;
+        for (final exam in rows) {
+          if (exam is! Map<String, dynamic>) throw _invalidLessonWindow;
+          onExam(exam);
+        }
+        continue;
+      }
       if ((entry.value is List || entry.value is Map) &&
           (wrappers.contains(entry.key) || _parseDate(entry.key) != null)) {
         hasChildren = true;
-        yield* _lessons(entry.value);
+        yield* _lessons(entry.value, onExam: onExam);
       }
     }
     if (hasChildren) return;

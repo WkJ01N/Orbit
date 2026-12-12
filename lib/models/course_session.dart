@@ -69,6 +69,13 @@ class CourseSession {
   final String? periodTimePlanId;
   bool get archived => archivedAt != null;
   bool get visible => !archived || !archiveHidden;
+
+  static const wemustExamPrefix = 'wemust_exam:';
+
+  static bool isExamId(String id) =>
+      id.startsWith('exam|') ||
+      (id.startsWith(wemustExamPrefix) && id.length > wemustExamPrefix.length);
+
   Map<String, dynamic> get featurePayload => {
     'kind': kind.name,
     'semesterId': semesterId,
@@ -215,6 +222,7 @@ class CourseSession {
     bool? archiveHidden,
     bool? autoArchivePaused,
     String? linkedCourseKey,
+    bool clearLinkedCourseKey = false,
     int? startPeriod,
     String? periodTimePlanId,
   }) {
@@ -233,7 +241,9 @@ class CourseSession {
           (endAt != null && endAt != this.endAt
               ? false
               : this.autoArchivePaused),
-      linkedCourseKey: linkedCourseKey ?? this.linkedCourseKey,
+      linkedCourseKey: clearLinkedCourseKey
+          ? null
+          : linkedCourseKey ?? this.linkedCourseKey,
       startPeriod:
           startPeriod ??
           (startAt != null &&

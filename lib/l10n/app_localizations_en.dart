@@ -586,7 +586,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get wemustImportDescription =>
-      'Sign in to import your Macau University of Science and Technology timetable from WeMUST. Update it in one tap or automatically. Credentials are encrypted on this device.';
+      'Sign in to WeMUST to sync classes and exams in one tap or automatically. Your credentials are encrypted on this device.';
 
   @override
   String get wemustSignInImport => 'Sign in to WeMUST and import';
@@ -699,8 +699,8 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       total,
       locale: localeName,
-      other: '$total classes',
-      one: '1 class',
+      other: '$total entries',
+      one: '1 entry',
     );
     return 'Term $term ($_temp0)\n$changes';
   }

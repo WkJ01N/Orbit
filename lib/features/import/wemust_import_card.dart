@@ -1080,12 +1080,16 @@ Future<WemustRemovalChoice?> _confirmRemoval(
   final l = AppLocalizations.of(context)!;
   final (message, keep, replace) = switch (l.localeName) {
     'en' => (
-      'Existing classes may belong to another account. Replacing them will remove $removed and overwrite $replaced.',
-      'Keep old classes',
+      'Existing classes and exams may belong to another account. Replacing them will remove $removed and overwrite $replaced.',
+      'Keep existing',
       'Replace',
     ),
-    'zh_Hant' => ('舊課可能來自其他帳號。替換將移除 $removed 節、覆蓋 $replaced 節。', '保留舊課', '替換'),
-    _ => ('旧课可能来自其他账号。替换将移除 $removed 节、覆盖 $replaced 节。', '保留旧课', '替换'),
+    'zh_Hant' => (
+      '現有課程和考試可能來自其他帳號。替換將移除 $removed 節、覆蓋 $replaced 節。',
+      '保留舊課',
+      '替換',
+    ),
+    _ => ('现有课程和考试可能来自其他账号。替换将移除 $removed 节、覆盖 $replaced 节。', '保留旧课', '替换'),
   };
   return showDialog<WemustRemovalChoice>(
     context: context,

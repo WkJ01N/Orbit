@@ -297,7 +297,7 @@ class XlsxParser {
     }
     if (exam &&
         (meta['id'] is! String ||
-            !(meta['id'] as String).startsWith('exam|') ||
+            !CourseSession.isExamId(meta['id'] as String) ||
             meta['examLeadMinutes'] is! int ||
             meta['examLeadMinutes'] < 0 ||
             meta['examLeadMinutes'] > 10080 ||

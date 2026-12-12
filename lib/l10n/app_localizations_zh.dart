@@ -545,7 +545,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get wemustImportDescription =>
-      '登录澳门科技大学 WeMUST 账号，即可导入课表并使用一键更新和自动同步。登录凭证仅在本机加密存储。';
+      '登录澳门科技大学 WeMUST 账号，即可一键更新或自动同步课程和考试。登录凭证仅在本机加密存储。';
 
   @override
   String get wemustSignInImport => '登录 WeMUST 并导入课表';
@@ -646,7 +646,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String wemustSummary(String term, int total, String changes) {
-    return '$term 学期（共 $total 节课）\n$changes';
+    return '$term 学期（课程和考试共 $total 项）\n$changes';
   }
 
   @override
@@ -3626,7 +3626,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get wemustImportDescription =>
-      '登录澳门科技大学 WeMUST 账号，即可导入课表并使用一键更新和自动同步。登录凭证仅在本机加密存储。';
+      '登录澳门科技大学 WeMUST 账号，即可一键更新或自动同步课程和考试。登录凭证仅在本机加密存储。';
 
   @override
   String get wemustSignInImport => '登录 WeMUST 并导入课表';
@@ -3727,7 +3727,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String wemustSummary(String term, int total, String changes) {
-    return '$term 学期（共 $total 节课）\n$changes';
+    return '$term 学期（课程和考试共 $total 项）\n$changes';
   }
 
   @override
@@ -6707,7 +6707,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get wemustImportDescription =>
-      '登入澳門科技大學 WeMUST 帳號，即可匯入課表並使用一鍵更新和自動同步。登入憑證僅在本機加密儲存。';
+      '登入澳門科技大學 WeMUST 帳號，即可一鍵更新或自動同步課程和考試。登入憑證僅在本機加密儲存。';
 
   @override
   String get wemustSignInImport => '登入 WeMUST 並匯入課表';
@@ -6808,7 +6808,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String wemustSummary(String term, int total, String changes) {
-    return '$term 學期（共 $total 節課）\n$changes';
+    return '$term 學期（課程和考試共 $total 項）\n$changes';
   }
 
   @override

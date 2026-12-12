@@ -194,7 +194,14 @@ void main() {
           deadlineLookaheadDays: 7,
           backgroundOpacity: 80,
         ),
-        sessions: [session],
+        sessions: [
+          session,
+          session.copyWith(
+            id: 'wemust_exam:42',
+            kind: SessionKind.exam,
+            linkedCourseKey: 'code:cs101|section:a',
+          ),
+        ],
         courseColorOverrides: {'CS101': customOverride},
         automaticColorIds: const {},
       );
@@ -221,6 +228,11 @@ void main() {
       expect(
         (payload['courseColorsDark']
             as Map<String, int>)['code:cs101|section:a'],
+        customOverride.toARGB32(),
+      );
+      expect(
+        (payload['courseColorsDark']
+            as Map<String, int>)['exam|wemust_exam:42'],
         customOverride.toARGB32(),
       );
     },

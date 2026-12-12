@@ -36,6 +36,9 @@ class WemustIncrementalSyncPlan {
   final Map<String, String> identityChanges;
 }
 
+bool _belongsToTerm(String? source, String termSource) =>
+    source == termSource || source?.startsWith('$termSource:') == true;
+
 /// Computes a change set for one WeMUST term from the active local schedule.
 WemustIncrementalSyncPlan planWemustIncrementalSync({
   required String termCode,
@@ -44,14 +47,22 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
   required DateTime syncedAt,
   String? owner,
   Set<String> replaceIds = const {},
+  bool examsComplete = true,
 }) {
   final termSource = wemustSourceForTerm(termCode);
   final source = owner == null ? termSource : '$termSource:$owner';
   final existingById = {for (final session in existing) session.id: session};
-  final owned = existing.where((s) => !s.isExam && s.sourceFile == source);
+  final owned = existing.where((s) => s.sourceFile == source);
+  // Even a reviewed replacement must never touch a manual or foreign import.
+  final replacements = {
+    for (final id in replaceIds)
+      if (_belongsToTerm(existingById[id]?.sourceFile, termSource) &&
+          existingById[id]?.sourceFile != source)
+        id,
+  };
   final fetchedById = <String, CourseSession>{
     for (final session in fetched)
-      if (!session.isExam && session.sourceFile == termSource)
+      if (session.sourceFile == termSource)
         session.id: owner == null
             ? session
             : session.copyWith(sourceFile: source),
@@ -63,50 +74,57 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
   var imported = 0;
   for (final incoming in fetchedById.values) {
     final old = existingById[incoming.id];
+    if (old != null && old.kind != incoming.kind) continue;
     // Never migrate notes, aliases or recurrence metadata across accounts.
-    if (replaceIds.contains(incoming.id)) {
+    if (old != null && replacements.contains(incoming.id)) {
       imported++;
       updated++;
-      upsert[incoming.id] = old != null && old.sourceFile == termSource
+      upsert[incoming.id] = old.sourceFile == termSource
           ? _mergeLesson(old, incoming)
           : incoming;
       continue;
     }
-    // Session IDs omit both the source and the term. Keep manual courses
-    // and other terms independent, while still upgrading matching imports.
+    // Only courses can upgrade a matching Excel import. Exam IDs are stable
+    // across reschedules and may also occur in independently imported files.
     if (old != null &&
+        old.sourceFile != source &&
         (old.isExam ||
             (old.sourceFile?.trim().isEmpty ?? true) ||
-            (isWemustSource(old.sourceFile) && old.sourceFile != source))) {
+            isWemustSource(old.sourceFile))) {
       continue;
     }
     imported++;
     if (old == null) {
       added++;
       upsert[incoming.id] = incoming;
-      (addedByMeeting[_meetingKey(incoming)] ??= []).add(incoming);
-    } else if (_hasLessonChanges(old, incoming)) {
+      if (!incoming.isExam) {
+        (addedByMeeting[_meetingKey(incoming)] ??= []).add(incoming);
+      }
+    } else {
+      final merged = _mergeLesson(old, incoming);
+      if (!_hasLessonChanges(old, merged)) continue;
       updated++;
-      upsert[incoming.id] = _mergeLesson(old, incoming);
+      upsert[incoming.id] = merged;
     }
   }
 
   // A snapshot containing only collisions is no more authoritative than
   // an empty snapshot for removing a previously imported term.
-  if (imported == 0 && (owned.isNotEmpty || replaceIds.isNotEmpty)) {
+  if (imported == 0 && (owned.isNotEmpty || replacements.isNotEmpty)) {
     throw const WemustClientException(
       WemustAuthErrorCode.unexpectedResponse,
-      'WeMUST 未返回可导入课程，已保留此前导入的课程。',
+      'WeMUST 未返回可导入的课程或考试，已保留原课表。',
     );
   }
 
-  final deleteIds = replaceIds
-      .where((id) => !fetchedById.containsKey(id))
-      .toList();
+  final deleteIds = <String>[];
   final removedByMeeting = <_MeetingKey, List<CourseSession>>{};
-  for (final old in owned) {
+  for (final old in existing) {
+    if (old.sourceFile != source && !replacements.contains(old.id)) continue;
     if (fetchedById.containsKey(old.id)) continue;
+    if (old.isExam && !examsComplete) continue;
     deleteIds.add(old.id);
+    if (old.isExam || old.sourceFile != source) continue;
     (removedByMeeting[_meetingKey(old)] ??= []).add(old);
   }
 
@@ -137,27 +155,41 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
 
 // Keep local metadata on a unique move as on an in-place edit. copyWith
 // clears the old period index when the meeting moves to a different time.
-CourseSession _mergeLesson(CourseSession old, CourseSession incoming) =>
-    old.copyWith(
-      id: incoming.id,
-      classType: incoming.classType,
-      room: incoming.room,
-      date: incoming.date,
-      weekday: incoming.weekday,
-      courseName: incoming.courseName,
-      courseCode: incoming.courseCode,
-      section: incoming.section,
-      startAt: incoming.startAt,
-      endAt: incoming.endAt,
-      teachers: incoming.teachers,
-      faculty: incoming.faculty,
-      semester: incoming.semester,
-      sourceFile: incoming.sourceFile,
-      autoArchivePaused: old.autoArchivePaused,
-    );
+CourseSession _mergeLesson(CourseSession old, CourseSession incoming) {
+  final note = incoming.isExam
+      ? mergeWemustExamNote(old.note, incoming.note)
+      : old.note;
+  return old.copyWith(
+    id: incoming.id,
+    classType: incoming.classType,
+    room: incoming.room,
+    date: incoming.date,
+    weekday: incoming.weekday,
+    courseName: incoming.courseName,
+    courseCode: incoming.courseCode,
+    section: incoming.section,
+    startAt: incoming.startAt,
+    endAt: incoming.endAt,
+    teachers: incoming.teachers,
+    faculty: incoming.faculty,
+    semester: incoming.semester,
+    sourceFile: incoming.sourceFile,
+    autoArchivePaused: old.autoArchivePaused,
+    linkedCourseKey: incoming.isExam ? incoming.linkedCourseKey : null,
+    clearLinkedCourseKey: incoming.isExam && incoming.linkedCourseKey == null,
+    note: note,
+    clearNote: note == null,
+  );
+}
 
 bool _hasLessonChanges(CourseSession old, CourseSession incoming) =>
     old.courseName != incoming.courseName ||
+    old.courseCode != incoming.courseCode ||
+    old.section != incoming.section ||
+    old.linkedCourseKey != incoming.linkedCourseKey ||
+    old.note != incoming.note ||
+    old.date != incoming.date ||
+    old.weekday != incoming.weekday ||
     old.room != incoming.room ||
     old.startAt != incoming.startAt ||
     old.endAt != incoming.endAt ||
@@ -203,7 +235,7 @@ class WemustSignInResult {
 typedef _Download = ({
   String termCode,
   List<String> terms,
-  WemustTermFetchResult lessons,
+  WemustTermFetchResult timetable,
 });
 
 class WemustScheduleSyncService {
@@ -353,14 +385,14 @@ class WemustScheduleSyncService {
     }
     final range = await _client.resolveTermDateRange(token, termCode);
     request?.checkActive();
-    final lessons = await _client.fetchTermLessons(
+    final timetable = await _client.fetchTermLessons(
       token: token,
       termCode: termCode,
       start: range.start,
       end: range.end,
     );
     request?.checkActive();
-    return (termCode: termCode, terms: terms, lessons: lessons);
+    return (termCode: termCode, terms: terms, timetable: timetable);
   }
 
   Future<WemustScheduleSyncResult> _apply(
@@ -373,10 +405,11 @@ class WemustScheduleSyncService {
     required Future<void> Function(WemustScheduleSyncResult) beforeCommit,
   }) async {
     request?.checkActive();
+    final timetable = fetched.timetable;
     final numbers = {
-      if (fetched.lessons.studentNumber case final number?) number.trim(),
-      for (final lesson in fetched.lessons.lessons)
-        if (lesson['currUserno'] case final String number) number.trim(),
+      if (timetable.studentNumber case final number?) number.trim(),
+      for (final row in timetable.lessons.followedBy(timetable.exams))
+        if (row['currUserno'] case final number?) number.toString().trim(),
     }..remove('');
     if (numbers.length > 1) {
       throw const WemustClientException(
@@ -397,14 +430,15 @@ class WemustScheduleSyncService {
     }
     // The date endpoint can overlap neighboring terms. Filter before mapping
     // so an adjacent term cannot win the mapper's session ID deduplication.
-    final sameTerm = fetched.lessons.lessons.where((lesson) {
-      final termCode = lesson['termCode']?.toString().trim();
+    bool sameTerm(Map<String, dynamic> row) {
+      final termCode = row['termCode']?.toString().trim();
       return termCode == null ||
           termCode.isEmpty ||
           termCode == fetched.termCode;
-    });
-    final sessions = mapWemustLessonsToSessions(
-      sameTerm.toList(),
+    }
+
+    final courses = mapWemustLessonsToSessions(
+      timetable.lessons.where(sameTerm).toList(),
       termCode: fetched.termCode,
       preferEnglish: preferEnglish,
       onMalformedLesson: () => throw const WemustClientException(
@@ -412,12 +446,26 @@ class WemustScheduleSyncService {
         'WeMUST 课程时间无效，已停止同步。',
       ),
     );
+    // A partial list row may be unusable when optional details fail. Still
+    // import valid rows, but don't interpret missing exams as withdrawals.
+    var examsComplete = true;
+    final exams = mapWemustExamsToSessions(
+      timetable.exams.where(sameTerm).toList(),
+      termCode: fetched.termCode,
+      preferEnglish: preferEnglish,
+      courseSessions: courses,
+      onMalformedExam: () => examsComplete = false,
+    );
+    final sessions = [...courses, ...exams];
     final source = wemustSourceForTerm(fetched.termCode);
     final key = 'orbit.wemust.import_owner.${fetched.termCode}';
     // This proof stays in secure storage across sign-out. Only a random
     // per-term UUID goes into the schedule, never a hash of the student ID.
+    // Exam-only windows may omit currUserno. Use the signed-in identity in
+    // that case so the same account can refresh its own rows.
+    final ownerNumber = studentNo ?? expectedStudentNo ?? username.trim();
     String proof(String id) => sha256
-        .convert(utf8.encode(jsonEncode([id, username.trim(), studentNo])))
+        .convert(utf8.encode(jsonEncode([id, username.trim(), ownerNumber])))
         .toString();
     Map<String, String?>? reviewed;
     WemustRemovalChoice? choice;
@@ -434,17 +482,18 @@ class WemustScheduleSyncService {
         final existing = await _repository.getAllSessions();
         request?.checkActive();
         final term = existing.where(
-          (row) =>
-              !row.isExam &&
-              (row.sourceFile == source ||
-                  row.sourceFile?.startsWith('$source:') == true),
+          (row) => _belongsToTerm(row.sourceFile, source),
         );
         // Kept rows remain independent on subsequent updates. A lost secure
         // record or a restored schedule cannot grant permission to delete.
         final hasOwned = term.any((row) => row.sourceFile == '$source:$id');
         final affected = {
           if (!hasOwned)
-            for (final row in term) row.id: row.sourceFile,
+            for (final row in term)
+              if (examsComplete ||
+                  !row.isExam ||
+                  exams.any((e) => e.id == row.id))
+                row.id: row.sourceFile,
         };
         final approved = mapEquals(reviewed, affected);
         final plan = planWemustIncrementalSync(
@@ -453,6 +502,7 @@ class WemustScheduleSyncService {
           existing: existing,
           syncedAt: _now(),
           owner: id,
+          examsComplete: examsComplete,
           replaceIds: approved && choice == WemustRemovalChoice.keep
               ? const {}
               : affected.keys.toSet(),
@@ -467,7 +517,7 @@ class WemustScheduleSyncService {
         final result = WemustScheduleSyncResult(
           summary: plan.summary,
           terms: List.unmodifiable(fetched.terms),
-          studentName: fetched.lessons.studentName,
+          studentName: timetable.studentName,
           studentNo: studentNo,
           identityChanges: plan.identityChanges,
         );

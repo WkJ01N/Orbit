@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/models/android_widget_settings.dart';
+import 'package:orbit/models/course_operation.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/services/course_color_utils.dart';
 
@@ -81,14 +82,19 @@ Map<String, dynamic> buildAndroidWidgetSyncPayload({
       : const <PaletteColor>[];
 
   for (final session in sessions) {
-    final seriesKey = automaticCourseColorKey(session);
+    // Android looks up an exam by its own series ID even when its color
+    // comes from a linked course.
+    final colorKey = automaticCourseColorKey(session);
+    final seriesKey = session.isExam
+        ? CourseSeriesKey.fromSession(session).value
+        : colorKey;
     final codeKey = session.courseCode.trim();
     final nameKey = session.courseName.trim();
     final override =
         courseColorOverrides[codeKey] ??
         courseColorOverrides[nameKey] ??
         courseColorOverrides[courseColorKey(session)];
-    final autoId = automaticColorIds[seriesKey];
+    final autoId = automaticColorIds[colorKey];
     final lightColor = resolvedCourseColor(
       session: session,
       colorScheme: lightScheme,

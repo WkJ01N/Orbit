@@ -14,7 +14,7 @@ String courseColorKey(CourseSession session) {
 }
 
 String automaticCourseColorKey(CourseSession session) =>
-    CourseSeriesKey.fromSession(session).value;
+    session.linkedCourseKey ?? CourseSeriesKey.fromSession(session).value;
 int legacyAutomaticColorId(CourseSession session) =>
     _stableCourseHash(courseColorKey(session)) % 8;
 

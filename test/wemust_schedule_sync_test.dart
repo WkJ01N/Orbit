@@ -84,6 +84,19 @@ Map<String, dynamic> _lesson(CourseSession course) => {
   'termCode': course.semester,
 };
 
+const _exam = <String, dynamic>{
+  'id': 42,
+  'termCode': _term,
+  'examDate': '2026-09-08',
+  'examStartTime': '09:00',
+  'examEndTime': '10:00',
+  'examType': 'FINAL_EXAM',
+  'roomCode': 'R101',
+  'seatNo': 'A12',
+  'courseCode': 'CS101',
+  'classCode': 'A',
+};
+
 class _MemorySecureStore implements SecureKeyValueStore {
   final values = <String, String>{};
   Future<void> Function(String value)? beforeWrite;
@@ -145,7 +158,8 @@ class _Client extends Fake implements WemustTimetableClient {
     : lessons = incoming.map(_lesson).toList();
 
   final List<Map<String, dynamic>> lessons;
-  String studentNo = _studentNo;
+  final exams = <Map<String, dynamic>>[];
+  String? studentNo = _studentNo;
   int loginCalls = 0;
   WemustAuthErrorCode? loginError;
   final termsTokens = <String>[];
@@ -201,6 +215,7 @@ class _Client extends Fake implements WemustTimetableClient {
     expect(end, _day);
     return WemustTermFetchResult(
       lessons: lessons,
+      exams: exams,
       studentName: _studentName,
       studentNumber: studentNo,
     );
@@ -332,6 +347,51 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('incremental plan', () {
+    test('never replaces or removes a manual or foreign exam, even by ID', () {
+      final exam = _course(
+        'CS101',
+        kind: SessionKind.exam,
+      ).copyWith(id: 'wemust_exam:42');
+      for (final source in [null, '', 'saved.xlsx', 'wemust:2602:other']) {
+        final protected = _course(
+          'CS101',
+          kind: SessionKind.exam,
+          sourceFile: source,
+        ).copyWith(id: exam.id, note: 'Private');
+        final missing = protected.copyWith(id: 'wemust_exam:43');
+        final plan = planWemustIncrementalSync(
+          termCode: _term,
+          existing: [protected, missing],
+          fetched: [exam, _course('VALID')],
+          replaceIds: {protected.id, missing.id},
+          syncedAt: _day,
+        );
+        expect(plan.summary.total, 1);
+        expect(plan.upsert.single.courseCode, 'VALID');
+        expect(plan.deleteIds, isEmpty);
+      }
+    });
+
+    test('does not pair a removed course or another exam with a new exam', () {
+      final course = _course('CS101').copyWith(note: 'Course note');
+      final exam = course.copyWith(
+        kind: SessionKind.exam,
+        id: 'wemust_exam:42',
+      );
+      for (final old in [course, exam]) {
+        final next = exam.copyWith(id: 'wemust_exam:43', note: 'New seat');
+        final plan = planWemustIncrementalSync(
+          termCode: _term,
+          existing: [old],
+          fetched: [next],
+          syncedAt: _day,
+        );
+        expect(plan.deleteIds, [old.id]);
+        expect(plan.identityChanges, isEmpty);
+        expect(plan.upsert.single.note, next.note);
+      }
+    });
+
     test('leaves same-ID manual and neighboring term courses untouched', () {
       final manual = _course('PERSONAL', sourceFile: null);
       final other = _course('OTHER', sourceFile: 'wemust:2606');
@@ -456,8 +516,12 @@ void main() {
         final moved = _course('MOVE', hour: 11);
         final newCourse = _course('NEW');
         final manual = _course('MANUAL', sourceFile: null);
-        final exam = _course('EXAM', kind: SessionKind.exam);
-        final sameIdExam = _course('COLLISION', kind: SessionKind.exam);
+        final exam = _course('EXAM', kind: SessionKind.exam, sourceFile: null);
+        final sameIdExam = _course(
+          'COLLISION',
+          kind: SessionKind.exam,
+          sourceFile: 'exam.xlsx',
+        );
         final otherTerm = _course('SAVED', sourceFile: 'wemust:2602');
         final unchanged = _course('SAME');
         final plan = planWemustIncrementalSync(
@@ -532,14 +596,107 @@ void main() {
       await credentials.saveCredentials(_username, _password);
     });
 
-    WemustScheduleSyncService service(_Repository repository, _Client client) =>
-        WemustScheduleSyncService(
-          credentialStore: credentials,
-          ownershipStorage: secure,
-          client: client,
-          repository: repository,
-          now: () => _day,
+    WemustScheduleSyncService service(
+      _Repository repository,
+      WemustTimetableClient client,
+    ) => WemustScheduleSyncService(
+      credentialStore: credentials,
+      ownershipStorage: secure,
+      client: client,
+      repository: repository,
+      now: () => _day,
+    );
+
+    test(
+      'expired exam detail retries the full download before a single commit',
+      () async {
+        await credentials.saveToken(_cachedToken);
+        final repository = _Repository();
+        WemustHttpResponse model(Object data) => WemustHttpResponse(
+          statusCode: 200,
+          body: jsonEncode({'model': data}),
         );
+        final download = [
+          model([_term]),
+          model({'startDate': '2026-09-08', 'endDate': '2026-09-08'}),
+          model({
+            'lesson': [_lesson(_course('CS101'))],
+            'exam': [_exam],
+          }),
+        ];
+        final transport = _ScriptedTransport([
+          ...download,
+          const WemustHttpResponse(statusCode: 401),
+          const WemustHttpResponse(
+            statusCode: 200,
+            headers: {
+              'set-cookie': ['wm.class-timetable.at=$_freshToken; Path=/'],
+            },
+          ),
+          ...download,
+          model({
+            'seatNo': 'C12',
+            'type': 'CLOSED_BOOK',
+            'useToolList': ['CALC'],
+            'otherRequirement': 'Bring ID',
+          }),
+        ]);
+        final result = await service(
+          repository,
+          WemustTimetableClient(transport: transport),
+        ).sync(settings: const WemustSyncSettings(), preferEnglish: false);
+        expect(
+          transport.requests
+              .where((r) => r.uri.path.endsWith('/lessons/exams'))
+              .map((r) => r.headers['authorization']),
+          [_cachedToken, _freshToken],
+        );
+        expect(await credentials.readCachedToken(), _freshToken);
+        expect(repository.writes, 1);
+        expect(result.summary.added, 2);
+        expect(result.summary.total, 2);
+        final exam = repository.sessions['wemust_exam:42']!;
+        expect(exam.classType, '期末考试');
+        expect(exam.linkedCourseKey, 'code:cs101|section:a');
+        expect(
+          exam.note,
+          contains('座位号：C12\n考试形式：闭卷\n允许工具：计算器\n其他要求：Bring ID'),
+        );
+      },
+    );
+
+    test(
+      'exam-only terms reject empty snapshots and protect partial rows',
+      () async {
+        final client = _Client()
+          ..exams.addAll([
+            {..._exam, 'termCode': 2606, 'roomCode': 'Wrong'},
+            {..._exam, 'termCode': 2609},
+          ]);
+        final repository = _Repository();
+        final sync = service(repository, client);
+        Future<WemustScheduleSyncResult> refresh() => sync.sync(
+          settings: const WemustSyncSettings(),
+          preferEnglish: false,
+        );
+        expect((await refresh()).summary.added, 1);
+        final exam = repository.sessions.values.single;
+        expect(exam.room, 'R101');
+        client.exams.clear();
+        await expectLater(
+          refresh(),
+          throwsA(_error(WemustAuthErrorCode.unexpectedResponse)),
+        );
+        expect(repository.writes, 1);
+        client.studentNo = null;
+        client.exams.add({'id': 42});
+        client.lessons.add(_lesson(_course('NEW')));
+        final partial = await refresh();
+        expect(partial.summary.added, 1);
+        expect(partial.summary.removed, 0);
+        expect(repository.sessions[exam.id], same(exam));
+      },
+    );
 
     test(
       'retries expired cached token once before applying one transaction',
@@ -808,6 +965,176 @@ void main() {
   );
 
   group('WeMUST synchronization provider', () {
+    test(
+      'exam edits, moves and cancellation leave a simultaneous manual exam intact',
+      () async {
+        const id = 'wemust_exam:42';
+        final manual = _course(
+          'CS101',
+          kind: SessionKind.exam,
+          sourceFile: null,
+        ).copyWith(id: 'exam|personal', note: 'My exam', examLeadMinutes: 90);
+        final client = _Client([_course('CS101', hour: 14)])
+          ..exams.add({..._exam});
+        final repository = _Repository([manual]);
+        final harness = _SyncHarness(client: client, repository: repository);
+        final notifier = await harness.start();
+        await notifier.maybeAutoSync();
+        final original = repository.sessions[id]!;
+        expect(original.startAt, manual.startAt);
+        expect(original.sourceFile, startsWith('$_source:'));
+        expect(original.examReminderEnabled, isTrue);
+        expect(original.examStrongReminder, isTrue);
+        expect(harness.state.settings.lastSummary?.added, 2);
+        expect(harness.reminders.syncs, 1);
+        expect(repository.sessions[manual.id], same(manual));
+
+        repository.sessions[id] = original.copyWith(
+          note: 'Before\n${original.note}\nAfter\nBring pens',
+          examReminderEnabled: false,
+          examStrongReminder: false,
+          examLeadMinutes: 45,
+          archivedAt: _day,
+          archiveHidden: true,
+          autoArchivePaused: true,
+        );
+        client.exams.single['seatNo'] = 'B16';
+        await notifier.syncNow();
+        expect(harness.state.settings.lastSummary?.updated, 1);
+        expect(harness.reminders.syncs, 2);
+        final note = repository.sessions[id]!.note!;
+        expect(note, startsWith('Before\n'));
+        expect(note, contains('Seat number: B16'));
+        expect(note, isNot(contains('A12')));
+        expect(note, endsWith('\nAfter\nBring pens'));
+        await notifier.syncNow();
+        expect(harness.state.settings.lastSummary?.hasChanges, isFalse);
+        expect(harness.reminders.syncs, 2);
+        expect(repository.writes, 2);
+
+        client.exams.single.addAll({
+          'examDate': '2026-09-10',
+          'roomCode': 'R102',
+        });
+        await notifier.syncNow();
+        final moved = repository.sessions[id]!;
+        expect(moved.date, DateTime(2026, 9, 10));
+        expect(moved.room, 'R102');
+        expect(moved.note, note);
+        expect(moved.examReminderEnabled, isFalse);
+        expect(moved.examStrongReminder, isFalse);
+        expect(moved.examLeadMinutes, 45);
+        expect(moved.archivedAt, _day);
+        expect(moved.archiveHidden, isTrue);
+        expect(moved.autoArchivePaused, isTrue);
+        expect(repository.sessions[manual.id], same(manual));
+        expect(repository.migrated, isEmpty);
+        final summary = harness.state.settings.lastSummary!;
+        expect(
+          (summary.added, summary.updated, summary.removed, summary.total),
+          (0, 1, 0, 2),
+        );
+
+        client.exams.single['status'] = 'CANCEL';
+        await notifier.syncNow();
+        expect(repository.sessions.containsKey(id), isFalse);
+        expect(repository.sessions[manual.id], same(manual));
+        expect(harness.state.settings.lastSummary?.removed, 1);
+        expect(harness.reminders.syncs, 4);
+      },
+    );
+
+    for (final choice in WemustRemovalChoice.values) {
+      test(
+        'account switch includes exams in the ${choice.name} decision',
+        () async {
+          final client = _Client()
+            ..exams.addAll([
+              _exam,
+              {..._exam, 'id': 43},
+            ]);
+          final manual = _course(
+            'CS101',
+            kind: SessionKind.exam,
+            sourceFile: null,
+          );
+          final repository = _Repository([manual]);
+          final harness = _SyncHarness(client: client, repository: repository);
+          final notifier = await harness.start();
+          await notifier.syncNow();
+          const shared = 'wemust_exam:42';
+          const firstOnly = 'wemust_exam:43';
+          final original = repository.sessions[shared]!.copyWith(
+            note: 'Private',
+            examLeadMinutes: 90,
+            examStrongReminder: false,
+          );
+          repository.sessions[shared] = original;
+          final old = repository.sessions[firstOnly];
+          await notifier.signOut();
+          client.studentNo = 'student-B';
+          client.exams
+            ..clear()
+            ..addAll([
+              {..._exam, 'seatNo': 'B3'},
+              {..._exam, 'id': 44},
+            ]);
+          Future<void> signIn() => notifier.signInAndImport(
+            username: 'login-B',
+            password: 'password-B',
+          );
+          await signIn();
+          expect(repository.writes, 1);
+          expect(harness.state.isSignedIn, isFalse);
+          var prompts = 0;
+          await notifier.withRemovalPrompt((removed, replaced) async {
+            prompts++;
+            expect((removed, replaced), (1, 1));
+            expect(repository.sessions[shared], same(original));
+            return choice;
+          }, signIn);
+          expect(prompts, 1);
+          final next = repository.sessions['wemust_exam:44']!;
+          expect(next.sourceFile, isNot(original.sourceFile));
+          expect(next.sourceFile, startsWith('$_source:'));
+          await notifier.syncNow();
+          expect(repository.writes, 2);
+          expect(repository.sessions[manual.id], same(manual));
+          if (choice == WemustRemovalChoice.keep) {
+            expect(repository.sessions[shared], same(original));
+            expect(repository.sessions[firstOnly], same(old));
+          } else {
+            final replaced = repository.sessions[shared]!;
+            expect(replaced.sourceFile, next.sourceFile);
+            expect(replaced.note, contains('B3'));
+            expect(replaced.note, isNot(contains('Private')));
+            expect(replaced.examLeadMinutes, 30);
+            expect(replaced.examStrongReminder, isTrue);
+            expect(repository.sessions.containsKey(firstOnly), isFalse);
+          }
+        },
+      );
+    }
+
+    test('exam identities cannot authorize a cached account change', () async {
+      final client = _Client()..exams.add({..._exam});
+      final harness = _SyncHarness(client: client, repository: _Repository());
+      final notifier = await harness.start();
+      await notifier.syncNow();
+      client.exams.single['currUserno'] = 'student-B';
+      await expectLater(
+        notifier.syncNow(),
+        throwsA(_error(WemustAuthErrorCode.unexpectedResponse)),
+      );
+      client.studentNo = null;
+      await expectLater(
+        notifier.syncNow(),
+        throwsA(_error(WemustAuthErrorCode.tokenExpired)),
+      );
+      expect(await harness.credentials.readCachedToken(), isNull);
+      expect(harness.repository.writes, 1);
+    });
+
     test(
       'mixed identities and a mismatched cached session fail before import',
       () async {
