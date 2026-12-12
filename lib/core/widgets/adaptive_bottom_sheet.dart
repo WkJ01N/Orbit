@@ -36,11 +36,13 @@ class OrbitBottomSheetHandle extends StatelessWidget {
 ///
 /// Both presentations keep the content above the keyboard. The narrow sheet
 /// provides its own handle above the content when [showHandle] is true.
+/// Set [guardDragDismissal] for forms that use [PopScope] to veto dismissal.
 Future<T?> showAdaptiveBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool isScrollControlled = true,
   bool showHandle = true,
+  bool guardDragDismissal = false,
   double maxHeightFactor = 0.88,
   double maxDialogWidth = 480,
 }) {
@@ -87,6 +89,8 @@ Future<T?> showAdaptiveBottomSheet<T>({
     context: context,
     isScrollControlled: isScrollControlled,
     useSafeArea: true,
+    // Flutter's built-in drag closes via Navigator.pop, bypassing PopScope.
+    enableDrag: !guardDragDismissal,
     showDragHandle: false,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: _sheetRadius),
@@ -97,6 +101,7 @@ Future<T?> showAdaptiveBottomSheet<T>({
         ? AnimationStyle.noAnimation
         : _sheetMotion,
     builder: (context) => _SheetScrollScope(
+      guardDragDismissal: guardDragDismissal,
       child: Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(context).bottom,
@@ -124,8 +129,12 @@ Future<T?> showAdaptiveBottomSheet<T>({
 }
 
 class _SheetScrollScope extends StatefulWidget {
-  const _SheetScrollScope({required this.child});
+  const _SheetScrollScope({
+    required this.guardDragDismissal,
+    required this.child,
+  });
 
+  final bool guardDragDismissal;
   final Widget child;
 
   @override
@@ -143,7 +152,19 @@ class _SheetScrollScopeState extends State<_SheetScrollScope> {
     ).copyWith(physics: const ClampingScrollPhysics(), overscroll: false),
     child: NotificationListener<ScrollNotification>(
       onNotification: _handleScroll,
-      child: widget.child,
+      child: widget.guardDragDismissal
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onVerticalDragUpdate: (details) =>
+                  _moveSheet(-details.delta.dy, details),
+              onVerticalDragEnd: (details) =>
+                  _finishDrag(details, allowClosing: true),
+              onVerticalDragCancel: () =>
+                  _finishDrag(DragEndDetails(), allowClosing: false),
+              child: widget.child,
+            )
+          : widget.child,
     ),
   );
 
@@ -202,7 +223,10 @@ class _SheetScrollScopeState extends State<_SheetScrollScope> {
     animation.value += delta / height;
   }
 
-  void _finishDrag(DragEndDetails details, {required bool allowClosing}) {
+  Future<void> _finishDrag(
+    DragEndDetails details, {
+    required bool allowClosing,
+  }) async {
     final sheet = _draggedSheet;
     _draggedSheet = null;
     final animation = sheet?.animationController;
@@ -216,10 +240,16 @@ class _SheetScrollScopeState extends State<_SheetScrollScope> {
     final velocity = details.velocity.pixelsPerSecond.dy;
     final closing = allowClosing && (velocity > 700 || animation.value < .5);
     sheet.onDragEnd?.call(details, isClosing: closing);
-    if (closing) {
+    if (!closing) {
+      animation.forward();
+    } else if (!widget.guardDragDismissal) {
       sheet.onClosing();
     } else {
-      animation.forward();
+      final route = ModalRoute.of(context)!;
+      if (route.isCurrent) await Navigator.maybePop(context);
+      // maybePop also reports a veto as handled. Restore the sheet beneath
+      // any confirmation dialog if the route is still on the stack.
+      if (mounted && route.isActive) animation.forward();
     }
   }
 }

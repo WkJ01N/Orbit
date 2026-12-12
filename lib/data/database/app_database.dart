@@ -381,6 +381,43 @@ class AppDatabase extends _AppDatabaseBase
     _syncChanges.add(null);
   }
 
+  Future<SessionNoteResult> saveNote(
+    String id, {
+    required String? expectedNote,
+    required String? nextNote,
+  }) async {
+    var changed = false;
+    final result = await _db.transaction<SessionNoteResult>((txn) async {
+      const active = 'id = ? AND deleted_at IS NULL';
+      final rows = await txn.query(_tableName, where: active, whereArgs: [id]);
+      if (rows.isEmpty) {
+        return (status: SessionNoteStatus.deleted, currentNote: null);
+      }
+      final current = CourseSession.fromMap(rows.single);
+      if (current.note != expectedNote) {
+        return (status: SessionNoteStatus.conflict, currentNote: current.note);
+      }
+      if (current.note == nextNote) {
+        return (status: SessionNoteStatus.saved, currentNote: current.note);
+      }
+      await txn.update(
+        _tableName,
+        {'note': nextNote},
+        where: active,
+        whereArgs: [id],
+      );
+      await _queueCourseMutation(
+        txn,
+        current.copyWith(note: nextNote, clearNote: nextNote == null),
+        SyncOperation.upsert,
+      );
+      changed = true;
+      return (status: SessionNoteStatus.saved, currentNote: nextNote);
+    });
+    if (changed) _syncChanges.add(null);
+    return result;
+  }
+
   Future<void> updateSession(CourseSession session) async {
     await _db.transaction((txn) async {
       await _refreshStatisticsInTransaction(txn);
@@ -403,6 +440,20 @@ class AppDatabase extends _AppDatabaseBase
     _syncChanges.add(null);
   }
 
+  Future<void> applyCourseUpdate(
+    CourseOperationPreview preview, {
+    bool deleteStatistics = false,
+  }) => _replaceSessions(
+    deleteIds: [
+      for (final s in preview.targets) s.id,
+      for (final s in preview.conflicts) s.id,
+    ],
+    upsert: preview.updated,
+    identityChanges: preview.identityChanges,
+    deleteStatistics: deleteStatistics,
+    preview: preview,
+  );
+
   /// Transactionally deletes [deleteIds] then upserts [upsert]. Used for
   /// conflict-overwrite saves and strategy-based imports so that removing the
   /// old rows and writing the new ones cannot leave the table half-updated.
@@ -411,8 +462,25 @@ class AppDatabase extends _AppDatabaseBase
     required List<CourseSession> upsert,
     Map<String, String> identityChanges = const {},
     bool deleteStatistics = false,
+  }) => _replaceSessions(
+    deleteIds: deleteIds,
+    upsert: upsert,
+    identityChanges: identityChanges,
+    deleteStatistics: deleteStatistics,
+  );
+
+  Future<void> _replaceSessions({
+    required List<String> deleteIds,
+    required List<CourseSession> upsert,
+    required Map<String, String> identityChanges,
+    required bool deleteStatistics,
+    CourseOperationPreview? preview,
   }) async {
     await _db.transaction((txn) async {
+      if (preview != null) {
+        final active = await txn.query(_tableName, where: 'deleted_at IS NULL');
+        preview.validateAgainst(active.map(CourseSession.fromMap));
+      }
       await _refreshStatisticsInTransaction(txn);
       final upsertById = {for (final s in upsert) s.id: s};
       final unique = deleteIds.toSet().toList();
@@ -695,46 +763,78 @@ class AppDatabase extends _AppDatabaseBase
     return decodeCourseRows(rows);
   }
 
-  Future<int> restoreDeletedSessionIds(List<String> ids) async {
-    final unique = ids.toSet().toList();
-    if (unique.isEmpty) return 0;
-    final count = await _db.transaction((txn) async {
-      var total = 0;
-      for (var offset = 0; offset < unique.length; offset += 400) {
-        final chunk = unique.sublist(
-          offset,
-          offset + 400 < unique.length ? offset + 400 : unique.length,
-        );
-        final where =
-            'id IN (${List.filled(chunk.length, '?').join(',')}) AND deleted_at IS NOT NULL';
-        final rows = await txn.query(
-          _tableName,
-          where: where,
-          whereArgs: chunk,
-        );
-        total += await txn.update(
+  Future<int> restoreDeletedSessionIds(List<String> ids) async =>
+      (await restoreDeletedSessions(ids)).restored;
+
+  Future<RestoreDeletedResult> restoreDeletedSessions(List<String> ids) async {
+    final requested = ids.toSet();
+    if (requested.isEmpty) {
+      return RestoreDeletedResult(restored: 0, skippedById: const {});
+    }
+    final result = await _db.transaction((txn) async {
+      // Include hidden/archived rows. The second half of the sort fixes the
+      // winner for overlapping tombstones independently of selection order.
+      final rows = await txn.rawQuery('''
+        SELECT s.*, COALESCE(a.stable_id, s.id) AS stable_id
+        FROM $_tableName s
+        LEFT JOIN reminder_session_alias a ON a.session_id = s.id
+        ORDER BY s.deleted_at IS NOT NULL, s.start_at, s.id
+      ''');
+      final stableIds = <String>{};
+      final active = <CourseSession>[];
+      final accepted = <CourseSession>[];
+      final skipped = <String, RestoreSkipReason>{};
+      for (final row in rows) {
+        final id = row['id'] as String;
+        final stableId = row['stable_id'] as String;
+        if (row['deleted_at'] == null) {
+          stableIds.add(stableId);
+          active.add(CourseSession.fromMap(row));
+          continue;
+        }
+        if (!requested.remove(id)) continue;
+        if (stableIds.contains(stableId)) {
+          skipped[id] = RestoreSkipReason.stableIdentity;
+          continue;
+        }
+        final candidate = CourseSession.fromMap(
+          row,
+        ).copyWith(clearDeletedAt: true);
+        if (active.any((s) => courseTimesOverlap(s, candidate))) {
+          skipped[id] = RestoreSkipReason.timeConflict;
+          continue;
+        }
+        stableIds.add(stableId);
+        active.add(candidate);
+        accepted.add(candidate);
+      }
+      for (final id in requested) {
+        skipped[id] = RestoreSkipReason.unavailable;
+      }
+
+      final acceptedIds = accepted.map((s) => s.id).toList();
+      var restored = 0;
+      for (var offset = 0; offset < acceptedIds.length; offset += 400) {
+        final chunk = acceptedIds.skip(offset).take(400).toList();
+        restored += await txn.update(
           _tableName,
           {'deleted_at': null},
-          where: where,
+          where:
+              'id IN (${List.filled(chunk.length, '?').join(',')}) AND deleted_at IS NOT NULL',
           whereArgs: chunk,
         );
-        await _setCourseStatisticsExcluded(
-          txn,
-          rows.map((r) => r['id'] as String),
-          false,
-        );
-        for (final row in rows) {
-          await _queueCourseMutation(
-            txn,
-            CourseSession.fromMap({...row, 'deleted_at': null}),
-            SyncOperation.upsert,
-          );
-        }
       }
-      return total;
+      if (restored != accepted.length) {
+        throw StateError('Restored session count changed during transaction');
+      }
+      await _setCourseStatisticsExcluded(txn, acceptedIds, false);
+      for (final session in accepted) {
+        await _queueCourseMutation(txn, session, SyncOperation.upsert);
+      }
+      return RestoreDeletedResult(restored: restored, skippedById: skipped);
     });
-    _syncChanges.add(null);
-    return count;
+    if (result.restored > 0) _syncChanges.add(null);
+    return result;
   }
 
   Future<int> purgeDeletedBefore(DateTime cutoff) {

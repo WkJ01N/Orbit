@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:orbit/core/l10n/zh_variant.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
@@ -240,50 +241,44 @@ class ScheduleRepository {
     required CourseSession selected,
     required CourseSession changes,
     required CourseOperationScope scope,
-  }) async {
-    final prepared = await _prepareCourseSeriesUpdate(
-      selected: selected,
-      changes: changes,
-      scope: scope,
-    );
-    return CourseOperationPreview(
-      targetCount: prepared.targets.length,
-      conflictCount: prepared.conflictIds.length,
-      firstDate: prepared.targets.first.date,
-      lastDate: prepared.targets.last.date,
-    );
-  }
+  }) => _prepareCourseUpdate(
+    selected: selected,
+    changes: changes,
+    matches: (s) => switch (scope) {
+      CourseOperationScope.single => s.id == selected.id,
+      CourseOperationScope.fromSelected => !s.startAt.isBefore(
+        selected.startAt,
+      ),
+      CourseOperationScope.all => true,
+    },
+  );
 
   Future<CourseOperationResult> updateCourseSeries({
     required CourseSession selected,
     required CourseSession changes,
     required CourseOperationScope scope,
     bool deleteStatistics = false,
-  }) async {
-    final prepared = await _prepareCourseSeriesUpdate(
+  }) async => applyCourseUpdate(
+    await previewCourseSeriesUpdate(
       selected: selected,
       changes: changes,
       scope: scope,
-    );
-    await _database.replaceSessions(
-      deleteIds: [
-        ...prepared.targets.map((session) => session.id),
-        ...prepared.conflictIds,
-      ],
-      upsert: prepared.updated,
+    ),
+    deleteStatistics: deleteStatistics,
+  );
+
+  Future<CourseOperationResult> applyCourseUpdate(
+    CourseOperationPreview preview, {
+    bool deleteStatistics = false,
+  }) async {
+    await _database.applyCourseUpdate(
+      preview,
       deleteStatistics: deleteStatistics,
-      identityChanges: {
-        for (var i = 0; i < prepared.targets.length; i++)
-          prepared.targets[i].id: prepared.updated[i].id,
-      },
     );
     return CourseOperationResult(
-      affectedCount: prepared.targets.length,
-      conflictCount: prepared.conflictIds.length,
-      identityChanges: {
-        for (var i = 0; i < prepared.targets.length; i++)
-          prepared.targets[i].id: prepared.updated[i].id,
-      },
+      affectedCount: preview.targetCount,
+      conflictCount: preview.conflictCount,
+      identityChanges: preview.identityChanges,
     );
   }
 
@@ -300,27 +295,8 @@ class ScheduleRepository {
     return CourseOperationResult(affectedCount: deleted);
   }
 
-  Future<RestoreDeletedResult> restoreDeletedSessions(List<String> ids) async {
-    final requested = ids.toSet();
-    final deleted = (await _database.getDeletedSessions())
-        .where((session) => requested.contains(session.id))
-        .toList();
-    final active = await getAllSessions();
-    final restorable = <CourseSession>[];
-    var skipped = 0;
-    for (final session in deleted) {
-      final conflicts = active.any((other) => _timeOverlaps(other, session));
-      if (conflicts) {
-        skipped++;
-      } else {
-        restorable.add(session);
-      }
-    }
-    final restored = await _database.restoreDeletedSessionIds(
-      restorable.map((session) => session.id).toList(),
-    );
-    return RestoreDeletedResult(restored: restored, skipped: skipped);
-  }
+  Future<RestoreDeletedResult> restoreDeletedSessions(List<String> ids) =>
+      _database.restoreDeletedSessions(ids);
 
   Future<int> purgeExpiredDeletedSessions({DateTime? now}) {
     final cutoff = (now ?? DateTime.now()).subtract(const Duration(days: 7));
@@ -333,6 +309,12 @@ class ScheduleRepository {
   Future<CourseSession?> getSessionById(String id) {
     return _database.getSessionById(id);
   }
+
+  Future<SessionNoteResult> saveNote(
+    String id, {
+    required String? expectedNote,
+    required String? nextNote,
+  }) => _database.saveNote(id, expectedNote: expectedNote, nextNote: nextNote);
 
   static const _searchResultLimit = 100;
 
@@ -433,16 +415,23 @@ class ScheduleRepository {
     required CourseSession changes,
     required RecurringCourseEditScope scope,
   }) async {
-    final prepared = await _prepareRecurringCourseUpdate(
+    final meetingId = selected.recurrenceMeetingId;
+    if (selected.recurrenceSeriesId == null || meetingId == null) {
+      throw StateError('Recurring course identity is missing');
+    }
+    return _prepareCourseUpdate(
       selected: selected,
       changes: changes,
-      scope: scope,
-    );
-    return CourseOperationPreview(
-      targetCount: prepared.targets.length,
-      conflictCount: prepared.conflictIds.length,
-      firstDate: prepared.targets.first.date,
-      lastDate: prepared.targets.last.date,
+      recurringScope: scope,
+      matches: (s) => switch (scope) {
+        RecurringCourseEditScope.single => s.id == selected.id,
+        RecurringCourseEditScope.meetingFromSelected =>
+          s.recurrenceMeetingId == meetingId &&
+              !s.startAt.isBefore(selected.startAt),
+        RecurringCourseEditScope.meetingAll =>
+          s.recurrenceMeetingId == meetingId,
+        RecurringCourseEditScope.courseCommon => true,
+      },
     );
   }
 
@@ -451,33 +440,14 @@ class ScheduleRepository {
     required CourseSession changes,
     required RecurringCourseEditScope scope,
     bool deleteStatistics = false,
-  }) async {
-    final prepared = await _prepareRecurringCourseUpdate(
+  }) async => applyCourseUpdate(
+    await previewRecurringCourseUpdate(
       selected: selected,
       changes: changes,
       scope: scope,
-    );
-    await _database.replaceSessions(
-      deleteIds: [
-        ...prepared.targets.map((session) => session.id),
-        ...prepared.conflictIds,
-      ],
-      upsert: prepared.updated,
-      deleteStatistics: deleteStatistics,
-      identityChanges: {
-        for (var i = 0; i < prepared.targets.length; i++)
-          prepared.targets[i].id: prepared.updated[i].id,
-      },
-    );
-    return CourseOperationResult(
-      affectedCount: prepared.targets.length,
-      conflictCount: prepared.conflictIds.length,
-      identityChanges: {
-        for (var i = 0; i < prepared.targets.length; i++)
-          prepared.targets[i].id: prepared.updated[i].id,
-      },
-    );
-  }
+    ),
+    deleteStatistics: deleteStatistics,
+  );
 
   Future<BatchCoursePreview> previewBatchCreate(
     List<CourseSession> generated,
@@ -663,146 +633,86 @@ class ScheduleRepository {
     );
   }
 
-  Future<
-    ({
-      List<CourseSession> targets,
-      List<CourseSession> updated,
-      List<String> conflictIds,
-    })
-  >
-  _prepareCourseSeriesUpdate({
+  Future<CourseOperationPreview> _prepareCourseUpdate({
     required CourseSession selected,
     required CourseSession changes,
-    required CourseOperationScope scope,
+    required bool Function(CourseSession) matches,
+    RecurringCourseEditScope? recurringScope,
   }) async {
-    final targets = await getCourseSeries(selected, scope);
-    targets.sort((a, b) => a.startAt.compareTo(b.startAt));
-    final updated = targets.map((target) {
-      final startAt = DateTime(
-        target.date.year,
-        target.date.month,
-        target.date.day,
-        changes.startAt.hour,
-        changes.startAt.minute,
-      );
-      final endAt = DateTime(
-        target.date.year,
-        target.date.month,
-        target.date.day,
-        changes.endAt.hour,
-        changes.endAt.minute,
-      );
-      final next = target.copyWith(
-        courseName: changes.courseName,
-        room: changes.room,
-        teachers: changes.teachers,
-        faculty: changes.faculty,
-        semester: changes.semester,
-        semesterId: changes.semesterId,
-        startAt: startAt,
-        endAt: endAt,
-        clearDeletedAt: true,
-      );
-      return next.copyWith(id: next.computeId());
-    }).toList();
-    final targetIds = targets.map((session) => session.id).toSet();
     final active = await getAllSessions();
-    final conflictIds = active
-        .where((session) => !targetIds.contains(session.id))
-        .where(
-          (session) =>
-              updated.any((candidate) => _timeOverlaps(session, candidate)),
-        )
-        .map((session) => session.id)
-        .toSet()
-        .toList();
-    return (targets: targets, updated: updated, conflictIds: conflictIds);
-  }
+    final key = CourseSeriesKey.fromSession(selected);
+    final targets =
+        active
+            .where(
+              (s) =>
+                  s.semester == selected.semester &&
+                  CourseSeriesKey.fromSession(s) == key &&
+                  matches(s),
+            )
+            .toList()
+          ..sort((a, b) => a.startAt.compareTo(b.startAt));
+    final targetIds = targets.map((s) => s.id).toSet();
+    if (!targetIds.contains(selected.id)) throw CourseEditConflict.stale;
 
-  Future<
-    ({
-      List<CourseSession> targets,
-      List<CourseSession> updated,
-      List<String> conflictIds,
-    })
-  >
-  _prepareRecurringCourseUpdate({
-    required CourseSession selected,
-    required CourseSession changes,
-    required RecurringCourseEditScope scope,
-  }) async {
-    final seriesId = selected.recurrenceSeriesId;
-    final meetingId = selected.recurrenceMeetingId;
-    if (seriesId == null || meetingId == null) {
-      throw StateError('Recurring course identity is missing');
-    }
-    final active = await getAllSessions();
-    var targets = active
-        .where(
-          (session) =>
-              CourseSeriesKey.fromSession(session) ==
-                  CourseSeriesKey.fromSession(selected) &&
-              session.semester == selected.semester,
-        )
-        .where((session) {
-          return switch (scope) {
-            RecurringCourseEditScope.single => session.id == selected.id,
-            RecurringCourseEditScope.meetingFromSelected =>
-              session.recurrenceMeetingId == meetingId &&
-                  !session.startAt.isBefore(selected.startAt),
-            RecurringCourseEditScope.meetingAll =>
-              session.recurrenceMeetingId == meetingId,
-            RecurringCourseEditScope.courseCommon => true,
-          };
-        })
-        .toList();
-    targets.sort((a, b) => a.startAt.compareTo(b.startAt));
-    final commonOnly = scope == RecurringCourseEditScope.courseCommon;
+    // Only fields edited on the selected session propagate to other meetings.
+    final commonOnly = recurringScope == RecurringCourseEditScope.courseCommon;
+    final changeStart = !commonOnly && changes.startAt != selected.startAt;
+    final changeEnd = !commonOnly && changes.endAt != selected.endAt;
+    final changeTeachers = !listEquals(changes.teachers, selected.teachers);
+    final changeSemester =
+        changes.semester != selected.semester ||
+        changes.semesterId != selected.semesterId;
+    DateTime onDate(DateTime date, DateTime time) => DateTime(
+      date.year,
+      date.month,
+      date.day + (time.day == changes.date.day ? 0 : 1),
+      time.hour,
+      time.minute,
+    );
     final updated = targets.map((target) {
-      final startAt = commonOnly
-          ? target.startAt
-          : DateTime(
-              target.date.year,
-              target.date.month,
-              target.date.day,
-              changes.startAt.hour,
-              changes.startAt.minute,
-            );
-      final endAt = commonOnly
-          ? target.endAt
-          : DateTime(
-              target.date.year,
-              target.date.month,
-              target.date.day,
-              changes.endAt.hour,
-              changes.endAt.minute,
-            );
       final next = target.copyWith(
-        courseName: changes.courseName,
-        courseCode: changes.courseCode,
-        section: changes.section,
-        room: commonOnly ? target.room : changes.room,
-        teachers: changes.teachers,
-        faculty: changes.faculty,
-        classType: changes.classType,
-        semester: changes.semester,
-        semesterId: changes.semesterId,
-        startAt: startAt,
-        endAt: endAt,
-        clearDeletedAt: true,
+        courseName: changes.courseName != selected.courseName
+            ? changes.courseName
+            : null,
+        courseCode:
+            recurringScope != null && changes.courseCode != selected.courseCode
+            ? changes.courseCode
+            : null,
+        section: recurringScope != null && changes.section != selected.section
+            ? changes.section
+            : null,
+        classType:
+            recurringScope != null && changes.classType != selected.classType
+            ? changes.classType
+            : null,
+        room: !commonOnly && changes.room != selected.room
+            ? changes.room
+            : null,
+        teachers: changeTeachers ? changes.teachers : null,
+        faculty: changes.faculty != selected.faculty ? changes.faculty : null,
+        semester: changeSemester ? changes.semester : null,
+        semesterId: changeSemester ? changes.semesterId : null,
+        startAt: changeStart ? onDate(target.date, changes.startAt) : null,
+        endAt: changeEnd ? onDate(target.date, changes.endAt) : null,
       );
-      return next.copyWith(id: next.computeId());
+      return next.computeId() == target.computeId()
+          ? next
+          : next.copyWith(id: next.computeId());
     }).toList();
-    final targetIds = targets.map((session) => session.id).toSet();
-    final conflictIds = active
-        .where((session) => !targetIds.contains(session.id))
+    final conflicts = active
         .where(
-          (session) =>
-              updated.any((candidate) => _timeOverlaps(session, candidate)),
+          (s) =>
+              !targetIds.contains(s.id) &&
+              updated.any(
+                (candidate) =>
+                    candidate.id == s.id || courseTimesOverlap(s, candidate),
+              ),
         )
-        .map((session) => session.id)
-        .toSet()
         .toList();
-    return (targets: targets, updated: updated, conflictIds: conflictIds);
+    return CourseOperationPreview(
+      targets: targets,
+      updated: updated,
+      conflicts: conflicts,
+    );
   }
 }

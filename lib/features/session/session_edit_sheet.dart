@@ -38,7 +38,11 @@ class SessionEditSheet extends ConsumerStatefulWidget {
   }
 
   static Future<bool?> _show(BuildContext context, SessionEditSheet sheet) =>
-      showAdaptiveBottomSheet<bool>(context: context, builder: (_) => sheet);
+      showAdaptiveBottomSheet<bool>(
+        context: context,
+        guardDragDismissal: true,
+        builder: (_) => sheet,
+      );
 
   @override
   ConsumerState<SessionEditSheet> createState() => _SessionEditSheetState();
@@ -53,10 +57,21 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
   late final TextEditingController _classTypeController;
   late final TextEditingController _facultyController;
   late final TextEditingController _semesterController;
+  late final _draftText = Listenable.merge([
+    _nameController,
+    _roomController,
+    _teachersController,
+    _courseCodeController,
+    _sectionController,
+    _classTypeController,
+    _facultyController,
+    _semesterController,
+  ]);
   late DateTime _date;
   late TimeOfDay _startTime;
   late TimeOfDay _endTime;
   bool _saving = false;
+  String? _saveError;
   bool _examReminder = true, _examStrong = true, _nextDay = false;
   bool _pickedDate = false, _pickedStart = false, _pickedEnd = false;
   int _examLead = 30;
@@ -134,6 +149,8 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
     _classTypeController.text,
     _facultyController.text,
     _semesterController.text,
+    _semesterId ?? widget.session?.semesterId ?? '',
+    _selectedCourse?.id ?? '',
     _date.toIso8601String(),
     '${_startTime.hour}:${_startTime.minute}',
     '${_endTime.hour}:${_endTime.minute}',
@@ -141,11 +158,16 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
     '$_examStrong',
     '$_nextDay',
     '$_examLead',
+    '$_pickedDate',
+    '$_pickedStart',
+    '$_pickedEnd',
   ].join('\u0000');
 
   bool get _dirty => _signature != _initialSignature;
 
-  Future<bool> _confirmDiscard() async {
+  Future<void> _onPopInvoked(bool didPop, bool? result) async {
+    if (didPop || _saving || ModalRoute.isCurrentOf(context) != true) return;
+    final previousFocus = FocusManager.instance.primaryFocus;
     final l10n = AppLocalizations.of(context)!;
     final discard = await showDialog<bool>(
       context: context,
@@ -164,7 +186,12 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
         ],
       ),
     );
-    return discard ?? false;
+    if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+    if (discard == true) {
+      Navigator.pop(context, false);
+    } else if (previousFocus?.context != null) {
+      previousFocus!.requestFocus();
+    }
   }
 
   @override
@@ -271,14 +298,6 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
       _endTime,
     );
     final name = _nameController.text.trim();
-    final courseCode =
-        _selectedCourse == null && _courseCodeController.text.trim().isEmpty
-        ? 'MANUAL|${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
-        : _courseCodeController.text.trim();
-    final section = _sectionController.text.trim().isEmpty
-        ? '1'
-        : _sectionController.text.trim();
-
     final base = widget.session;
     final semester = resolveFormSemester(
       ref,
@@ -286,6 +305,41 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
       startAt,
       id: _semesterId ?? _selectedCourse?.semesterId ?? base?.semesterId,
     );
+    if (base != null && !widget.isExam) {
+      // Keep unedited values exactly as imported. Parsing a display string or
+      // inferring a semester must not turn a room edit into a series-wide edit.
+      final changeSemester =
+          _semesterController.text != base.semester ||
+          (_semesterId != null && _semesterId != base.semesterId);
+      final teachers = base.teachers.join(
+        localeListSeparator(Localizations.localeOf(context)),
+      );
+      return base.copyWith(
+        courseName: _nameController.text == base.courseName ? null : name,
+        room: _roomController.text == base.room
+            ? null
+            : _roomController.text.trim(),
+        faculty: _facultyController.text == base.faculty
+            ? null
+            : _facultyController.text.trim(),
+        teachers: _teachersController.text == teachers
+            ? null
+            : _parseTeachers(_teachersController.text),
+        semester: changeSemester ? semester.name : null,
+        semesterId: changeSemester ? semester.id : null,
+        startAt: _startTime == TimeOfDay.fromDateTime(base.startAt)
+            ? null
+            : startAt,
+        endAt: _endTime == TimeOfDay.fromDateTime(base.endAt) ? null : endAt,
+      );
+    }
+    final courseCode =
+        _selectedCourse == null && _courseCodeController.text.trim().isEmpty
+        ? 'MANUAL|${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}'
+        : _courseCodeController.text.trim();
+    final section = _sectionController.text.trim().isEmpty
+        ? '1'
+        : _sectionController.text.trim();
     final session = CourseSession(
       id: widget.isExam ? base?.id ?? 'exam|${const Uuid().v4()}' : '',
       kind: widget.isExam ? SessionKind.exam : SessionKind.course,
@@ -383,7 +437,10 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
 
     final repository = ref.read(scheduleRepositoryProvider);
 
-    setState(() => _saving = true);
+    setState(() {
+      _saveError = null;
+      _saving = true;
+    });
     try {
       var deleteStatistics = false;
       var scope = CourseOperationScope.single;
@@ -400,24 +457,19 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
           original,
           CourseOperationScope.all,
         );
-        if (matching.length > 1 && mounted) {
+        if (!mounted) return;
+        if (matching.length > 1) {
           if (original.recurrenceSeriesId != null &&
               original.recurrenceMeetingId != null) {
             final selectedScope = await showRecurringCourseEditScopeDialog(
               context,
             );
-            if (selectedScope == null || !mounted) {
-              setState(() => _saving = false);
-              return;
-            }
+            if (selectedScope == null || !mounted) return;
             recurringScope = selectedScope;
             isRecurringEdit = true;
           } else {
             final selectedScope = await showCourseScopeDialog(context);
-            if (selectedScope == null || !mounted) {
-              setState(() => _saving = false);
-              return;
-            }
+            if (selectedScope == null || !mounted) return;
             scope = selectedScope;
           }
         }
@@ -432,7 +484,8 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
                 changes: finalSession,
                 scope: scope,
               );
-        if ((preview.targetCount > 1 || preview.conflictCount > 0) && mounted) {
+        if (!mounted) return;
+        if (preview.targetCount > 1 || preview.conflictCount > 0) {
           final confirmed = await showDialog<bool>(
             context: context,
             builder: (context) => AlertDialog(
@@ -466,24 +519,12 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
               ],
             ),
           );
-          if (confirmed != true || !mounted) {
-            setState(() => _saving = false);
-            return;
-          }
+          if (confirmed != true || !mounted) return;
         }
-        operationResult = isRecurringEdit
-            ? await repository.updateRecurringCourse(
-                selected: original,
-                changes: finalSession,
-                scope: recurringScope,
-                deleteStatistics: deleteStatistics,
-              )
-            : await repository.updateCourseSeries(
-                selected: original,
-                changes: finalSession,
-                scope: scope,
-                deleteStatistics: deleteStatistics,
-              );
+        operationResult = await repository.applyCourseUpdate(
+          preview,
+          deleteStatistics: deleteStatistics,
+        );
         overwritten = operationResult.conflictCount;
       } else {
         final existing = await repository.getAllSessions();
@@ -530,35 +571,44 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
           deleteStatistics: deleteStatistics,
         );
       }
+      if (!mounted) return;
       ref.read(scheduleIdentityChangesProvider.notifier).state =
           operationResult?.identityChanges ?? const {};
       refreshSchedule(ref);
 
-      if (mounted) {
-        final messenger = ScaffoldMessenger.of(context);
-        Navigator.pop(context, true);
-        final baseMessage =
-            operationResult != null && operationResult.affectedCount > 1
-            ? l10n.courseBatchUpdated(operationResult.affectedCount)
-            : overwritten > 0
-            ? l10n.sessionSavedWithOverride(overwritten)
-            : (widget.isCreateMode ? l10n.sessionCreated : l10n.sessionUpdated);
-        messenger.showAppSnackBar(
-          SnackBar(
-            content: Text(baseMessage),
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
       ref.read(reminderSettingsProvider.notifier).scheduleResync();
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context, true);
+      final baseMessage =
+          operationResult != null && operationResult.affectedCount > 1
+          ? l10n.courseBatchUpdated(operationResult.affectedCount)
+          : overwritten > 0
+          ? l10n.sessionSavedWithOverride(overwritten)
+          : (widget.isCreateMode ? l10n.sessionCreated : l10n.sessionUpdated);
+      messenger.showAppSnackBar(
+        SnackBar(
+          content: Text(baseMessage),
+          duration: const Duration(seconds: 4),
+        ),
+      );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showAppSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 6),
-            content: Text(l10n.sessionSaveFailed(l10n.errorDetail(e))),
+        final text = OrbitFeatureText.of(context);
+        final detail = switch (e) {
+          CourseEditConflict.invalidTime => l10n.editSessionEndBeforeStart,
+          CourseEditConflict.overlap => text.pick(
+            'Selected classes would overlap. Edit one class at a time.',
+            '所选课次的时间会重叠，请逐节编辑。',
+            '所選課次的時間會重疊，請逐節編輯。',
           ),
-        );
+          CourseEditConflict.stale => text.pick(
+            'The schedule changed. Review the classes and try again.',
+            '课表已变化，请重新核对课次后再试。',
+            '課表已變更，請重新核對課次後再試。',
+          ),
+          _ => l10n.errorDetail(e),
+        };
+        setState(() => _saveError = l10n.sessionSaveFailed(detail));
       }
     } finally {
       if (mounted) {
@@ -576,16 +626,13 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
       Localizations.localeOf(context).toString(),
     ).format(_date);
 
-    final navigator = Navigator.of(context);
-    return PopScope(
-      canPop: !_dirty,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final leave = await _confirmDiscard();
-        if (leave && navigator.mounted) {
-          navigator.pop(false);
-        }
-      },
+    return ListenableBuilder(
+      listenable: _draftText,
+      builder: (context, child) => PopScope<bool>(
+        canPop: !_saving && !_dirty,
+        onPopInvokedWithResult: _onPopInvoked,
+        child: child!,
+      ),
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           20,
@@ -692,7 +739,7 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
               SemesterField(
                 controller: _semesterController,
                 enabled: !_saving,
-                onSelected: (id) => _semesterId = id,
+                onSelected: (id) => setState(() => _semesterId = id),
               ),
               const SizedBox(height: 12),
               ListTile(
@@ -749,10 +796,21 @@ class _SessionEditSheetState extends ConsumerState<SessionEditSheet> {
                   decoration: InputDecoration(
                     labelText: V162Text.of(context).lead,
                   ),
-                  onChanged: (v) => _examLead = int.tryParse(v) ?? -1,
+                  onChanged: (v) =>
+                      setState(() => _examLead = int.tryParse(v) ?? -1),
                 ),
               ],
               const SizedBox(height: 16),
+              if (_saveError != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _saveError!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
               FilledButton(
                 onPressed: _saving || formSemesterLoading(ref) ? null : _save,
                 child: _saving

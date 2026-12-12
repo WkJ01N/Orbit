@@ -1,4 +1,9 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:orbit/models/course_session.dart';
+
+enum SessionNoteStatus { saved, deleted, conflict }
+
+typedef SessionNoteResult = ({SessionNoteStatus status, String? currentNote});
 
 enum CourseOperationScope { single, fromSelected, all }
 
@@ -42,18 +47,79 @@ final class CourseSeriesKey {
       value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 }
 
-class CourseOperationPreview {
-  const CourseOperationPreview({
-    required this.targetCount,
-    required this.conflictCount,
-    required this.firstDate,
-    required this.lastDate,
-  });
+enum CourseEditConflict implements Exception { invalidTime, overlap, stale }
 
-  final int targetCount;
-  final int conflictCount;
-  final DateTime firstDate;
-  final DateTime lastDate;
+bool courseTimesOverlap(CourseSession a, CourseSession b) =>
+    a.kind == b.kind &&
+    a.startAt.isBefore(b.endAt) &&
+    b.startAt.isBefore(a.endAt);
+
+/// The rows the user reviewed, including external conflicts they may overwrite.
+/// A collision between two targets can never be confirmed as an overwrite.
+final class CourseOperationPreview {
+  CourseOperationPreview({
+    required List<CourseSession> targets,
+    required List<CourseSession> updated,
+    required List<CourseSession> conflicts,
+  }) : targets = List.unmodifiable(targets),
+       updated = List.unmodifiable(updated),
+       conflicts = List.unmodifiable(conflicts) {
+    _validateTargets();
+  }
+
+  final List<CourseSession> targets;
+  final List<CourseSession> updated;
+  final List<CourseSession> conflicts;
+
+  int get targetCount => targets.length;
+  int get conflictCount => conflicts.length;
+  DateTime get firstDate => targets.first.date;
+  DateTime get lastDate => targets.last.date;
+  Map<String, String> get identityChanges => {
+    for (var i = 0; i < targets.length; i++) targets[i].id: updated[i].id,
+  };
+
+  void _validateTargets() {
+    if (targets.isEmpty || updated.length != targets.length) {
+      throw CourseEditConflict.stale;
+    }
+    final newIds = updated.map((s) => s.id);
+    if (newIds.toSet().length != targets.length) {
+      throw CourseEditConflict.overlap;
+    }
+    final sorted = updated.toList()
+      ..sort((a, b) => a.startAt.compareTo(b.startAt));
+    final last = <SessionKind, CourseSession>{};
+    for (final row in sorted) {
+      if (!row.endAt.isAfter(row.startAt)) throw CourseEditConflict.invalidTime;
+      final previous = last[row.kind];
+      if (previous != null && courseTimesOverlap(previous, row)) {
+        throw CourseEditConflict.overlap;
+      }
+      last[row.kind] = row;
+    }
+  }
+
+  /// Called under the writer lock, before touching aliases, statistics or rows.
+  void validateAgainst(Iterable<CourseSession> active) {
+    _validateTargets();
+    final expected = {
+      for (final s in [...targets, ...conflicts]) s.id: s,
+    };
+    for (final row in active) {
+      final original = expected.remove(row.id);
+      if (original != null) {
+        if (!mapEquals(row.toMap(), original.toMap())) {
+          throw CourseEditConflict.stale;
+        }
+      } else if (updated.any(
+        (s) => s.id == row.id || courseTimesOverlap(s, row),
+      )) {
+        throw CourseEditConflict.stale;
+      }
+    }
+    if (expected.isNotEmpty) throw CourseEditConflict.stale;
+  }
 }
 
 class CourseOperationResult {
@@ -68,9 +134,15 @@ class CourseOperationResult {
   final Map<String, String> identityChanges;
 }
 
+enum RestoreSkipReason { timeConflict, stableIdentity, unavailable }
+
 class RestoreDeletedResult {
-  const RestoreDeletedResult({required this.restored, required this.skipped});
+  RestoreDeletedResult({
+    required this.restored,
+    required Map<String, RestoreSkipReason> skippedById,
+  }) : skippedById = Map.unmodifiable(skippedById);
 
   final int restored;
-  final int skipped;
+  final Map<String, RestoreSkipReason> skippedById;
+  int get skipped => skippedById.length;
 }

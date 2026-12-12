@@ -7,6 +7,7 @@ import 'package:orbit/core/widgets/accent_card.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/orbit_detail_card.dart';
+import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/services/course_catalog.dart';
 import 'package:orbit/features/session/course_history_list.dart';
 import 'package:orbit/models/deadline_strong_text.dart';
@@ -254,22 +255,19 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
       final reminders = ref.read(reminderSettingsProvider.notifier);
       final now = ref.read(currentTimeClockProvider)();
       final container = ProviderScope.containerOf(context, listen: false);
-      final latest = await database.getDeadlineById(deadline.id);
-      var saved = latest;
-      if (latest != null && latest.completed == deadline.completed) {
-        saved = _toggleDeadlineCompletion(latest, now);
-        await database.saveDeadline(saved);
-        if (refresh.mounted) reminders.scheduleResync();
-      }
+      await database.saveDeadline(DeadlineEdit.toggleCompletion(deadline, now));
       if (refresh.mounted) {
+        reminders.scheduleResync();
         refresh.state++;
-        await container.read(deadlinesProvider.future);
+        final latest = await container.read(deadlinesProvider.future);
+        return latest.where((value) => value.id == deadline.id).firstOrNull;
       }
-      return saved;
-    } catch (_) {
+      return null;
+    } catch (error) {
       if (mounted) {
+        if (error is DeadlineEditConflict) refreshDeadlines(ref);
         ScaffoldMessenger.of(context).showAppSnackBar(
-          SnackBar(content: Text(DeadlineText.of(context).saveFailed)),
+          SnackBar(content: Text(_saveError(context, error))),
           isError: true,
         );
       }
@@ -439,12 +437,22 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
   }
 }
 
-Deadline _toggleDeadlineCompletion(Deadline deadline, DateTime now) =>
-    deadline.copyWith(
-      completedAt: deadline.completed ? null : now,
-      clearCompleted: deadline.completed,
-      clearArchived: deadline.completed,
-    );
+String _saveError(BuildContext context, Object error) {
+  final text = DeadlineText.of(context);
+  return switch (error) {
+    DeadlineEditConflict.deleted => text.pick(
+      'This DDL was deleted. Changes were not saved.',
+      '这条 DDL 已删除，未保存修改。',
+      '這條 DDL 已刪除，未儲存修改。',
+    ),
+    DeadlineEditConflict.changed => text.pick(
+      'This DDL changed. Reopen it to review the latest version.',
+      '这条 DDL 已更改，请重新打开确认最新内容。',
+      '這條 DDL 已變更，請重新開啟確認最新內容。',
+    ),
+    _ => text.saveFailed,
+  };
+}
 
 (String, Color, Color) _deadlineStatus(
   Deadline deadline,
@@ -613,20 +621,25 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
         }
         dates = selected;
       }
-      final batchId = _batch ? const Uuid().v4() : widget.deadline?.batchId;
-      await ref.read(appDatabaseProvider).saveDeadlines([
+      final original = widget.deadline;
+      final batchId = _batch ? const Uuid().v4() : original?.batchId;
+      final drafts = [
         for (final date in dates)
           Deadline(
-            id: widget.deadline?.id ?? const Uuid().v4(),
-            subject: _subject.text.trim(),
-            title: _title.text.trim(),
+            id: original?.id ?? const Uuid().v4(),
+            subject: _subject.text == original?.subject
+                ? _subject.text
+                : _subject.text.trim(),
+            title: _title.text == original?.title
+                ? _title.text
+                : _title.text.trim(),
             dueAt: date,
             leadMinutes: leads,
             courseKey: _courseKey.isEmpty ? null : _courseKey,
-            completedAt: widget.deadline?.completedAt,
-            archivedAt: widget.deadline?.archivedAt,
-            archiveHidden: widget.deadline?.archiveHidden ?? false,
-            autoArchivePaused: widget.deadline?.autoArchivePaused ?? false,
+            completedAt: original?.completedAt,
+            archivedAt: original?.archivedAt,
+            archiveHidden: original?.archiveHidden ?? false,
+            autoArchivePaused: original?.autoArchivePaused ?? false,
             countsTowardStatistics: _counts,
             batchId: batchId,
             strongReminderEnabled: _strongEnabled,
@@ -637,15 +650,29 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                 .where(_disabledLeads.contains)
                 .toList(),
           ),
-      ]);
-      ref.read(deadlinesRefreshProvider.notifier).state++;
-      ref.read(reminderSettingsProvider.notifier).scheduleResync();
-      if (mounted) Navigator.pop(context);
-    } catch (_) {
+      ];
+      final refresh = ref.read(deadlinesRefreshProvider.notifier);
+      final reminders = ref.read(reminderSettingsProvider.notifier);
+      await ref
+          .read(appDatabaseProvider)
+          .saveDeadlines(
+            original == null
+                ? drafts
+                : [DeadlineEdit.fields(original, drafts.single)],
+          );
+      if (refresh.mounted) {
+        refresh.state++;
+        reminders.scheduleResync();
+      }
+      if (mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context);
+      }
+    } catch (error) {
       if (mounted) {
+        if (error is DeadlineEditConflict) refreshDeadlines(ref);
         setState(() {
           _saving = false;
-          _error = DeadlineText.of(context).saveFailed;
+          _error = _saveError(context, error);
         });
       }
     }
@@ -1155,7 +1182,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
               ),
               TextField(
                 controller: _subject,
-                readOnly: selected.isNotEmpty,
+                readOnly: _saving || selected.isNotEmpty,
                 maxLength: 100,
                 decoration: InputDecoration(labelText: text.subject),
                 onChanged: (_) {
@@ -1164,6 +1191,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
               ),
               TextField(
                 controller: _title,
+                readOnly: _saving,
                 maxLength: 100,
                 decoration: InputDecoration(labelText: text.task),
               ),
@@ -1277,8 +1305,6 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                   ],
                 ),
               ),
-              if (_error != null)
-                Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
             ],
           ),
         ),
@@ -1305,6 +1331,14 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
             ),
           ),
           form,
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(
+                _error!,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ),
           SafeArea(
             top: false,
             minimum: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -1351,6 +1385,7 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
   );
 
   bool _working = false;
+  String? _error;
 
   Future<void> _perform(Future<bool> Function() operation) async {
     if (_working) return;
@@ -1360,26 +1395,29 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
       if (changed && mounted && ModalRoute.isCurrentOf(context) == true) {
         Navigator.pop(context);
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showAppSnackBar(
-          SnackBar(content: Text(DeadlineText.of(context).saveFailed)),
-          isError: true,
-        );
+        if (error is DeadlineEditConflict) refreshDeadlines(ref);
+        setState(() => _error = _saveError(context, error));
       }
     } finally {
       if (mounted) setState(() => _working = false);
     }
   }
 
-  Future<bool> _change(Deadline value, {bool delete = false}) async {
+  Future<bool> _change({bool delete = false}) async {
     final database = ref.read(appDatabaseProvider);
     final refresh = ref.read(deadlinesRefreshProvider.notifier);
     final reminders = ref.read(reminderSettingsProvider.notifier);
     if (delete) {
-      await database.deleteDeadline(value);
+      await database.deleteDeadline(widget.deadline);
     } else {
-      await database.saveDeadline(value);
+      await database.saveDeadline(
+        DeadlineEdit.toggleCompletion(
+          widget.deadline,
+          ref.read(currentTimeClockProvider)(),
+        ),
+      );
     }
     if (refresh.mounted) {
       refresh.state++;
@@ -1407,7 +1445,7 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
       ),
     );
     if (!mounted || approved != true) return false;
-    return _change(widget.deadline, delete: true);
+    return _change(delete: true);
   }
 
   void _edit() {
@@ -1577,18 +1615,11 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
                     ),
                   ],
                 ),
+                if (_error != null)
+                  Text(_error!, style: TextStyle(color: colors.error)),
                 FilledButton.icon(
                   key: const Key('deadline-details-completion'),
-                  onPressed: _working
-                      ? null
-                      : () => _perform(
-                          () => _change(
-                            _toggleDeadlineCompletion(
-                              deadline,
-                              ref.read(currentTimeClockProvider)(),
-                            ),
-                          ),
-                        ),
+                  onPressed: _working ? null : () => _perform(_change),
                   style: _actionStyle,
                   icon: Icon(
                     deadline.completed
