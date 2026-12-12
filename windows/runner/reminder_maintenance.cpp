@@ -6,6 +6,7 @@
 #include <taskschd.h>
 #include <comdef.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <string>
 #include <ctime>
 #include <thread>
@@ -16,15 +17,66 @@
 
 using Microsoft::WRL::ComPtr;
 
+std::function<HRESULT(winrt::Windows::Data::Json::JsonObject)>
+ReserveReminderPreview(bool stop);
+
+namespace {
+template <typename Read>
+std::wstring ReadExecutablePath(Read read) {
+  constexpr DWORD limit = 32768;
+  for (DWORD capacity = MAX_PATH; ; capacity = std::min(limit, capacity * 2)) {
+    std::wstring path(capacity, L'\0');
+    const DWORD size = read(nullptr, path.data(), capacity);
+    if (!size) {
+      const DWORD error = GetLastError();
+      throw winrt::hresult_error(HRESULT_FROM_WIN32(error ? error : ERROR_BAD_PATHNAME));
+    }
+    if (size < capacity) {
+      path.resize(size);
+      return path;
+    }
+    if (capacity == limit) {
+      throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
+    }
+  }
+}
+
+std::wstring ActivationCommand(const std::wstring& executable) {
+  return L"\"" + executable + L"\" --notification-action";
+}
+}
+
+std::wstring ExecutablePath() {
+  return ReadExecutablePath(GetModuleFileNameW);
+}
+
+bool RunReminderPathSelfTest() {
+  std::wstring path = L"C:\\Program Files\\";
+  while (path.size() <= MAX_PATH) path += L"课程 提醒\\";
+  path += L"orbit.exe";
+  auto executable = ReadExecutablePath([&](HMODULE, wchar_t* buffer, DWORD capacity) {
+    const auto count = std::min(capacity, static_cast<DWORD>(path.size()));
+    path.copy(buffer, count);
+    return count;
+  });
+  if (executable != path || ActivationCommand(executable) !=
+      L"\"" + path + L"\" --notification-action") return false;
+  try {
+    ReadExecutablePath([](HMODULE, wchar_t*, DWORD capacity) { return capacity; });
+  } catch (const winrt::hresult_error& error) {
+    return error.code() == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+  }
+  return false;
+}
+
 namespace {
 HRESULT RegisterMaintenance() {
-  wchar_t executable[MAX_PATH];
-  if (!GetModuleFileNameW(nullptr, executable, MAX_PATH)) return HRESULT_FROM_WIN32(GetLastError());
+  const auto executable = ExecutablePath();
+  const auto command = ActivationCommand(executable);
   HKEY key = nullptr;
   const wchar_t* registry = L"Software\\Classes\\CLSID\\{7f8d9c2a-4b1e-4f6a-9c3d-2e1f0a9b8c7d}\\LocalServer32";
   auto status = RegCreateKeyExW(HKEY_CURRENT_USER, registry, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
   if (status != ERROR_SUCCESS) return HRESULT_FROM_WIN32(status);
-  std::wstring command = L"\"" + std::wstring(executable) + L"\" --notification-action";
   status = RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()), static_cast<DWORD>((command.size()+1)*sizeof(wchar_t)));
   RegCloseKey(key);
   if (status != ERROR_SUCCESS) return HRESULT_FROM_WIN32(status);
@@ -77,10 +129,10 @@ HRESULT RegisterMaintenance() {
   if (FAILED(hr = actions->Create(TASK_ACTION_EXEC,&action))) return hr;
   ComPtr<IExecAction> exec;
   if (FAILED(hr = action.As(&exec))) return hr;
-  if (FAILED(hr = exec->put_Path(_bstr_t(executable)))) return hr;
+  if (FAILED(hr = exec->put_Path(_bstr_t(executable.c_str())))) return hr;
   if (FAILED(hr = exec->put_Arguments(_bstr_t(L"--reminder-maintenance")))) return hr;
-  const std::wstring path(executable);
-  if (FAILED(hr = exec->put_WorkingDirectory(_bstr_t(path.substr(0,path.find_last_of(L"\\")).c_str())))) return hr;
+  const auto directory = executable.substr(0, executable.find_last_of(L"\\"));
+  if (FAILED(hr = exec->put_WorkingDirectory(_bstr_t(directory.c_str())))) return hr;
   ComPtr<IRegisteredTask> registered;
   const std::wstring task_name=L"Orbit Reminder Maintenance "+std::wstring(username);
   return folder->RegisterTaskDefinition(_bstr_t(task_name.c_str()),task.Get(),TASK_CREATE_OR_UPDATE,
@@ -102,12 +154,20 @@ std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> CreateReminderM
     "com.must.orbit.orbit/windows_reminders",&flutter::StandardMethodCodec::GetInstance());
   channel->SetMethodCallHandler([window,finish_headless](const auto& call, auto result) {
     if(call.method_name()=="validateAudio"||call.method_name()=="previewSound"||call.method_name()=="stopPreview") {
-      auto operation=call.method_name();auto argument=call.arguments()?AudioArgument(*call.arguments()).Stringify():winrt::hstring(L"{}");
-      std::thread([operation,argument,window,result=std::move(result)]() mutable {
+      // Reserve on the platform thread, before the detached workers can race.
+      const bool stop = call.method_name() == "stopPreview";
+      std::function<HRESULT(winrt::Windows::Data::Json::JsonObject)> preview;
+      if (call.method_name() != "validateAudio") {
+        preview = ReserveReminderPreview(stop);
+      }
+      // StandardMethodCodec wraps a missing argument in an EncodableValue
+      // containing null. A stop must still join its thread on page disposal.
+      auto argument = !stop && call.arguments()
+          ? AudioArgument(*call.arguments()).Stringify() : winrt::hstring(L"{}");
+      std::thread([preview=std::move(preview),argument,window,result=std::move(result)]() mutable {
         CoInitializeEx(nullptr,COINIT_MULTITHREADED);HRESULT hr=S_OK;
         try{auto data=winrt::Windows::Data::Json::JsonObject::Parse(argument);
-          if(operation=="validateAudio")hr=ValidateReminderAudio(data.GetNamedString(L"path").c_str());
-          else if(operation=="previewSound")hr=PreviewReminderAudio(data);else StopReminderPreview();
+          hr = preview ? preview(data) : ValidateReminderAudio(data.GetNamedString(L"path").c_str());
         }catch(const winrt::hresult_error& error){hr=error.code();}catch(...){hr=E_FAIL;}CoUninitialize();
         auto completion=new std::function<void()>([result=std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>(std::move(result)),hr](){if(FAILED(hr))result->Error("audio_invalid",std::to_string(hr));else result->Success();});
         if(!PostMessageW(window,WM_APP+51,0,reinterpret_cast<LPARAM>(completion)))delete completion;
@@ -180,6 +240,7 @@ std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> CreateReminderM
             }
           }
         } catch(const winrt::hresult_error& error) {hr=error.code();}
+          catch(...) {hr=E_FAIL;}
         CoUninitialize();
         auto completion=new std::function<void()>([result=std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>(std::move(result)),hr,operation,notifications_enabled,delivered=std::move(delivered)]() {
           if(FAILED(hr)) result->Error("reminder_native",std::to_string(static_cast<long>(hr)));

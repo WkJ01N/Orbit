@@ -44,9 +44,39 @@ object OrbitReminderManager {
     private const val maintenanceIntervalMillis = 6L * 60L * 60L * 1000L
     private const val retryRetentionMillis = 24L * 60L * 60L * 1000L
     private const val courseGraceMillis = 15 * 60_000L
+    private data class DeadlineOccurrence(val id: String, val due: Long)
 
     private fun deliveryPending(record: OrbitReminderRecord): Boolean =
         JSONObject(record.metadata).optBoolean("deliveryPending")
+
+    // A retry changes the AlarmManager timestamp, never the course's validity
+    // window. Resolve local anchors again after a clock or time zone change.
+    internal fun originalTime(record: OrbitReminderRecord, meta: JSONObject): Long? = when {
+        !meta.isNull("deadlineId") -> record.originalFireAtMillis()
+        !meta.isNull("fireAt") || !meta.isNull("wallTime") || !meta.isNull("originalFireAt") ||
+            (!meta.isNull("courseStartAt") && !meta.isNull("leadMinutes")) -> meta.originalReminderTime()
+        !meta.isNull("originalFireAtMillis") -> meta.getLong("originalFireAtMillis")
+        else -> null
+    }
+
+    private fun isTimedCourse(record: OrbitReminderRecord, meta: JSONObject) =
+        meta.isNull("ruleId") && meta.isNull("deadlineId") &&
+            (record.alarmId in classLeadAlarmBase until checkInAlarmLimit || !meta.isNull("courseEndAt"))
+
+    internal fun courseExpired(
+        record: OrbitReminderRecord, meta: JSONObject, now: Long, original: Long? = originalTime(record, meta),
+    ): Boolean {
+        if (!isTimedCourse(record, meta)) return false
+        val at = original ?: meta.optLong("deliveryPendingSince", record.fireAtMillis)
+        return now - at > courseGraceMillis ||
+            (!meta.isNull("courseEndAt") && reminderInstant(meta.getString("courseEndAt")) <= now)
+    }
+
+    internal fun resetRetry(meta: JSONObject) {
+        meta.remove("deliveryPending")
+        meta.remove("deliveryPendingSince")
+        meta.remove("deliveryAttempt")
+    }
 
     fun schedule(
         context: Context, record: OrbitReminderRecord, exactPreferred: Boolean, allowInexactFallback: Boolean,
@@ -85,7 +115,7 @@ object OrbitReminderManager {
             val recovery = meta.remove("recoverIfPending") == true
             if (recovery) {
                 val identity = input.payload to meta.optString("fireAt")
-                if (identity !in pendingCourses || now - input.fireAtMillis > courseGraceMillis) {
+                if (identity !in pendingCourses || courseExpired(input, meta, now + 1000L)) {
                     ignored++
                     continue
                 }
@@ -270,7 +300,7 @@ object OrbitReminderManager {
     fun buildNotification(context: Context, record: OrbitReminderRecord, terminal: Boolean = false): Notification? {
         if (!notificationsAllowed(context)) return null
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(channelId) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(
                     channelId,
@@ -278,17 +308,23 @@ object OrbitReminderManager {
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
                     description = record.channelDescription
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 },
             )
         }
 
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        fun notificationBuilder() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, channelId)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
+        val publicVersion = notificationBuilder()
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("有一条提醒")
+            .setShowWhen(false)
+            .build()
+        val builder = notificationBuilder()
         val meta = JSONObject(record.metadata)
         val strong = meta.optJSONObject("strong")?.optBoolean("enabled") == true
         val deadline = strong && OrbitDeadlineStrongSession.isDeadline(record)
@@ -301,7 +337,8 @@ object OrbitReminderManager {
             .setContentText(record.body)
             .setContentIntent(content)
             .setCategory(Notification.CATEGORY_ALARM)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setAutoCancel(true)
             .setOnlyAlertOnce(!meta.optBoolean("fallback"))
             .setPriority(Notification.PRIORITY_MAX)
@@ -407,6 +444,7 @@ object OrbitReminderManager {
 
     /** The original post may already be committed when the service fails asynchronously. */
     internal fun recoverNormalFallback(context: Context, record: OrbitReminderRecord) {
+        if (courseExpired(record, JSONObject(record.metadata), System.currentTimeMillis())) return
         try {
             if (postNormalFallback(context, record)) return
         } catch (error: Exception) {
@@ -426,15 +464,18 @@ object OrbitReminderManager {
         }
         val meta = JSONObject(record.metadata)
         val since = minOf(now, meta.optLong("deliveryPendingSince", now))
-        if (now - since > retryRetentionMillis) {
-            OrbitReminderStore.remove(context, record.alarmId)
+        val original = originalTime(record, meta)
+        if (now - since > retryRetentionMillis || courseExpired(record, meta, now, original)) {
+            cancel(context, record.alarmId)
             OrbitReminderDiagnostics.event(context, "retry_expired", record.alarmId)
             return@withPlanLock
         }
         val attempt = meta.optInt("deliveryAttempt", 0).coerceIn(0, 4)
         meta.put("deliveryPending", true).put("deliveryPendingSince", since)
             .put("deliveryAttempt", attempt + 1)
-        if (!meta.isNull("deadlineId")) meta.put("originalFireAtMillis", record.originalFireAtMillis())
+        if (!meta.isNull("deadlineId") || isTimedCourse(record, meta)) {
+            meta.put("originalFireAtMillis", original ?: minOf(since, record.fireAtMillis))
+        }
         val allowed = notificationsAllowed(context)
         val delay = if (allowed) 60_000L shl attempt else maintenanceIntervalMillis
         val retry = record.copy(fireAtMillis = now + delay, metadata = meta.toString())
@@ -461,8 +502,12 @@ object OrbitReminderManager {
         val allowed = notificationsAllowed(context)
         val restored = linkedMapOf<Int, OrbitReminderRecord>()
         custom?.associateByTo(restored) { it.alarmId }
-        val missedDeadlines = mutableMapOf<String, OrbitReminderRecord>()
-        val imminent = mutableSetOf<String>()
+        // An edited assignment can reuse both its ID and its lead time.
+        // Keep different due instants independent, including imminent sends.
+        val missedDeadlines = mutableMapOf<DeadlineOccurrence, OrbitReminderRecord>()
+        val imminent = mutableSetOf<DeadlineOccurrence>()
+        val publishedAt = mutableMapOf<DeadlineOccurrence, Long>()
+        val replayAt = now + 1000L
         for (record in records.values) {
             if (!record.restoreOnReboot) continue
             try {
@@ -472,59 +517,70 @@ object OrbitReminderManager {
                 if (!meta.isNull("ruleId") && custom != null && !meta.optBoolean("fallback")) {
                     if (!pending || record.alarmId !in restored) continue
                 }
+                // Rebase before checking expiry. A westward zone change can
+                // move an apparently past local class back into the future.
+                val original = originalTime(record, meta)
+                val at = original ?: record.fireAtMillis
+                val key = if (deadline) DeadlineOccurrence(
+                    meta.getString("deadlineId"), at + meta.getLong("leadMinutes") * 60_000L,
+                ) else null
+                if (key != null && (pending || at <= now) &&
+                    OrbitReminderLedger.awaitingDeadlineReceipt(context, record, meta)) {
+                    publishedAt[key] = maxOf(publishedAt[key] ?: Long.MIN_VALUE, at)
+                    // Repair receipts even if permission is still denied or
+                    // the deadline passed. Never publish during reconciliation.
+                    val repaired = try {
+                        OrbitReminderLedger.deliver(context, record) { false } != OrbitReminderDeliveryResult.RETRY
+                    } catch (error: Exception) {
+                        OrbitReminderDiagnostics.failure(context, "restore_receipt", record.alarmId, error)
+                        false
+                    }
+                    if (!repaired) {
+                        meta.put("receiptOnly", true).put("deliveryPending", true).put("originalFireAtMillis", at)
+                        restored[record.alarmId] = record.copy(
+                            fireAtMillis = now + maintenanceIntervalMillis, metadata = meta.toString(),
+                        )
+                    }
+                    continue
+                }
+                if (courseExpired(record, meta, replayAt, original)) continue
+                if (at > now && (!pending || (original != null && !meta.optBoolean("fallback")))) {
+                    if (key != null && at <= replayAt) imminent.add(key)
+                    if (pending) resetRetry(meta)
+                    restored[record.alarmId] = record.copy(fireAtMillis = at, metadata = meta.toString())
+                    continue
+                }
                 if (pending) {
-                    val original = when {
-                        deadline -> record.originalFireAtMillis()
-                        !meta.isNull("fireAt") -> meta.originalReminderTime()
-                        else -> null
-                    }
-                    if (deadline && original != null && now >= original + meta.optLong("leadMinutes") * 60_000L) continue
-                    if (original != null && original > now && !meta.optBoolean("fallback")) {
-                        // The clock moved behind the original event. Avoid a premature retry.
-                        meta.remove("deliveryPending")
-                        meta.remove("deliveryPendingSince")
-                        meta.remove("deliveryAttempt")
-                        restored[record.alarmId] = record.copy(fireAtMillis = original, metadata = meta.toString())
-                        continue
-                    }
                     val since = minOf(now, meta.optLong("deliveryPendingSince", now))
                     if (now - since > retryRetentionMillis) {
                         restored.remove(record.alarmId)
                         continue
                     }
                     meta.put("deliveryPendingSince", since)
-                    val next = if (allowed) now + 1000L else now + maintenanceIntervalMillis
-                    restored[record.alarmId] = record.copy(fireAtMillis = next, metadata = meta.toString())
-                    continue
                 }
-                // Rebase BEFORE checking expiry. A westward timezone change can
-                // move an apparently past local class back into the future.
-                val at = when {
-                    deadline -> record.originalFireAtMillis()
-                    !meta.isNull("fireAt") -> meta.originalReminderTime()
-                    else -> record.fireAtMillis
-                }
-                if (at > now) {
-                    if (deadline && at <= now + 1000L) imminent.add(meta.getString("deadlineId"))
-                    restored[record.alarmId] = record.copy(fireAtMillis = at)
-                } else if (deadline) {
-                    val key = meta.getString("deadlineId")
-                    val due = at + meta.optLong("leadMinutes") * 60_000L
-                    if (now + 1000L >= due || now - at > retryRetentionMillis) continue
+                val next = if (pending && !allowed) now + maintenanceIntervalMillis else replayAt
+                if (key != null) {
+                    if (replayAt >= key.due || now - at > retryRetentionMillis) continue
                     val previous = missedDeadlines[key]
                     if (previous == null || previous.originalFireAtMillis() < at) {
                         meta.put("catchUp", true).put("originalFireAtMillis", at)
-                        missedDeadlines[key] = record.copy(fireAtMillis = now + 1000L, metadata = meta.toString())
+                        missedDeadlines[key] = record.copy(fireAtMillis = next, metadata = meta.toString())
                     }
-                } else if (now - at <= courseGraceMillis &&
-                    (meta.isNull("courseEndAt") || reminderInstant(meta.getString("courseEndAt")) > now)) {
-                    restored[record.alarmId] = record.copy(fireAtMillis = now + 1000L)
+                } else {
+                    val grace = if (meta.isNull("ruleId")) courseGraceMillis else retryRetentionMillis
+                    if (pending || now - at <= grace) {
+                        restored[record.alarmId] = record.copy(fireAtMillis = next, metadata = meta.toString())
+                    }
                 }
             } catch (error: Exception) {
                 OrbitReminderDiagnostics.failure(context, "restore_record", record.alarmId, error)
             }
         }
-        for ((id, record) in missedDeadlines) if (id !in imminent) restored[record.alarmId] = record
+        for ((key, record) in missedDeadlines) {
+            if (key !in imminent && record.originalFireAtMillis() > (publishedAt[key] ?: Long.MIN_VALUE)) {
+                restored[record.alarmId] = record
+            }
+        }
         OrbitReminderStore.upsertBatch(context, restored.values.filter { it != records[it.alarmId] }, records.keys - restored.keys)
         armWindow(context, restore = restored.values.filter { allowed || !deliveryPending(it) })
         ensureMaintenanceAlarm(context)

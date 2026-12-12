@@ -21,6 +21,8 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <mutex>
+#include <string_view>
 #include <climits>
 #include <set>
 using namespace winrt::Windows::Data::Json;
@@ -35,10 +37,143 @@ long long Now(){if(testClock>=0)return testClock;return std::chrono::duration_ca
 JsonValue Num(long long n){return JsonValue::CreateNumberValue(static_cast<double>(n));}
 void Put(JsonObject s,const wchar_t* k,const wchar_t* v){s.SetNamedValue(k,JsonValue::CreateStringValue(v));}
 long long N(JsonObject s,const wchar_t* k,long long fallback=0){return static_cast<long long>(s.GetNamedNumber(k,static_cast<double>(fallback)));}
-std::wstring StatePath(){if(!testStatePath.empty())return testStatePath;PWSTR path=nullptr; if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&path)))throw std::runtime_error("Application data unavailable"); std::wstring dir=std::wstring(path)+L"\\Orbit\\reminders";CoTaskMemFree(path);std::filesystem::create_directories(dir);return dir+L"\\strong.json";}
-JsonObject Read(){std::ifstream f(StatePath(),std::ios::binary);std::string text((std::istreambuf_iterator<char>(f)),{});JsonObject o; if(!text.empty() && JsonObject::TryParse(winrt::to_hstring(text),o))return o; o=JsonObject();o.SetNamedValue(L"pending",JsonArray());return o;}
-void Write(JsonObject s){auto path=StatePath();auto text=winrt::to_string(s.Stringify());std::ofstream f(path+L".tmp",std::ios::binary|std::ios::trunc);f.write(text.data(),static_cast<std::streamsize>(text.size()));f.close();if(!MoveFileExW((path+L".tmp").c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("Cannot save strong reminder");}
-struct Lock {HANDLE mutex;Lock(){mutex=CreateMutexW(nullptr,FALSE,testStatePath.empty()?L"Local\\OrbitStrongState":L"Local\\OrbitStrongStateSelfTest");if(!mutex)throw std::runtime_error("Strong state mutex failed");DWORD r=WaitForSingleObject(mutex,10000);if(r!=WAIT_OBJECT_0&&r!=WAIT_ABANDONED){CloseHandle(mutex);throw std::runtime_error("Strong state busy");}}~Lock(){ReleaseMutex(mutex);CloseHandle(mutex);}};
+std::wstring StatePath() {
+  if (!testStatePath.empty()) return testStatePath;
+  PWSTR path = nullptr;
+  if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &path))) {
+    throw std::runtime_error("Application data unavailable");
+  }
+  std::wstring dir = std::wstring(path) + L"\\Orbit\\reminders";
+  CoTaskMemFree(path);
+  std::error_code error;
+  std::filesystem::create_directories(dir, error);
+  if (error) throw std::runtime_error("Strong reminder directory unavailable");
+  return dir + L"\\strong.json";
+}
+
+void Diagnostic(JsonObject root, const wchar_t* stage, HRESULT hr, const std::wstring& key = L"");
+// Callers hold the state mutex across read, mutation and replacement. Missing
+// files are distinct from short reads, sharing violations and invalid JSON.
+std::optional<std::string> ReadBytes(const std::wstring& path) {
+  HANDLE raw = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (raw == INVALID_HANDLE_VALUE) {
+    if (GetLastError() == ERROR_FILE_NOT_FOUND) return std::nullopt;
+    throw std::runtime_error("Cannot open strong reminder state");
+  }
+  winrt::handle file(raw);
+  LARGE_INTEGER size{};
+  if (!GetFileSizeEx(raw, &size) || size.QuadPart < 0 || size.QuadPart > INT_MAX) {
+    throw std::runtime_error("Invalid strong reminder state size");
+  }
+  std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
+  DWORD count = 0;
+  if (!ReadFile(raw, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr) ||
+      count != bytes.size()) {
+    throw std::runtime_error("Incomplete strong reminder state read");
+  }
+  return bytes;
+}
+
+JsonObject ParseState(const std::string& bytes) {
+  JsonObject root{nullptr};
+  auto text = winrt::to_hstring(bytes);
+  if (bytes.empty() || winrt::to_string(text) != bytes || !JsonObject::TryParse(text, root) ||
+      !root.HasKey(L"pending")) return nullptr;
+  for (auto key : {L"pending", L"deadlineSessions", L"deadlineEvents"}) {
+    if (!root.HasKey(key)) continue;
+    auto items = root.GetNamedValue(key);
+    if (items.ValueType() != JsonValueType::Array) return nullptr;
+    for (auto item : items.GetArray()) {
+      if (item.ValueType() != JsonValueType::Object) return nullptr;
+      auto entry = item.GetObject();
+      const bool pending = std::wstring_view(key) == L"pending";
+      auto id = entry.GetNamedValue(pending ? L"key" : L"id", JsonValue::CreateNullValue());
+      if (id.ValueType() != JsonValueType::String || id.GetString().empty()) return nullptr;
+      if (pending && entry.GetNamedValue(L"fireAtMillis", JsonValue::CreateNullValue()).ValueType() !=
+                         JsonValueType::Number) return nullptr;
+    }
+  }
+  if (root.HasKey(L"session") && root.GetNamedValue(L"session").ValueType() != JsonValueType::Object) {
+    return nullptr;
+  }
+  return root;
+}
+
+// The runner disables STL exceptions. Check every I/O boundary explicitly,
+// including a short write reported as successful by the underlying stream.
+void ReplaceStateFile(const std::wstring& path, const std::string& bytes,
+                      size_t writeLimit = SIZE_MAX) {
+  auto temp = path + L".tmp";
+  try {
+    std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+    if (!file) throw std::runtime_error("Cannot create strong reminder temporary file");
+    file.write(bytes.data(), static_cast<std::streamsize>(std::min(bytes.size(), writeLimit)));
+    if (!file) throw std::runtime_error("Cannot write strong reminder state");
+    file.flush();
+    if (!file) throw std::runtime_error("Cannot flush strong reminder state");
+    file.close();
+    if (!file || ReadBytes(temp) != bytes) throw std::runtime_error("Incomplete strong reminder write");
+    if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+      throw std::runtime_error("Cannot replace strong reminder state");
+    }
+  } catch (...) {
+    DeleteFileW(temp.c_str());
+    throw;
+  }
+}
+
+JsonObject Read() {
+  const auto path = StatePath();
+  const auto current = ReadBytes(path);
+  if (current) {
+    if (auto root = ParseState(*current)) return root;
+  }
+  const auto backup = ReadBytes(path + L".bak");
+  if (!current && !backup) {
+    JsonObject empty;
+    empty.SetNamedValue(L"pending", JsonArray());
+    return empty;
+  }
+  auto recovered = backup ? ParseState(*backup) : JsonObject{nullptr};
+  if (!recovered) throw std::runtime_error("Strong reminder state is corrupt");
+  if (current) {
+    auto damaged = path + L".corrupt." + std::to_wstring(Now());
+    if (!CopyFileW(path.c_str(), damaged.c_str(), TRUE)) {
+      throw std::runtime_error("Cannot preserve corrupt strong reminder state");
+    }
+  }
+  Diagnostic(recovered, L"stateRecovery", HRESULT_FROM_WIN32(current ? ERROR_INVALID_DATA : ERROR_FILE_NOT_FOUND));
+  ReplaceStateFile(path, winrt::to_string(recovered.Stringify()));
+  OutputDebugStringW(L"Orbit: strong reminder state restored from backup\n");
+  return recovered;
+}
+
+void Write(JsonObject root, size_t writeLimit = SIZE_MAX) {
+  const auto path = StatePath();
+  const auto bytes = winrt::to_string(root.Stringify());
+  const auto previous = ReadBytes(path);
+  if (previous) {
+    if (!ParseState(*previous)) throw std::runtime_error("Refusing to replace corrupt strong reminder state");
+    ReplaceStateFile(path + L".bak", *previous);
+  }
+  ReplaceStateFile(path, bytes, writeLimit);
+}
+
+struct Lock {
+  winrt::handle mutex;
+  Lock() : mutex(CreateMutexW(nullptr, FALSE, testStatePath.empty()
+                    ? L"Local\\OrbitStrongState" : L"Local\\OrbitStrongStateSelfTest")) {
+    if (!mutex) throw std::runtime_error("Strong state mutex failed");
+    DWORD result = WaitForSingleObject(mutex.get(), 10000);
+    if (result == WAIT_TIMEOUT) {
+      OutputDebugStringW(L"Orbit: strong reminder state lock timeout\n");
+      throw std::runtime_error("Strong state lock timeout");
+    }
+    if (result != WAIT_OBJECT_0 && result != WAIT_ABANDONED) throw std::runtime_error("Strong state lock failed");
+  }
+  ~Lock() { ReleaseMutex(mutex.get()); }
+};
 bool Active(JsonObject s){auto p=s.GetNamedString(L"phase",L"");return !p.empty()&&p!=L"completed"&&p!=L"emergency"&&p!=L"unconfirmed"&&p!=L"cancelled"&&Now()<N(s,L"expiresAt");}
 JsonArray Numbers(int count=6){std::vector<int> v;for(int i=1;i<=count;++i)v.push_back(i);std::mt19937 rng(std::random_device{}());std::shuffle(v.begin(),v.end(),rng);JsonArray a;for(int n:v)a.Append(Num(n));return a;}
 // WinRT's typed GetNamed* defaults handle missing keys but throw on JSON
@@ -199,13 +334,37 @@ void AnswerSession(JsonObject s, int input) {
   }
 }
 
+void MarkUnconfirmed(JsonObject session) {
+  Put(session, L"phase", L"unconfirmed");
+  JsonObject final;
+  final.SetNamedValue(L"sessionId", session.GetNamedValue(L"id"));
+  Put(final, L"status", L"pending");
+  session.SetNamedValue(L"finalNotification", final);
+}
+
+// Only a transition creates a pending final. Legacy terminal sessions and
+// submissions interrupted between Show and its receipt must never be replayed.
+bool ClaimFinalNotification(JsonObject session) {
+  auto final = session.GetNamedObject(L"finalNotification", JsonObject());
+  if (OptionalString(session, L"phase") != L"unconfirmed" ||
+      OptionalString(final, L"status") != L"pending" ||
+      OptionalString(final, L"sessionId") != OptionalString(session, L"id")) return false;
+  // Allow the scheduled worker's one-minute retry, never a later day's launch.
+  if (Now() > N(session, L"expiresAt") + 60000) {
+    Put(final, L"status", L"expired");
+    return false;
+  }
+  Put(final, L"status", L"submitting");
+  return true;
+}
+
 void Advance(JsonObject s, bool leaving = false) {
   const auto phase = s.GetNamedString(L"phase", L"");
   if (phase == L"completed" || phase == L"emergency" || phase == L"unconfirmed" || phase == L"cancelled") return;
   const auto now = Now();
   const auto expiry = N(s, L"expiresAt");
   if (now >= expiry) {
-    Put(s, L"phase", L"unconfirmed");
+    MarkUnconfirmed(s);
     return;
   }
 
@@ -222,7 +381,7 @@ void Advance(JsonObject s, bool leaving = false) {
   if (now < end && pending == 0) return;
   const auto round = N(s, L"round");
   if (round >= 3) {
-    Put(s, L"phase", L"unconfirmed");
+    MarkUnconfirmed(s);
     return;
   }
   // Timeout/leave resumes ringing immediately, including during a quiet gap.
@@ -281,7 +440,7 @@ std::wstring DeadlineIdentity(JsonObject r){return std::wstring(r.GetNamedString
 JsonObject NewDeadlineSession(JsonObject r){auto s=NewSession(r);s.Remove(L"questions");s.Remove(L"numbers");s.Remove(L"tasks");s.Remove(L"taskIndex");s.Remove(L"taskProgress");return s;}
 void AdvanceDeadline(JsonObject s){
   auto phase=s.GetNamedString(L"phase",L"");if(phase==L"completed"||phase==L"cancelled"||phase==L"unconfirmed")return;
-  if(Now()>=N(s,L"expiresAt")){Put(s,L"phase",L"unconfirmed");return;}
+  if (Now() >= N(s, L"expiresAt")) { MarkUnconfirmed(s); return; }
   auto duration=N(s,L"duration");auto round=std::clamp((Now()-N(s,L"startedAt"))/(duration+15000)+1,1LL,3LL);
   s.SetNamedValue(L"round",Num(round));s.SetNamedValue(L"roundEnd",Num(N(s,L"startedAt")+(round-1)*(duration+15000)+duration));
 }
@@ -327,11 +486,11 @@ bool OrbitVisible(JsonObject root,bool focused){
 }
 void HideRecord(JsonObject record){try{ToastNotificationManager::History().Remove(winrt::to_hstring(std::to_string(N(record,L"notificationId"))),L"orbit_strong",appId);}catch(...) {}}
 void HideRecords(JsonObject session){for(auto record:session.GetNamedArray(L"records",JsonArray()))HideRecord(record.GetObject());}
-void ConfirmDeadlines(JsonObject root,bool hide=true){
+void ConfirmDeadlines(JsonObject root, std::vector<JsonObject>* hide = nullptr) {
   auto events=root.GetNamedArray(L"deadlineEvents",JsonArray());
   for(auto raw:root.GetNamedArray(L"deadlineSessions",JsonArray())){
     auto s=raw.GetObject();AdvanceDeadline(s);if(!Active(s))continue;
-    Put(s,L"phase",L"completed");auto r=s.GetNamedArray(L"records").GetObjectAt(0);if(hide)HideRecord(r);
+    Put(s,L"phase",L"completed");auto r=s.GetNamedArray(L"records").GetObjectAt(0);if(hide)hide->push_back(r);
     JsonObject event;event.SetNamedValue(L"id",s.GetNamedValue(L"id"));event.SetNamedValue(L"deadlineId",r.GetNamedValue(L"deadlineId"));
     event.SetNamedValue(L"leadMinutes",r.GetNamedValue(L"leadMinutes"));event.SetNamedValue(L"fireAtMillis",r.GetNamedValue(L"fireAtMillis"));events.Append(event);
   }
@@ -339,8 +498,8 @@ void ConfirmDeadlines(JsonObject root,bool hide=true){
 }
 JsonObject DeadlineEvents(JsonObject root){JsonObject output;output.SetNamedValue(L"events",root.GetNamedArray(L"deadlineEvents",JsonArray()));return output;}
 JsonArray DeadlineSessions(JsonObject root){JsonArray kept;for(auto raw:root.GetNamedArray(L"deadlineSessions",JsonArray())){auto s=raw.GetObject();AdvanceDeadline(s);if(Now()<N(s,L"expiresAt")+7*86400000LL)kept.Append(s);}root.SetNamedValue(L"deadlineSessions",kept);return kept;}
-std::wstring ExecutablePath(){std::wstring path(32768,L'\0');auto size=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));if(size==0||size>=path.size())throw std::runtime_error("Executable path unavailable");path.resize(size);return path;}
-void Diagnostic(JsonObject root,const wchar_t* stage,HRESULT hr,const std::wstring& key=L"") {
+
+void Diagnostic(JsonObject root, const wchar_t* stage, HRESULT hr, const std::wstring& key) {
   auto data=root.GetNamedObject(L"diagnostics",JsonObject());auto instances=data.GetNamedObject(L"instances",JsonObject());auto instance=key.empty()?JsonObject():instances.GetNamedObject(key,JsonObject());auto old=key.empty()?data.GetNamedObject(stage,JsonObject()):instance.GetNamedObject(stage,JsonObject());
   if(old.HasKey(L"hr")&&N(old,L"hr")==hr&&old.GetNamedString(L"key",L"")==key)return;
   JsonObject entry;entry.SetNamedValue(L"hr",Num(hr));entry.SetNamedValue(L"ok",JsonValue::CreateBooleanValue(SUCCEEDED(hr)));entry.SetNamedValue(L"at",Num(Now()));Put(entry,L"key",key.c_str());data.SetNamedValue(stage,entry);
@@ -364,22 +523,156 @@ HRESULT ScheduleWorker(long long at){
   auto exe=ExecutablePath();wchar_t user[256];DWORD size=256;if(!GetUserNameW(user,&size))return E_FAIL;
   ComPtr<ITaskService> service;HRESULT hr=CoCreateInstance(CLSID_TaskScheduler,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&service));if(FAILED(hr))return hr;hr=service->Connect(_variant_t(),_variant_t(),_variant_t(),_variant_t());if(FAILED(hr))return hr;ComPtr<ITaskFolder> folder;hr=service->GetFolder(_bstr_t(L"\\"),&folder);if(FAILED(hr))return hr;
   std::wstring name=(testStatePath.empty()?L"Orbit Strong Reminder ":L"Orbit Strong Reminder Self Test ")+std::wstring(user);
-  if(at==0){folder->DeleteTask(_bstr_t(name.c_str()),0);return S_OK;}
+  if (at == 0) {
+    hr = folder->DeleteTask(_bstr_t(name.c_str()), 0);
+    return hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? S_OK : hr;
+  }
   ComPtr<ITaskDefinition> task;hr=service->NewTask(0,&task);if(FAILED(hr))return hr;ComPtr<ITaskSettings> settings;hr=task->get_Settings(&settings);if(FAILED(hr))return hr;settings->put_Enabled(VARIANT_TRUE);settings->put_StartWhenAvailable(VARIANT_TRUE);settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE);settings->put_StopIfGoingOnBatteries(VARIANT_FALSE);settings->put_ExecutionTimeLimit(_bstr_t(L"PT1H"));settings->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW);
   HANDLE token=nullptr;if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return HRESULT_FROM_WIN32(GetLastError());DWORD needed=0;GetTokenInformation(token,TokenUser,nullptr,0,&needed);std::vector<BYTE> tokenData(needed);if(!GetTokenInformation(token,TokenUser,tokenData.data(),needed,&needed)){auto error=GetLastError();CloseHandle(token);return HRESULT_FROM_WIN32(error);}CloseHandle(token);LPWSTR sid=nullptr;if(!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(tokenData.data())->User.Sid,&sid))return HRESULT_FROM_WIN32(GetLastError());std::wstring userId(sid);LocalFree(sid);
   settings->put_RestartInterval(_bstr_t(L"PT1M"));settings->put_RestartCount(1);
   ComPtr<IPrincipal> principal;hr=task->get_Principal(&principal);if(FAILED(hr))return hr;principal->put_UserId(_bstr_t(userId.c_str()));principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN);principal->put_RunLevel(TASK_RUNLEVEL_LUA);
   ComPtr<ITriggerCollection> triggers;hr=task->get_Triggers(&triggers);if(FAILED(hr))return hr;ComPtr<ITrigger> trigger;hr=triggers->Create(TASK_TRIGGER_TIME,&trigger);if(FAILED(hr))return hr;ComPtr<ITimeTrigger> timer;hr=trigger.As(&timer);if(FAILED(hr))return hr;
   FILETIME ft;ULARGE_INTEGER u;u.QuadPart=static_cast<ULONGLONG>(std::max(at,Now()+1000))*10000ULL+116444736000000000ULL;ft.dwLowDateTime=u.LowPart;ft.dwHighDateTime=u.HighPart;SYSTEMTIME time;FileTimeToSystemTime(&ft,&time);wchar_t boundary[40];swprintf_s(boundary,L"%04u-%02u-%02uT%02u:%02u:%02uZ",time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond);timer->put_StartBoundary(_bstr_t(boundary));
-  ComPtr<IActionCollection> actions;hr=task->get_Actions(&actions);if(FAILED(hr))return hr;ComPtr<IAction> action;hr=actions->Create(TASK_ACTION_EXEC,&action);if(FAILED(hr))return hr;ComPtr<IExecAction> exec;hr=action.As(&exec);if(FAILED(hr))return hr;exec->put_Path(_bstr_t(exe.c_str()));std::wstring workerArgs=testStatePath.empty()?L"--strong-worker":L"--strong-worker-test \""+testStatePath+L"\"";exec->put_Arguments(_bstr_t(workerArgs.c_str()));std::wstring path(exe);exec->put_WorkingDirectory(_bstr_t(path.substr(0,path.find_last_of(L"\\")).c_str()));ComPtr<IRegisteredTask> registered;
+  ComPtr<IActionCollection> actions;hr=task->get_Actions(&actions);if(FAILED(hr))return hr;ComPtr<IAction> action;hr=actions->Create(TASK_ACTION_EXEC,&action);if(FAILED(hr))return hr;ComPtr<IExecAction> exec;hr=action.As(&exec);if(FAILED(hr))return hr;
+  if (FAILED(hr = exec->put_Path(_bstr_t(exe.c_str())))) return hr;
+  std::wstring workerArgs = testStatePath.empty() ? L"--strong-worker" : L"--strong-worker-test \"" + testStatePath + L"\"";
+  if (FAILED(hr = exec->put_Arguments(_bstr_t(workerArgs.c_str())))) return hr;
+  const auto directory = exe.substr(0, exe.find_last_of(L"\\"));
+  if (FAILED(hr = exec->put_WorkingDirectory(_bstr_t(directory.c_str())))) return hr;
+  ComPtr<IRegisteredTask> registered;
   return folder->RegisterTaskDefinition(_bstr_t(name.c_str()),task.Get(),TASK_CREATE_OR_UPDATE,_variant_t(userId.c_str()),_variant_t(),TASK_LOGON_INTERACTIVE_TOKEN,_variant_t(L""),&registered);
 }
-HRESULT StartWorker(){auto exe=ExecutablePath();std::wstring command=L"\""+exe+L"\" --strong-worker";if(!testStatePath.empty())command=L"\""+exe+L"\" --strong-worker-test \""+testStatePath+L"\"";STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi))return HRESULT_FROM_WIN32(GetLastError());{Lock lock;auto root=Read();auto diagnostics=root.GetNamedObject(L"diagnostics",JsonObject());diagnostics.SetNamedValue(L"workerPid",Num(pi.dwProcessId));root.SetNamedValue(L"diagnostics",diagnostics);Diagnostic(root,L"workerStart",S_OK);Write(root);}CloseHandle(pi.hProcess);CloseHandle(pi.hThread);return S_OK;}
+void RecordWorkerStart(const PROCESS_INFORMATION& info) {
+  const DWORD pid = info.dwProcessId;
+  CloseHandle(info.hThread);
+  CloseHandle(info.hProcess);
+  Lock lock;
+  auto root = Read();
+  auto diagnostics = root.GetNamedObject(L"diagnostics", JsonObject());
+  diagnostics.SetNamedValue(L"workerPid", Num(pid));
+  root.SetNamedValue(L"diagnostics", diagnostics);
+  Diagnostic(root, L"workerStart", S_OK);
+  Write(root);
+}
+
+HRESULT CreateWorker(PROCESS_INFORMATION& info) {
+  const auto exe = ExecutablePath();
+  auto command = L"\"" + exe + L"\" --strong-worker";
+  if (!testStatePath.empty()) command += L"-test \"" + testStatePath + L"\"";
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                      nullptr, nullptr, &startup, &info)) return HRESULT_FROM_WIN32(GetLastError());
+  return S_OK;
+}
+
+HRESULT StartWorker() {
+  PROCESS_INFORMATION info{};
+  auto hr = CreateWorker(info);
+  if (FAILED(hr)) return hr;
+  RecordWorkerStart(info);
+  return S_OK;
+}
 long long Earliest(JsonArray jobs){long long at=0;for(auto j:jobs){auto n=N(j.GetObject(),L"fireAtMillis");if(at==0||n<at)at=n;}return at;}
+
+// Each change of the desired trigger is committed with its generation. An RPC
+// that finishes out of order must restore the newest trigger before returning.
+void RequestTask(JsonObject root) {
+  root.SetNamedValue(L"taskGeneration", Num(N(root, L"taskGeneration") + 1));
+}
+
+void RefreshWorkerTask(const std::function<HRESULT(long long)>& schedule = ScheduleWorker) {
+  for (;;) {
+    long long generation, at;
+    {
+      Lock lock;
+      auto root = Read();
+      generation = N(root, L"taskGeneration");
+      at = Earliest(root.GetNamedArray(L"pending"));
+    }
+    const auto hr = schedule(at);
+    Lock lock;
+    auto root = Read();
+    if (generation != N(root, L"taskGeneration") || at != Earliest(root.GetNamedArray(L"pending"))) continue;
+    Diagnostic(root, L"task", hr);
+    if (SUCCEEDED(hr)) root.SetNamedValue(L"taskRegisteredGeneration", Num(generation));
+    Write(root);
+    if (FAILED(hr)) throw std::runtime_error("Windows reminder task registration failed: " + std::to_string(hr));
+    return;
+  }
+}
+
+bool SimulateFinalToasts() {
+  return testStatePath.find(L".final-self-test.json") != std::wstring::npos;
+}
+
+void ShowFinalNotification(JsonObject record, ToastNotifier& notifier) {
+  if (SimulateFinalToasts()) {
+    Lock lock;
+    auto root = Read();
+    root.SetNamedValue(L"testFinalCount", Num(N(root, L"testFinalCount") + 1));
+    Write(root);
+    return;
+  }
+  if (!notifier) notifier = ToastNotificationManager::CreateToastNotifier(appId);
+  if (notifier.Setting() != NotificationSetting::Enabled) throw winrt::hresult_error(E_ACCESSDENIED);
+  auto xml = winrt::to_string(record.GetNamedString(L"xml"));
+  auto from = xml.find("<audio ");
+  auto end = xml.find("/>", from);
+  if (from != std::string::npos && end != std::string::npos) {
+    xml.replace(from, end + 2 - from, "<audio silent=\"true\"/>");
+  }
+  auto guide = xml.find("</binding>");
+  if (guide != std::string::npos) xml.insert(guide, "<text>未确认 / Not confirmed</text>");
+  winrt::Windows::Data::Xml::Dom::XmlDocument doc;
+  doc.LoadXml(winrt::to_hstring(xml));
+  ToastNotification toast(doc);
+  toast.Tag(winrt::to_hstring(std::to_string(N(record, L"notificationId"))));
+  toast.Group(L"orbit_strong");
+  notifier.Show(toast);
+}
+
+void SubmitFinalNotification(JsonObject session, ToastNotifier& notifier) {
+  bool submitted = true;
+  for (auto raw : session.GetNamedArray(L"records")) {
+    // Retry only a record whose submission explicitly failed, once.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      try {
+        ShowFinalNotification(raw.GetObject(), notifier);
+        break;
+      } catch (...) {
+        if (attempt == 1) submitted = false;
+      }
+    }
+  }
+  Lock lock;
+  auto root = Read();
+  auto id = session.GetNamedString(L"id");
+  auto update = [&](JsonObject current) {
+    auto final = current.GetNamedObject(L"finalNotification", JsonObject());
+    if (OptionalString(current, L"id") != id || OptionalString(final, L"sessionId") != id ||
+        OptionalString(final, L"status") != L"submitting") return;
+    Put(final, L"status", submitted ? L"submitted" : L"failed");
+  };
+  update(root.GetNamedObject(L"session", JsonObject()));
+  for (auto raw : OptionalArray(root, L"deadlineSessions")) update(raw.GetObject());
+  Diagnostic(root, L"finalNotification", submitted ? S_OK : E_FAIL, id.c_str());
+  Write(root);
+}
+
+void PrepareOpen(JsonObject root, JsonObject session) {
+  if (session.GetNamedString(L"phase", L"") != L"timeout") return;
+  auto reposts = root.GetNamedArray(L"reposts", JsonArray());
+  for (auto raw : session.GetNamedArray(L"records", JsonArray())) {
+    reposts.Append(raw.GetObject().GetNamedValue(L"notificationId"));
+  }
+  root.SetNamedValue(L"reposts", reposts);
+}
 }
 std::string StrongCommand(const std::string& command, const std::string& argument,
                           const std::optional<std::string>& session_id) {
-  bool start = false, finished = false;
+  bool start = false, finished = false, refresh = false;
+  std::vector<JsonObject> hide;
   std::string output;
   {Lock lock;auto root=Read();auto before=root.Stringify();auto s=root.GetNamedObject(L"session",JsonObject());
   if (s.HasKey(L"phase")) finished = ApplyChallengeCommand(s, command, argument, session_id);
@@ -393,17 +686,20 @@ std::string StrongCommand(const std::string& command, const std::string& argumen
     for(auto raw:deadlines) for(auto v:raw.GetObject().GetNamedArray(L"records")) keys.insert(v.GetObject().GetNamedString(L"key").c_str());
     auto previous=Earliest(pending);
     for(auto v:incoming){auto r=v.GetObject();auto key=std::wstring(r.GetNamedString(L"key").c_str());if(keys.insert(key).second){pending.Append(r);if(N(r,L"fireAtMillis")<=Now()+1000)start=true;}}
-    root.SetNamedValue(L"pending",pending);if(previous!=Earliest(pending)||!root.GetNamedObject(L"diagnostics",JsonObject()).GetNamedObject(L"task",JsonObject()).GetNamedBoolean(L"ok",false)){auto hr=ScheduleWorker(Earliest(pending));Diagnostic(root,L"task",hr);if(FAILED(hr)){Write(root);throw std::runtime_error("Windows reminder task registration failed: "+std::to_string(hr));}}
+    root.SetNamedValue(L"pending", pending);
+    refresh = previous != Earliest(pending) ||
+        N(root, L"taskGeneration") != N(root, L"taskRegisteredGeneration") ||
+        !root.GetNamedObject(L"diagnostics", JsonObject()).GetNamedObject(L"task", JsonObject()).GetNamedBoolean(L"ok", false);
   }else if(command=="strongPendingIds") {JsonArray ids;for(auto r:pending)ids.Append(Num(N(r.GetObject(),L"notificationId")));return winrt::to_string(ids.Stringify());}
   else if(command=="strongCancel") {
     auto id = ParseInt(argument);
     if (!id) return {};
     JsonArray retained;
     for(auto r:pending)if(N(r.GetObject(),L"notificationId")!=*id)retained.Append(r);
-    if(Earliest(pending)!=Earliest(retained))ScheduleWorker(Earliest(retained));
+    refresh = Earliest(pending) != Earliest(retained);
     root.SetNamedValue(L"pending",retained);
-  }else if(command=="cancelStrongScheduled"){root.SetNamedValue(L"pending",JsonArray());ScheduleWorker(0);}
-  else if(command=="deadlineStrongOpen") {if(OrbitVisible(root,true))ConfirmDeadlines(root);output=winrt::to_string(DeadlineEvents(root).Stringify());}
+  }else if(command=="cancelStrongScheduled"){root.SetNamedValue(L"pending",JsonArray());refresh=true;}
+  else if(command=="deadlineStrongOpen") {if(OrbitVisible(root,true))ConfirmDeadlines(root, &hide);output=winrt::to_string(DeadlineEvents(root).Stringify());}
   else if(command=="deadlineStrongEventsHandled") {
     auto ids=JsonArray::Parse(winrt::to_hstring(argument));std::set<std::wstring> handled;for(auto id:ids)handled.insert(id.GetString().c_str());
     JsonArray retained;for(auto raw:root.GetNamedArray(L"deadlineEvents",JsonArray()))if(!handled.count(raw.GetObject().GetNamedString(L"id").c_str()))retained.Append(raw);
@@ -411,32 +707,104 @@ std::string StrongCommand(const std::string& command, const std::string& argumen
   }
   else if(command=="deadlineStrongReconcile") {
     auto ids=JsonArray::Parse(winrt::to_hstring(argument));std::set<std::wstring> valid;for(auto id:ids)valid.insert(id.GetString().c_str());
-    for(auto raw:deadlines){auto value=raw.GetObject();if(Active(value)&&!valid.count(DeadlineIdentity(value.GetNamedArray(L"records").GetObjectAt(0)))){Put(value,L"phase",L"cancelled");HideRecords(value);}}
+    for(auto raw:deadlines){auto value=raw.GetObject();if(Active(value)&&!valid.count(DeadlineIdentity(value.GetNamedArray(L"records").GetObjectAt(0)))){Put(value,L"phase",L"cancelled");for (auto record : value.GetNamedArray(L"records")) hide.push_back(record.GetObject());}}
   }
   else if(command=="stopStrongTests"){
-    JsonArray retained;for(auto r:pending)if(r.GetObject().GetNamedString(L"payload")!=L"test_strong_reminder")retained.Append(r);root.SetNamedValue(L"pending",retained);ScheduleWorker(Earliest(retained));
+    JsonArray retained;for(auto r:pending)if(r.GetObject().GetNamedString(L"payload")!=L"test_strong_reminder")retained.Append(r);root.SetNamedValue(L"pending",retained);refresh=true;
     if(Active(s)){JsonArray formal;for(auto r:s.GetNamedArray(L"records"))if(r.GetObject().GetNamedString(L"payload")!=L"test_strong_reminder")formal.Append(r);s.SetNamedValue(L"records",formal);if(formal.Size()==0)Put(s,L"phase",L"emergency");}
   }
-  if (command == "strongOpen" && s.GetNamedString(L"phase", L"") == L"timeout") {
-    auto reposts = root.GetNamedArray(L"reposts", JsonArray());
-    for (auto raw : s.GetNamedArray(L"records", JsonArray())) {
-      reposts.Append(raw.GetObject().GetNamedValue(L"notificationId"));
-    }
-    root.SetNamedValue(L"reposts", reposts);
-  }
+  if (command == "strongOpen") PrepareOpen(root, s);
   if (finished) {
     auto retained = UnacknowledgedJobs(pending, s);
-    if (Earliest(pending) != Earliest(retained)) ScheduleWorker(Earliest(retained));
+    refresh = Earliest(pending) != Earliest(retained);
     root.SetNamedValue(L"pending", retained);
   }
+  if (refresh) RequestTask(root);
   if(s.HasKey(L"phase")){root.SetNamedValue(L"session",s);if(command.rfind("deadline",0)!=0)output=winrt::to_string(s.Stringify());}if(before!=root.Stringify())Write(root);}
+  for (auto record : hide) HideRecord(record);
   if (finished || (command == "strongOpen" && !output.empty())) {
     auto state = JsonObject::Parse(winrt::to_hstring(output));
     if (finished || Active(state)) HideRecords(state);
   }
+  if (refresh) RefreshWorkerTask();
   if(start){auto hr=StartWorker();if(FAILED(hr)){Report(L"workerStart",hr);throw std::runtime_error("Windows reminder worker could not start: "+std::to_string(hr));}}return output;
 }
-void RegisterStrongReminderWindow(void* window){try{Lock lock;auto root=Read();root.SetNamedValue(L"appWindow",Num(reinterpret_cast<intptr_t>(window)));root.SetNamedValue(L"appPid",Num(GetCurrentProcessId()));Write(root);}catch(...) {}}
+namespace {
+// Take the latest request only after acquiring the file mutex. The UI never
+// holds this queue's mutex across I/O or a wait for another process.
+struct WindowQueue {
+  std::mutex mutex;
+  HWND pending = nullptr;
+  bool activate = false;
+  bool running = false;
+} windows;
+
+void ApplyWindowRequest(std::vector<JsonObject>& hide) {
+  Lock lock;
+  auto root = Read();
+  HWND window;
+  bool activate;
+  {
+    std::lock_guard<std::mutex> guard(windows.mutex);
+    window = windows.pending;
+    activate = windows.activate;
+    windows.pending = nullptr;
+    windows.activate = false;
+  }
+  DWORD pid = 0;
+  if (!window || !IsWindow(window) || !GetWindowThreadProcessId(window, &pid) ||
+      pid != GetCurrentProcessId()) return;
+  auto before = root.Stringify();
+  root.SetNamedValue(L"appWindow", Num(reinterpret_cast<intptr_t>(window)));
+  root.SetNamedValue(L"appPid", Num(pid));
+  if (activate && OrbitVisible(root, true)) {
+    ConfirmDeadlines(root, &hide);
+    auto session = root.GetNamedObject(L"session", JsonObject());
+    if (session.HasKey(L"phase")) {
+      ApplyChallengeCommand(session, "strongOpen", "");
+      PrepareOpen(root, session);
+      if (Active(session)) {
+        for (auto record : session.GetNamedArray(L"records")) hide.push_back(record.GetObject());
+      }
+    }
+  }
+  if (before != root.Stringify()) Write(root);
+}
+
+DWORD WINAPI ProcessWindowRequests(void*) {
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  for (;;) {
+    try {
+      winrt::check_hresult(com);
+      std::vector<JsonObject> hide;
+      ApplyWindowRequest(hide);
+      for (auto record : hide) HideRecord(record);
+    } catch (...) {
+      OutputDebugStringW(L"Orbit: failed to process strong reminder activation\n");
+      std::lock_guard<std::mutex> guard(windows.mutex);
+      windows.pending = nullptr;
+      windows.activate = false;
+    }
+    std::lock_guard<std::mutex> guard(windows.mutex);
+    if (!windows.pending) {
+      windows.running = false;
+      break;
+    }
+  }
+  if (SUCCEEDED(com)) CoUninitialize();
+  return 0;
+}
+}
+
+void QueueStrongReminderWindow(void* window, bool activate) {
+  std::lock_guard<std::mutex> guard(windows.mutex);
+  windows.activate = activate || (windows.pending == window && windows.activate);
+  windows.pending = static_cast<HWND>(window);
+  if (!windows.running) {
+    windows.running = QueueUserWorkItem(ProcessWindowRequests, nullptr, WT_EXECUTEDEFAULT) != FALSE;
+    if (!windows.running) OutputDebugStringW(L"Orbit: cannot queue strong reminder activation\n");
+  }
+}
 void OpenStrongReminder(){try{StrongCommand("deadlineStrongOpen");StrongCommand("strongOpen");}catch(...) {}}
 int RunStrongReminderWorker(){
   auto com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);if(FAILED(com))return 1;
@@ -444,27 +812,39 @@ int RunStrongReminderWorker(){
   auto acquired=WaitForSingleObject(worker,0);if(acquired!=WAIT_OBJECT_0&&acquired!=WAIT_ABANDONED){CloseHandle(worker);CoUninitialize();return 0;}
   int exitCode=0;
   {ReminderAudioPlayer player;
-  std::map<int,ToastNotification> shown;std::map<int,long long> retries;std::set<std::wstring> finalReported;
+  std::map<int,ToastNotification> shown;std::map<int,long long> retries;
   std::wstring previousSound;bool fallback=false,waveFallback=false,reportedPlaying=false;ToastNotifier notifier{nullptr};
-  auto registration=EnsureNotificationRegistration();Report(L"registration",registration);
-  try{notifier=ToastNotificationManager::CreateToastNotifier(appId);Report(L"notifications",notifier.Setting()==NotificationSetting::Enabled?S_OK:E_ACCESSDENIED);}catch(const winrt::hresult_error& error){Report(L"notifications",error.code());}
+  if (!SimulateFinalToasts()) {
+    auto registration=EnsureNotificationRegistration();Report(L"registration",registration);
+    try{notifier=ToastNotificationManager::CreateToastNotifier(appId);Report(L"notifications",notifier.Setting()==NotificationSetting::Enabled?S_OK:E_ACCESSDENIED);}catch(const winrt::hresult_error& error){Report(L"notifications",error.code());}
+  }
   try{
-    for(;;){std::vector<JsonObject> sessions;std::vector<JsonObject> finals;bool active=false,failToast=false,failAudio=false;
+    for(;;){std::vector<JsonObject> sessions;std::vector<JsonObject> finals, hide;bool active=false,failToast=false,failAudio=false;
       {Lock lock;auto root=Read();auto before=root.Stringify();failToast=!testStatePath.empty()&&root.GetNamedBoolean(L"failToast",false);failAudio=!testStatePath.empty()&&root.GetNamedBoolean(L"failAudio",false);auto diagnostics=root.GetNamedObject(L"diagnostics",JsonObject());diagnostics.SetNamedValue(L"workerPid",Num(GetCurrentProcessId()));root.SetNamedValue(L"diagnostics",diagnostics);Diagnostic(root,L"workerStart",S_OK);
-        auto course=root.GetNamedObject(L"session",JsonObject());if(course.HasKey(L"phase"))Advance(course);auto deadlines=DeadlineSessions(root);auto pending=root.GetNamedArray(L"pending",JsonArray());JsonArray retained;
+        auto course = root.GetNamedObject(L"session", JsonObject());
+        if (course.HasKey(L"phase")) {
+          Advance(course);
+          if (ClaimFinalNotification(course)) finals.push_back(course);
+        }
+        auto deadlines=DeadlineSessions(root);auto pending=root.GetNamedArray(L"pending",JsonArray());JsonArray retained;
         for(auto v:pending){auto r=v.GetObject();auto at=N(r,L"fireAtMillis");if(at>Now()){retained.Append(r);continue;}
           auto length=std::clamp(N(r.GetNamedObject(L"strong"),L"durationSeconds",30),5LL,300LL)*1000;if(Now()>=at+length*3+30000)continue;
           if(DeadlineRecord(r)){bool exists=false;for(auto raw:deadlines)if(raw.GetObject().GetNamedString(L"id")==r.GetNamedString(L"key"))exists=true;if(!exists){auto ddl=NewDeadlineSession(r);AdvanceDeadline(ddl);deadlines.Append(ddl);}}
           else if(!Active(course))course=NewSession(r);else MergeRecord(course, r);
           Diagnostic(root,L"trigger",S_OK,r.GetNamedString(L"key").c_str());
         }
-        root.SetNamedValue(L"deadlineSessions",deadlines);root.SetNamedValue(L"pending",retained);if(OrbitVisible(root,true))ConfirmDeadlines(root);
+        root.SetNamedValue(L"deadlineSessions",deadlines);root.SetNamedValue(L"pending",retained);if(OrbitVisible(root,true))ConfirmDeadlines(root, &hide);
         if(course.HasKey(L"phase")){Advance(course);root.SetNamedValue(L"session",course);sessions.push_back(course);}for(auto raw:deadlines)sessions.push_back(raw.GetObject());
-        for(auto session:sessions){if(Active(session))active=true;else if(session.GetNamedString(L"phase",L"")==L"unconfirmed"&&finalReported.insert(session.GetNamedString(L"id").c_str()).second)for(auto raw:session.GetNamedArray(L"records"))finals.push_back(raw.GetObject());}
-        auto earliest=Earliest(retained);if(!active&&earliest>0&&earliest<=Now()+1500)active=true;
-        if(!active){auto hr=ScheduleWorker(earliest);Diagnostic(root,L"task",hr);if(FAILED(hr)){Write(root);throw winrt::hresult_error(hr);}}
+        for (auto session : sessions) {
+          if (Active(session)) active = true;
+          else if (ClaimFinalNotification(session)) finals.push_back(session);
+        }
+        auto earliest = Earliest(retained);
+        if (!active && earliest > 0 && earliest <= Now() + 1500) active = true;
+        if (!active) RequestTask(root);
         for(auto entry:root.GetNamedArray(L"reposts",JsonArray())){auto id=static_cast<int>(entry.GetNumber());shown.erase(id);retries.erase(id);}if(root.HasKey(L"reposts"))root.Remove(L"reposts");if(before!=root.Stringify())Write(root);
       }
+      for (auto record : hide) HideRecord(record);
       JsonObject sound;for(auto session:sessions)if(Ringing(session)&&session.GetNamedObject(L"settings").GetNamedBoolean(L"soundEnabled",true)){sound=session;break;}
       std::wstring soundKey;std::wstring recordKey;
       if(sound.HasKey(L"records")){recordKey=sound.GetNamedArray(L"records").GetObjectAt(0).GetNamedString(L"key").c_str();soundKey=std::wstring(sound.GetNamedString(L"id").c_str())+L":"+std::to_wstring(N(sound,L"round"));}
@@ -494,8 +874,12 @@ int RunStrongReminderWorker(){
       try{if(notifier)for(auto delivered:ToastNotificationManager::History().GetHistory(appId))if(delivered.Group()==L"orbit_strong"){
         auto id=std::stoi(winrt::to_string(delivered.Tag()));if(shown.count(id)&&records.count(id))Report(L"toast",S_OK,records.at(id).GetNamedString(L"key").c_str());
       }}catch(...) {}
-      for(auto r:finals){try{if(!notifier)continue;auto xml=winrt::to_string(r.GetNamedString(L"xml"));auto from=xml.find("<audio ");auto end=xml.find("/>",from);if(from!=std::string::npos&&end!=std::string::npos)xml.replace(from,end+2-from,"<audio silent=\"true\"/>");auto guide=xml.find("</binding>");if(guide!=std::string::npos)xml.insert(guide,"<text>未确认 / Not confirmed</text>");winrt::Windows::Data::Xml::Dom::XmlDocument doc;doc.LoadXml(winrt::to_hstring(xml));ToastNotification toast(doc);toast.Tag(winrt::to_hstring(std::to_string(N(r,L"notificationId"))));toast.Group(L"orbit_strong");notifier.Show(toast);}catch(...) {}}
-      if(!active)break;std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      for (auto session : finals) SubmitFinalNotification(session, notifier);
+      if (!active) {
+        RefreshWorkerTask();
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   }catch(const winrt::hresult_error& error){Report(L"workerExit",error.code());exitCode=1;}catch(...){Report(L"workerExit",E_FAIL);exitCode=1;}
   player.Stop();if(testStatePath.empty())SetReminderAudioActive(false);for(auto& item:shown){try{if(notifier)notifier.Hide(item.second);}catch(...) {}}
@@ -505,8 +889,164 @@ int RunStrongReminderWorker(){
 int RunStrongReminderSelfTest(){
   CoInitializeEx(nullptr,COINIT_MULTITHREADED);
   int result=0;
+  int stage=1;
   try {
     auto check=[](bool condition){if(!condition)throw std::runtime_error("Native deadline assertion failed");};
+    check(RunReminderPreviewSelfTest());
+    check(RunReminderPathSelfTest());
+    {
+      // Use the same I/O, mutex and worker entry point as the application.
+      // Only the OS toast sink and task registration are simulated.
+      std::error_code error;
+      auto dir = std::filesystem::temp_directory_path(error);
+      check(!error);
+      testStatePath = (dir / (L"Orbit " + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                              std::to_wstring(GetTickCount64()) + L".final-self-test.json")).wstring();
+      const auto path = testStatePath;
+      testClock = 100000;
+      auto fails = [](auto operation) {
+        try { operation(); } catch (...) { return true; }
+        return false;
+      };
+      stage=2;
+      check(Read().GetNamedArray(L"pending").Size() == 0);
+      auto state = JsonObject::Parse(LR"({
+        "pending":[{"key":"future","fireAtMillis":300000}],
+        "deadlineEvents":[{"id":"receipt"}]
+      })");
+      Write(state);
+      const auto original = ReadBytes(path);
+      auto changed = Read();
+      changed.SetNamedValue(L"pending", JsonArray());
+      stage=3;
+      check(fails([&] { Write(changed, 7); }));
+      check(ReadBytes(path) == original && !ReadBytes(path + L".tmp"));
+      stage=4;
+      check(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY) != FALSE);
+      const bool rejected = fails([&] { Write(changed); });
+      check(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL) != FALSE);
+      check(rejected && ReadBytes(path) == original);
+      {
+        winrt::handle exclusive(CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr,
+                                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+        check(exclusive && fails([] { Read(); }));
+      }
+      check(ReadBytes(path) == original);
+      stage=5;
+      ReplaceStateFile(path, "{bad json");
+      ReplaceStateFile(path + L".bak", R"({"pending":null})");
+      check(fails([] { Read(); }) && fails([&] { Write(changed); }));
+      check(ReadBytes(path) == "{bad json");
+      ReplaceStateFile(path + L".bak", *original);
+      stage=6;
+      auto restored = Read();
+      check(restored.GetNamedArray(L"pending").Size() == 1);
+      check(restored.GetNamedArray(L"deadlineEvents").GetObjectAt(0).GetNamedString(L"id") == L"receipt");
+      check(ReadBytes(path + L".corrupt.100000") == "{bad json");
+      check(!restored.GetNamedObject(L"diagnostics").GetNamedObject(L"stateRecovery").GetNamedBoolean(L"ok"));
+
+      // A blocked state lock must not block or duplicate the activation post.
+      stage=7;
+      winrt::handle posted(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+      std::thread ui;
+      bool returned;
+      {
+        Lock lock;
+        ui = std::thread([&] {
+          for (int i = 0; i < 20; ++i) QueueStrongReminderWindow(GetDesktopWindow(), true);
+          SetEvent(posted.get());
+        });
+        returned = WaitForSingleObject(posted.get(), 1000) == WAIT_OBJECT_0;
+      }
+      ui.join();
+      bool idle = false;
+      for (int i = 0; i < 200 && !idle; ++i) {
+        Sleep(5);
+        std::lock_guard<std::mutex> guard(windows.mutex);
+        idle = !windows.running;
+      }
+      check(returned && idle && !Read().HasKey(L"appWindow"));
+      stage=8;
+      std::vector<long long> scheduled;
+      RefreshWorkerTask([&](long long at) {
+        scheduled.push_back(at);
+        if (scheduled.size() == 1) {
+          // A separate thread must be able to supersede the RPC while it
+          // is running. Reacquiring a Windows mutex here would be recursive.
+          bool superseded = false;
+          std::thread writer([&] {
+            const auto hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            if (FAILED(hr)) return;
+            try {
+              Lock lock;
+              auto next = Read();
+              next.SetNamedValue(L"pending", JsonArray());
+              RequestTask(next);
+              Write(next);
+              superseded = true;
+            } catch (...) {}
+            CoUninitialize();
+          });
+          writer.join();
+          check(superseded);
+        }
+        return S_OK;
+      });
+      check(scheduled == std::vector<long long>{300000, 0});
+
+      stage=9;
+      testClock = -1;
+      auto terminal = JsonObject::Parse(LR"({
+        "id":"deadline","phase":"ringing","records":[{"key":"deadline"}]
+      })");
+      terminal.SetNamedValue(L"expiresAt", Num(Now() - 1));
+      auto history = JsonObject::Parse(terminal.Stringify());
+      Put(history, L"id", L"legacy");
+      Put(history, L"phase", L"unconfirmed");
+      JsonArray deadlines;
+      deadlines.Append(terminal);
+      deadlines.Append(history);
+      state = Read();
+      state.SetNamedValue(L"deadlineSessions", deadlines);
+      Write(state);
+      // Each worker has a fresh address space. Deliberately deny the parent
+      // access to its diagnostics after CreateProcessW has returned.
+      for (int run = 0; run < 3; ++run) {
+        stage=10;
+        winrt::handle child;
+        DWORD before = 0, after = 0;
+        {
+          Lock lock;
+          // Permit the diagnostic read but deny replacement of the file.
+          winrt::handle reader(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+          PROCESS_INFORMATION info{};
+          check(SUCCEEDED(CreateWorker(info)));
+          HANDLE copy = nullptr;
+          check(DuplicateHandle(GetCurrentProcess(), info.hProcess, GetCurrentProcess(), &copy,
+                                0, FALSE, DUPLICATE_SAME_ACCESS) != FALSE);
+          child.attach(copy);
+          stage=11;
+          // Measure the diagnostic call itself. CreateProcess may lazily
+          // initialize additional process-wide Windows resources.
+          check(GetProcessHandleCount(GetCurrentProcess(), &before) != FALSE);
+          check(fails([&] { RecordWorkerStart(info); }));
+          stage=12;
+          check(GetProcessHandleCount(GetCurrentProcess(), &after) && after + 2 == before);
+        }
+        stage=13;
+        check(WaitForSingleObject(child.get(), 15000) == WAIT_OBJECT_0);
+        DWORD code = 1;
+        check(GetExitCodeProcess(child.get(), &code) && code == 0);
+        stage=14;
+        state = Read();
+        check(N(state, L"testFinalCount") == 1);
+        auto final = state.GetNamedArray(L"deadlineSessions").GetObjectAt(0).GetNamedObject(L"finalNotification");
+        check(final.GetNamedString(L"sessionId") == L"deadline" && final.GetNamedString(L"status") == L"submitted");
+        check(state.GetNamedArray(L"deadlineEvents").Size() == 1);
+      }
+    }
+    stage=15;
     auto fresh=[](){JsonObject r,settings;settings.SetNamedValue(L"durationSeconds",Num(30));settings.SetNamedValue(L"prepareSeconds",Num(15));settings.SetNamedValue(L"answerSeconds",Num(30));r.SetNamedValue(L"strong",settings);r.SetNamedValue(L"fireAtMillis",Num(100000));Put(r,L"key",L"test");return NewSession(r);};
     testClock=100000;auto s=fresh();check(N(s,L"expiresAt")==220000);OpenSession(s);check(N(s,L"prepareDeadline")==115000);
     testClock=110000;OpenSession(s);check(N(s,L"prepareDeadline")==115000);check(N(s,L"expiresAt")==220000);
@@ -676,12 +1216,18 @@ int RunStrongReminderSelfTest(){
     auto courseBefore=course.Stringify();auto expiry=N(ddl,L"expiresAt");
     testClock=130000;AdvanceDeadline(ddl);check(!Ringing(ddl));check(N(ddl,L"round")==1);
     testClock=145000;AdvanceDeadline(ddl);check(Ringing(ddl));check(N(ddl,L"round")==2);check(N(ddl,L"expiresAt")==expiry);
-    ConfirmDeadlines(root,false);check(!Active(ddl));check(root.GetNamedArray(L"deadlineEvents").Size()==1);check(course.Stringify()==courseBefore);
-    ConfirmDeadlines(root,false);check(root.GetNamedArray(L"deadlineEvents").Size()==1);
+    ConfirmDeadlines(root);check(!Active(ddl));check(root.GetNamedArray(L"deadlineEvents").Size()==1);check(course.Stringify()==courseBefore);
+    ConfirmDeadlines(root);check(root.GetNamedArray(L"deadlineEvents").Size()==1);
     testClock=190000;auto another=NewDeadlineSession(r);AdvanceDeadline(another);check(N(another,L"round")==3);check(N(another,L"expiresAt")==expiry);
     testClock=220000;AdvanceDeadline(another);check(!Active(another));check(another.GetNamedString(L"phase")==L"unconfirmed");Put(another,L"phase",L"cancelled");testClock=110000;check(!Active(another));
     testClock=100000;s=fresh();Put(s,L"phase",L"completed");testClock=500000;Advance(s);check(s.GetNamedString(L"phase")==L"completed");OpenSession(s);check(!s.GetNamedBoolean(L"opened",false));
-  }catch(...){result=1;}
+  }catch(...){result=stage;}
+  if (!testStatePath.empty()) {
+    for (auto suffix : {L"", L".bak", L".tmp", L".bak.tmp", L".corrupt.100000"}) {
+      DeleteFileW((testStatePath + suffix).c_str());
+    }
+    testStatePath.clear();
+  }
   testClock=-1;CoUninitialize();return result;
 }
 

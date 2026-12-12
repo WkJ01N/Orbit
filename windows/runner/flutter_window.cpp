@@ -19,7 +19,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
-  if (!reminder_headless_) RegisterStrongReminderWindow(GetHandle());
+  if (!reminder_headless_) QueueStrongReminderWindow(GetHandle(), false);
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -64,7 +64,9 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  if(message==WM_ACTIVATE && LOWORD(wparam)!=WA_INACTIVE && !reminder_headless_) { RegisterStrongReminderWindow(hwnd); OpenStrongReminder(); }
+  if (message == WM_ACTIVATE && LOWORD(wparam) != WA_INACTIVE && !reminder_headless_) {
+    QueueStrongReminderWindow(hwnd, true);
+  }
   if(message==GetShowExistingInstanceMessage() && reminder_headless_) {
     reminder_channel_->InvokeMethod("showAfterMaintenance",nullptr);
     return 0;

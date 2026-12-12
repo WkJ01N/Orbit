@@ -23,11 +23,11 @@ class ReminderAlarmRegistry {
     final Object? decoded;
     try {
       decoded = jsonDecode(raw);
-    } catch (error) {
+    } catch (_) {
       // The blob is unreadable. Keep it so the next upsert can still rewrite a
       // healthy map: deleting it here would also erase every payload that the
       // pending AlarmManager entries are waiting for.
-      debugPrint('Reminder alarm registry is unreadable: $error');
+      debugPrint('Reminder alarm registry decode failed: invalid JSON');
       return {};
     }
     if (decoded is! Map) {
@@ -40,13 +40,13 @@ class ReminderAlarmRegistry {
     decoded.forEach((key, dynamic value) {
       final alarmId = key is int ? key : int.tryParse('$key');
       if (alarmId == null || value is! Map<String, dynamic>) {
-        debugPrint('Dropping malformed reminder entry $key');
+        debugPrint('Reminder alarm entry skipped: invalid key or structure');
         return;
       }
       try {
         specs[alarmId] = ReminderAlarmSpec.fromJson(value);
-      } catch (error) {
-        debugPrint('Dropping unreadable reminder $alarmId: $error');
+      } catch (_) {
+        debugPrint('Reminder alarm entry skipped: invalid fields');
       }
     });
     return specs;

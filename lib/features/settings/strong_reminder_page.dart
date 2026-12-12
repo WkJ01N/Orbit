@@ -37,7 +37,7 @@ class StrongReminderPage extends ConsumerStatefulWidget {
 class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
   static MethodChannel get _channel => StrongSessionService.channel;
   Timer? _previewTimer;
-  bool _previewBusy = false;
+  int _previewGeneration = 0;
   late StrongReminderSettings _value;
   late final TextEditingController _prepare, _answer, _duration;
   final _form = GlobalKey<FormState>();
@@ -57,7 +57,9 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
         });
       }
     } catch (error) {
-      debugPrint('Strong reminder identity preview unavailable: $error');
+      debugPrint(
+        'Strong reminder identity preview unavailable: ${error.runtimeType}',
+      );
     }
   }
 
@@ -172,8 +174,9 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
     _prepare.dispose();
     _answer.dispose();
     _duration.dispose();
+    ++_previewGeneration;
     _previewTimer?.cancel();
-    if (Platform.isAndroid || Platform.isWindows) {
+    if (_playing) {
       unawaited(
         _channel.invokeMethod<void>('stopPreview').catchError((Object _) {}),
       );
@@ -222,12 +225,17 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
   }
 
   Future<void> _preview() async {
-    if (_previewBusy) return;
-    setState(() => _previewBusy = true);
+    final generation = ++_previewGeneration;
+    final stopping = _playing;
+    _previewTimer?.cancel();
+    setState(() => _playing = !stopping);
     try {
-      final wasPlaying = _playing;
+      if (stopping) {
+        await _channel.invokeMethod<void>('stopPreview');
+        return;
+      }
       await _channel.invokeMethod<void>(
-        wasPlaying ? 'stopPreview' : 'previewSound',
+        'previewSound',
         Platform.isWindows
             ? {
                 'sound': _value.sound.toJson(),
@@ -235,15 +243,19 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
               }
             : _value.sound.toJson(),
       );
-      _previewTimer?.cancel();
-      if (mounted) setState(() => _playing = !wasPlaying);
-      if (Platform.isWindows && !wasPlaying) {
+      if (!mounted || generation != _previewGeneration) return;
+      // Android replies on completion. Windows replies when playback starts.
+      if (Platform.isWindows) {
         _previewTimer = Timer(const Duration(seconds: 10), () {
-          if (mounted) setState(() => _playing = false);
+          if (mounted && generation == _previewGeneration) {
+            setState(() => _playing = false);
+          }
         });
+      } else {
+        setState(() => _playing = false);
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && generation == _previewGeneration) {
         setState(() => _playing = false);
         ScaffoldMessenger.of(context).showAppSnackBar(
           SnackBar(
@@ -253,8 +265,6 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
           ),
         );
       }
-    } finally {
-      if (mounted) setState(() => _previewBusy = false);
     }
   }
 
@@ -856,7 +866,7 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                   child: TextButton.icon(
                     icon: Icon(_playing ? Icons.stop : Icons.play_arrow),
                     label: Text(l.reminderPreviewSound),
-                    onPressed: _previewBusy ? null : _preview,
+                    onPressed: _preview,
                   ),
                 ),
               ] else if (Platform.isWindows) ...[
@@ -960,7 +970,7 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                           ? WindowsReminderText.of(context).stopPreview
                           : WindowsReminderText.of(context).preview,
                     ),
-                    onPressed: _previewBusy ? null : _preview,
+                    onPressed: _preview,
                   ),
                 ),
               ],

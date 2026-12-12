@@ -7,8 +7,11 @@ void OpenStrongReminder();
 int RunStrongReminderWorker();
 
 int RunStrongReminderSelfTest();
+bool RunReminderPreviewSelfTest();
+bool RunReminderPathSelfTest();
+std::wstring ExecutablePath();
 
-void RegisterStrongReminderWindow(void* window);
+void QueueStrongReminderWindow(void* window, bool activate);
 
 void SetStrongReminderTestState(const std::wstring& path);
 int RunStrongReminderOSSelfTest(const std::wstring& path);

@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:isolate';
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
@@ -12,87 +12,119 @@ import 'package:timezone/timezone.dart' as tz;
 class WindowsNotificationWorker {
   WindowsNotificationWorker({
     this.backendFactory = NativeWindowsNotificationBackend.new,
+    this.startupTimeout = const Duration(seconds: 10),
+    this.commandTimeout = const Duration(seconds: 10),
   });
 
   final WindowsNotificationBackend Function() backendFactory;
-  final Map<int, Completer<Object?>> _pending = {};
-  ReceivePort? _messages;
-  ReceivePort? _errors;
-  ReceivePort? _exits;
-  Isolate? _isolate;
-  SendPort? _commands;
-  Future<void>? _starting;
-  Completer<void>? _ready;
-  int _nextId = 0;
+  final Duration startupTimeout;
+  final Duration commandTimeout;
+  _WorkerGeneration? _current;
   bool _disposed = false;
   void Function(String?)? onNotificationTap;
 
-  Future<void> initialize() => _starting ??= _start();
+  Future<void> initialize() async => _ensureStarted().ready.future;
 
-  Future<void> _start() async {
+  _WorkerGeneration _ensureStarted() {
     if (_disposed) throw StateError('Notification worker disposed');
-    final ready = _ready = Completer<void>();
-    _messages = ReceivePort()
-      ..listen((message) {
-        if (message is SendPort) {
-          _commands = message;
-          ready.complete();
-        } else if (message is _NotificationTap) {
-          onNotificationTap?.call(message.payload);
-        } else if (message is _Reply) {
-          final completer = _pending.remove(message.id);
-          if (message.error == null) {
-            completer?.complete(message.value);
-          } else {
-            completer?.completeError(
-              StateError(message.error!),
-              StackTrace.fromString(message.stack ?? ''),
-            );
-          }
-        }
-      });
-    _errors = ReceivePort()
-      ..listen(
-        (error) =>
-            _fail(StateError('Windows notification worker failed: $error')),
+    if (_current != null) return _current!;
+    final worker = _current = _WorkerGeneration();
+    worker.startupTimer = Timer(startupTimeout, () {
+      _fail(
+        worker,
+        TimeoutException('Notification worker startup', startupTimeout),
       );
-    _exits = ReceivePort()
-      ..listen((_) => _fail(StateError('Windows notification worker exited')));
+    });
+    worker.messages.listen((message) {
+      if (worker != _current) return;
+      if (message is SendPort) {
+        worker.startupTimer.cancel();
+        worker.ready.complete(message);
+      } else if (message is _NotificationTap) {
+        onNotificationTap?.call(message.payload);
+      } else if (message is _Reply) {
+        final pending = worker.pending.remove(message.id);
+        if (pending == null) return;
+        pending.timer.cancel();
+        if (message.error == null) {
+          pending.result.complete(message.value);
+        } else {
+          pending.result.completeError(
+            StateError(message.error!),
+            StackTrace.fromString(message.stack ?? ''),
+          );
+        }
+      }
+    });
+    worker.errors.listen(
+      (error) => _fail(
+        worker,
+        StateError('Windows notification worker failed: $error'),
+      ),
+    );
+    worker.exits.listen(
+      (_) => _fail(worker, StateError('Windows notification worker exited')),
+    );
+    unawaited(_spawn(worker));
+    return worker;
+  }
+
+  Future<void> _spawn(_WorkerGeneration worker) async {
     try {
-      _isolate = await Isolate.spawn(
+      final isolate = await Isolate.spawn(
         _runWindowsNotifications,
-        (_messages!.sendPort, backendFactory),
-        onError: _errors!.sendPort,
-        onExit: _exits!.sendPort,
+        (worker.messages.sendPort, backendFactory),
+        onError: worker.errors.sendPort,
+        onExit: worker.exits.sendPort,
         debugName: 'Orbit Windows notifications',
       );
-      await ready.future;
+      // A timeout or dispose can precede delivery of the isolate handle.
+      if (worker != _current) {
+        isolate.kill(priority: Isolate.immediate);
+        return;
+      }
+      worker.isolate = isolate;
     } catch (error, stack) {
-      _fail(error, stack);
-      rethrow;
+      _fail(worker, error, stack);
     }
   }
 
-  void _fail(Object error, [StackTrace? stack]) {
-    if (_ready?.isCompleted == false) _ready!.completeError(error, stack);
-    for (final completer in _pending.values) {
-      completer.completeError(error, stack);
+  void _fail(_WorkerGeneration worker, Object error, [StackTrace? stack]) {
+    if (worker != _current) return;
+    _current = null;
+    worker.startupTimer.cancel();
+    worker.isolate?.kill(priority: Isolate.immediate);
+    worker.messages.close();
+    worker.errors.close();
+    worker.exits.close();
+    if (!worker.ready.isCompleted) worker.ready.completeError(error, stack);
+    // An interrupted schedule may already have reached Windows. Leave the
+    // pending-ID check and replacement to the scheduler, never replay here.
+    for (final pending in worker.pending.values) {
+      pending.timer.cancel();
+      pending.result.completeError(error, stack);
     }
-    _pending.clear();
-    _commands = null;
-    _messages?.close();
-    _errors?.close();
-    _exits?.close();
-    _starting = null;
+    worker.pending.clear();
   }
 
   Future<Object?> _request(String operation, [Object? data]) async {
-    await initialize();
-    if (_disposed) throw StateError('Notification worker disposed');
-    final id = ++_nextId;
+    final worker = _ensureStarted();
+    final commands = await worker.ready.future;
+    if (worker != _current) throw StateError('Notification worker stopped');
+    final id = ++worker.nextId;
     final result = Completer<Object?>();
-    _pending[id] = result;
-    _commands!.send((id, operation, data));
+    final timer = Timer(commandTimeout, () {
+      _fail(
+        worker,
+        TimeoutException('Notification $operation', commandTimeout),
+      );
+    });
+    worker.pending[id] = (result: result, timer: timer);
+    try {
+      commands.send((id, operation, data));
+    } catch (error, stack) {
+      _fail(worker, error, stack);
+    }
     return result.future;
   }
 
@@ -117,9 +149,22 @@ class WindowsNotificationWorker {
   /// until process exit instead of repeatedly creating and destroying it.
   void dispose() {
     _disposed = true;
-    _isolate?.kill(priority: Isolate.immediate);
-    _fail(StateError('Notification worker disposed'));
+    final worker = _current;
+    if (worker != null) {
+      _fail(worker, StateError('Notification worker disposed'));
+    }
   }
+}
+
+class _WorkerGeneration {
+  final messages = ReceivePort();
+  final errors = ReceivePort();
+  final exits = ReceivePort();
+  final ready = Completer<SendPort>();
+  late final Timer startupTimer;
+  Isolate? isolate;
+  int nextId = 0;
+  final pending = <int, ({Completer<Object?> result, Timer timer})>{};
 }
 
 abstract interface class WindowsNotificationBackend {
@@ -266,8 +311,8 @@ Future<void> _runWindowsNotifications(
 ) async {
   final (host, factory) = configuration;
   final backend = factory();
-  await backend.initialize((payload) => host.send(_NotificationTap(payload)));
   final commands = ReceivePort();
+  await backend.initialize((payload) => host.send(_NotificationTap(payload)));
   host.send(commands.sendPort);
   // Sequential processing preserves cancellation/scheduling order even if
   // settings changes and foreground requests arrive together.

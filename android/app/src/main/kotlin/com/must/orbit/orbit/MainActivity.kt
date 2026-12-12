@@ -5,6 +5,9 @@ import android.content.ComponentName
 import android.content.Intent
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.PowerManager
 import android.os.Build
@@ -19,7 +22,7 @@ class MainActivity : FlutterActivity() {
     private var exportResult: MethodChannel.Result? = null
     private var exportSource: java.io.File? = null
     private var ringtoneResult: MethodChannel.Result? = null
-    private var preview: android.media.MediaPlayer? = null
+    private val preview = ReminderPreview()
     private var reminderChannel: MethodChannel? = null
     private var pendingNotificationPayload: String? = null
     private var dartHasConsumedLaunchPayload = false
@@ -155,18 +158,13 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "previewSound" -> {
-                        try {
-                            preview?.release()
-                            val value = call.argument<String>("value") ?: ""
-                            val uri = if (value.isEmpty()) android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
-                                else if (call.argument<String>("kind") == "file") android.net.Uri.fromFile(java.io.File(value)) else android.net.Uri.parse(value)
-                            preview = android.media.MediaPlayer()
-                            preview!!.apply {
-                                setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build())
-                                setDataSource(this@MainActivity,uri);prepare();start()
-                            }
-                            result.success(null)
-                        } catch (e: Exception) { preview?.release();preview=null;result.error("preview", e.message, null) }
+                        val value = call.argument<String>("value").orEmpty()
+                        val uri = when {
+                            value.isEmpty() -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                            call.argument<String>("kind") == "file" -> Uri.fromFile(java.io.File(value))
+                            else -> Uri.parse(value)
+                        }
+                        preview.play(this, uri, result)
                     }
                     "validateAudio" -> {
                         val retriever=android.media.MediaMetadataRetriever()
@@ -249,7 +247,10 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
-                    "stopPreview" -> { preview?.release(); preview = null; result.success(null) }
+                    "stopPreview" -> {
+                        preview.stop()
+                        result.success(null)
+                    }
                     "initialize", "ensureMaintenanceAlarm" -> {
                         OrbitReminderManager.ensureMaintenanceAlarm(this)
                         result.success(null)
@@ -455,6 +456,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        preview.stop()
         handMotion?.dispose()
         handMotion = null
         reminderStatusExecutor.shutdownNow()
@@ -549,5 +551,61 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val BATTERY_CHANNEL = "com.must.orbit.orbit/battery"
         private const val REMINDER_CHANNEL = "com.must.orbit.orbit/reminders"
+    }
+}
+
+// The channel and MediaPlayer callbacks run on the main looper. Keep the play
+// reply until playback ends so Flutter can still issue a separate stop.
+internal class ReminderPreview {
+    private var generation = 0L
+    private var player: MediaPlayer? = null
+    private var reply: MethodChannel.Result? = null
+
+    fun play(context: Context, uri: Uri, result: MethodChannel.Result) {
+        stop()
+        val current = generation
+        reply = result
+        try {
+            val next = MediaPlayer()
+            player = next
+            next.setOnPreparedListener {
+                if (generation == current && player === it) {
+                    try {
+                        it.start()
+                    } catch (_: Exception) {
+                        finish(current, failed = true)
+                    }
+                }
+            }
+            next.setOnCompletionListener { finish(current) }
+            next.setOnErrorListener { _, _, _ ->
+                finish(current, failed = true)
+                true
+            }
+            next.setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build(),
+            )
+            next.setDataSource(context, uri)
+            next.prepareAsync()
+        } catch (_: Exception) {
+            finish(current, failed = true)
+        }
+    }
+
+    fun stop() = finish(generation)
+
+    private fun finish(current: Long, failed: Boolean = false) {
+        if (current != generation) return
+        generation++
+        val previous = player
+        val result = reply
+        player = null
+        reply = null
+        try {
+            previous?.release()
+        } finally {
+            if (failed) result?.error("preview", "Audio preview failed", null)
+            else result?.success(null)
+        }
     }
 }

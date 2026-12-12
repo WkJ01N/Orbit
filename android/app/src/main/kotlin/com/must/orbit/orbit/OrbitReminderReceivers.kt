@@ -21,16 +21,25 @@ class OrbitReminderReceiver : BroadcastReceiver() {
         // A queued broadcast can outlive cancellation, ID reuse or a clock rollback.
         val expected = intent.getLongExtra(OrbitReminderManager.fireAtExtra, -1L)
         if (expected != -1L && expected != record.fireAtMillis) return
-        if ((expected != -1L || intent.action != null) && record.fireAtMillis > System.currentTimeMillis()) {
-            OrbitReminderManager.schedule(context, record, true, true)
-            return
-        }
         val meta = JSONObject(record.metadata)
         val now = System.currentTimeMillis()
+        val original = OrbitReminderManager.originalTime(record, meta)
         val expired = when {
             !meta.isNull("deadlineId") && !meta.isNull("leadMinutes") ->
-                now >= record.originalFireAtMillis() + meta.getLong("leadMinutes") * 60_000L
+                now >= record.originalFireAtMillis() + meta.getLong("leadMinutes") * 60_000L &&
+                    !OrbitReminderLedger.awaitingDeadlineReceipt(context, record, meta)
+            OrbitReminderManager.courseExpired(record, meta, now, original) -> true
             else -> now - record.fireAtMillis > 86_400_000L
+        }
+        if (!expired && meta.optBoolean("deliveryPending") && !meta.optBoolean("fallback") &&
+            !meta.optBoolean("receiptOnly") && original != null && original > now) {
+            OrbitReminderManager.resetRetry(meta)
+            OrbitReminderManager.schedule(context, record.copy(fireAtMillis = original, metadata = meta.toString()), true, true)
+            return
+        }
+        if (!expired && (expected != -1L || intent.action != null) && record.fireAtMillis > now) {
+            OrbitReminderManager.schedule(context, record, true, true)
+            return
         }
         val result = if (expired) OrbitReminderDeliveryResult.SKIPPED else try {
             OrbitReminderLedger.deliver(context, record) {

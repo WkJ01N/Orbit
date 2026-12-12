@@ -212,9 +212,8 @@ class AndroidNativeReminderService {
         scheduled: raw?['scheduled'] == true,
         usedInexactFallback: raw?['usedInexactFallback'] == true,
       );
-    } on PlatformException catch (error, stackTrace) {
-      debugPrint('Native reminder schedule failed: $error');
-      debugPrint('$stackTrace');
+    } on PlatformException {
+      debugPrint('Native reminder schedule failed: platform error');
       return const NativeReminderScheduleResult(scheduled: false);
     }
   }
@@ -259,9 +258,8 @@ class AndroidNativeReminderService {
       );
     } on MissingPluginException {
       return null;
-    } on PlatformException catch (error, stackTrace) {
-      debugPrint('Native batch reminder schedule failed: $error');
-      debugPrint('$stackTrace');
+    } on PlatformException {
+      debugPrint('Native batch reminder schedule failed: platform error');
       return null;
     }
   }
@@ -403,9 +401,14 @@ class AndroidNativeReminderService {
       await AndroidAlarmManager.cancel(maintenanceAlarmId);
       await ReminderAlarmRegistry.clearAll();
       await preferences.setBool(_legacyMigrationKey, true);
-    } catch (error, stackTrace) {
-      debugPrint('Legacy reminder migration failed: $error');
-      debugPrint('$stackTrace');
+    } catch (error) {
+      final category = switch (error) {
+        PlatformException() => 'platform error',
+        MissingPluginException() => 'plugin unavailable',
+        FormatException() || TypeError() => 'invalid data',
+        _ => 'unexpected error',
+      };
+      debugPrint('Legacy reminder migration failed: $category');
     }
   }
 }

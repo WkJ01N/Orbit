@@ -47,6 +47,24 @@ object OrbitReminderLedger {
 
     private fun identity(record: OrbitReminderRecord): JSONObject = JSONObject(record.metadata)
 
+    private fun deadlineSlot(meta: JSONObject) =
+        "@deadline|${meta.getString("deadlineId")}|${meta.getInt("leadMinutes")}"
+
+    private fun publicationKey(rule: String, session: String, meta: JSONObject): String =
+        org.json.JSONArray().put("published").put(rule).put(session)
+            .put(meta.optInt("sendIndex", 1)).put(meta.optBoolean("fallback")).toString()
+
+    // A failed ledger write leaves a local publication proof. Its retry
+    // must not compete with reminders which still need an audible post.
+    internal fun awaitingDeadlineReceipt(
+        context: Context, record: OrbitReminderRecord, meta: JSONObject,
+    ): Boolean {
+        if (meta.isNull("deadlineId") || meta.isNull("leadMinutes")) return false
+        val session = "${deadlineSlot(meta)}|${record.originalFireAtMillis()}"
+        return meta.optBoolean("receiptOnly") ||
+            OrbitReminderStore.wasPublished(context, publicationKey("@deadline", session, meta))
+    }
+
     fun acknowledged(context: Context, record: OrbitReminderRecord): Boolean {
         val meta = identity(record)
         val rule = meta.optString("ruleId")
@@ -89,7 +107,7 @@ object OrbitReminderLedger {
             if (key != null) OrbitReminderStore.rememberPublished(context, key)
             return OrbitReminderDeliveryResult.DELIVERED
         }
-        val slot = if (deadline) "@deadline|${meta.getString("deadlineId")}|${meta.getInt("leadMinutes")}" else null
+        val slot = if (deadline) deadlineSlot(meta) else null
         val session = if (deadline) "$slot|${record.originalFireAtMillis()}" else meta.getString("sessionId")
         val index = meta.optInt("sendIndex", 1)
         val db = open(context) ?: return OrbitReminderDeliveryResult.RETRY
@@ -109,10 +127,13 @@ object OrbitReminderLedger {
             // subsequent write. Retry the receipt without playing the alarm
             // again, even after the receiver process has been restarted.
             val fallback = meta.optBoolean("fallback")
-            val receipt = org.json.JSONArray().put("published").put(rule).put(session)
-                .put(index).put(fallback).toString()
-            val published = OrbitReminderStore.wasPublished(context, receipt)
+            val receipt = publicationKey(rule, session, meta)
+            val published = meta.optBoolean("receiptOnly") || OrbitReminderStore.wasPublished(context, receipt)
             if (!published) {
+                if (deadline && (meta.optBoolean("deliveryPending") || meta.optBoolean("catchUp")) &&
+                    laterLeadDelivered(it, meta, record.originalFireAtMillis())) {
+                    return OrbitReminderDeliveryResult.SKIPPED
+                }
                 if (!publish()) return OrbitReminderDeliveryResult.RETRY
                 OrbitReminderStore.rememberPublished(context, receipt)
             }
@@ -138,6 +159,26 @@ object OrbitReminderLedger {
             if (!fallback) OrbitReminderStore.forgetPublication(context, receipt)
             return if (published) OrbitReminderDeliveryResult.SKIPPED else OrbitReminderDeliveryResult.DELIVERED
         }
+    }
+
+    // A newer normal alarm can succeed before maintenance sees an older
+    // deferred one. Its native row is gone, but the versioned receipt remains.
+    private fun laterLeadDelivered(db: SQLiteDatabase, meta: JSONObject, at: Long): Boolean {
+        val due = at + meta.getLong("leadMinutes") * 60_000L
+        val prefix = "@deadline|${meta.getString("deadlineId")}|"
+        db.rawQuery(
+            """SELECT session_id FROM reminder_delivery WHERE rule_id='@deadline'
+               AND processed_index>0 AND instr(session_id,?)=1""",
+            arrayOf(prefix),
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                val session = rows.getString(0)
+                val sent = session.substringAfterLast('|').toLongOrNull() ?: continue
+                if (sent <= at || sent >= due || (due - sent) % 60_000L != 0L) continue
+                if (session == "$prefix${(due - sent) / 60_000L}|$sent") return true
+            }
+        }
+        return false
     }
 
     // If several leads elapsed during sleep, posting the newest also retires
