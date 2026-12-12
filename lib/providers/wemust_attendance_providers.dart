@@ -6,17 +6,18 @@ import 'package:orbit/features/grid/week_calendar_utils.dart' show weekStartFor;
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/wemust_attendance.dart';
+import 'package:orbit/providers/import_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart' show localeProvider;
 import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/must_cas_client.dart' show SchoolSyncRequest;
 import 'package:orbit/services/schedule_layout_engine.dart' show dateOnly;
+import 'package:orbit/services/semester_service.dart';
+import 'package:orbit/services/term_code.dart';
 import 'package:orbit/services/wemust_attendance_cache.dart';
 import 'package:orbit/services/wemust_attendance_service.dart';
 import 'package:orbit/services/wemust_checkin_alert_policy.dart';
 import 'package:orbit/services/wemust_checkin_alerts.dart';
-import 'package:orbit/services/wemust_lesson_mapper.dart'
-    show wemustSourceForTerm;
 import 'package:orbit/services/wemust_timetable_client.dart';
 
 final wemustAttendanceServiceProvider = Provider<WemustAttendanceService>((
@@ -36,6 +37,7 @@ final wemustAttendanceProvider =
       WemustAttendanceNotifier.new,
       dependencies: [
         sessionsProvider,
+        importConfigurationProvider,
         wemustSyncProvider,
         wemustAttendanceCacheProvider,
         wemustCheckInAlertsProvider,
@@ -728,6 +730,55 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
 
   void cancelBatchCheck() => _batch?.cancel();
 
+  Future<String?> batchTermName() async => (await _batchTerm()).name;
+
+  Future<({String? name, Iterable<CourseSession> sessions})> _batchTerm({
+    String? termCode,
+  }) async {
+    final settings = ref.read(wemustSyncProvider).valueOrNull?.settings;
+    final selected = [termCode, settings?.selectedTerm].nonNulls
+        .map((code) => code.trim())
+        .where((code) => code.isNotEmpty)
+        .firstOrNull;
+    final now = _now();
+    final sessions = await ref.read(sessionsProvider.future);
+    if (selected != null) {
+      return (
+        name: selected,
+        sessions: sessions.where(
+          (s) =>
+              (wemustSourceTerm(s.sourceFile) ?? s.semester.trim()) == selected,
+        ),
+      );
+    }
+    if (_disposed) return (name: null, sessions: const <CourseSession>[]);
+    final config = await ref.read(importConfigurationProvider.future);
+    final service = SemesterService(
+      plans: config.semesters,
+      sessions: sessions,
+    );
+    final current = service.current(now);
+    final name = current.id.startsWith('calendar|')
+        ? pickCurrentTermCode(settings?.availableTerms ?? const [], now)
+        : current.name;
+    final coded = name != null && termCodeRange(name) != null;
+    return (
+      name: name,
+      sessions: sessions.where((session) {
+        final source = wemustSourceTerm(session.sourceFile);
+        if (source != null && coded) return source == name;
+        final resolved = service.resolve(
+          name: session.semester.trim().isEmpty
+              ? source ?? ''
+              : session.semester,
+          id: session.semesterId,
+          at: session.startAt,
+        );
+        return resolved?.id == current.id;
+      }),
+    );
+  }
+
   Future<WemustAttendanceBatchProgress?> runBatchCheck({
     required WemustAttendanceBatchScope scope,
     DateTime? displayedWeekStart,
@@ -739,7 +790,9 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     var progress = WemustAttendanceBatchProgress(scope: scope, total: 0);
     state = state._copyWith(batchProgress: progress);
     try {
-      final sessions = await token.waitFor(ref.read(sessionsProvider.future));
+      final sessions = scope == WemustAttendanceBatchScope.term
+          ? (await token.waitFor(_batchTerm(termCode: termCode))).sessions
+          : await token.waitFor(ref.read(sessionsProvider.future));
       if (generation != _generation) return null;
       Iterable<CourseSession> targets = sessions;
       if (scope == WemustAttendanceBatchScope.week) {
@@ -751,18 +804,6 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
           (session) =>
               !session.date.isBefore(start) && session.date.isBefore(end),
         );
-      } else {
-        final settings = ref.read(wemustSyncProvider).valueOrNull?.settings;
-        final term = (termCode ?? settings?.selectedTerm)?.trim();
-        if (term != null && term.isNotEmpty) {
-          final source = wemustSourceForTerm(term);
-          targets = sessions.where(
-            (session) =>
-                session.semester == term ||
-                session.sourceFile == source ||
-                session.sourceFile?.startsWith('$source:') == true,
-          );
-        }
       }
       await _service!.checkSessionsAttendanceBatch(
         targets.toList(),

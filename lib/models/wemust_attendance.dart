@@ -4,7 +4,7 @@ enum WemustAttendanceKind { active, completed, missed, none }
 
 enum WemustCompletedSubType { signed, resigned, teacherResigned, zoomSigned }
 
-enum WemustAttendanceBatchScope { week, term }
+enum WemustAttendanceBatchScope { week, term, allTerms }
 
 class WemustAttendanceBatchProgress {
   const WemustAttendanceBatchProgress({

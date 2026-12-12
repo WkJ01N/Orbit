@@ -66,6 +66,83 @@ void main() {
   Future<OrbitStatistics> stats() async =>
       OrbitStatistics(records: await db.statisticsRecords());
 
+  test('January preparation cannot steal the current autumn term', () async {
+    SharedPreferences.setMockInitialValues({});
+    final now = DateTime(2026, 12, 12);
+    final courses = [
+      lesson('fall', DateTime(2026, 9, 7)).copyWith(semester: '2609'),
+      lesson('final', DateTime(2027, 1, 29)).copyWith(semester: '2609'),
+      lesson('early', DateTime(2027, 1, 23)).copyWith(semester: '2702'),
+      lesson('spring', DateTime(2027, 3)).copyWith(semester: '2702'),
+    ];
+    for (final sessions in [courses, courses.reversed.toList()]) {
+      final terms = SemesterService(sessions: sessions);
+      expect(terms.semesters, hasLength(2));
+      expect(terms.current(now).name, '2609');
+      expect(terms.current(DateTime(2027, 1, 25)).name, '2609');
+      final spring = terms.current(DateTime(2027, 2));
+      expect(spring.name, '2702');
+      expect(spring.start, DateTime(2027, 1, 23));
+      expect(spring.contains(now), isFalse);
+    }
+    final restored = SemesterService(
+      plans: [
+        SemesterPlan(
+          id: 'legacy',
+          name: '2702',
+          source: 'inferred',
+          firstWeekMonday: DateTime(2026, 8, 3),
+          rangeStart: DateTime(2026, 8),
+          rangeEnd: DateTime(2027, 1, 31),
+        ),
+      ],
+      sessions: courses,
+    );
+    expect(restored.current(now).name, '2609');
+    expect(restored.resolve(id: 'legacy')!.start, DateTime(2027, 1, 23));
+    expect(
+      SemesterService.namedId('2702', DateTime(2027, 1, 23)),
+      SemesterService.namedId('2702', DateTime(2027, 3)),
+    );
+    await db.upsertSessions(courses);
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        currentTimeClockProvider.overrideWithValue(() => now),
+        importConfigurationProvider.overrideWith(
+          () => _StatisticsConfiguration(const ImportConfiguration()),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container
+        .read(statisticsSnapshotProvider.notifier)
+        .refresh(reconcile: true);
+    final snapshot = container.read(statisticsSnapshotProvider).requireValue;
+    expect(snapshot.currentSemester.name, '2609');
+    expect(snapshot.totals.attendedSessions, 1);
+    expect(snapshot.options, hasLength(2));
+  });
+
+  test('session and record spans precede natural month tie breaking', () {
+    final terms = SemesterService(
+      sessions: [
+        lesson('spring', DateTime(2026, 3)).copyWith(semester: '2602'),
+        lesson('summer', DateTime(2026, 6, 1)).copyWith(semester: '2606'),
+        lesson('outlier', DateTime(2026, 8)).copyWith(semester: '2702'),
+      ],
+      records: [
+        {'kind': 'exam', 'semester': '2606', 'startAt': '2026-07-20'},
+        {'kind': 'course', 'semester': '2602', 'startAt': '2026-06-10'},
+      ],
+    );
+    expect(terms.current(DateTime(2026, 6, 9)).name, '2602');
+    expect(terms.current(DateTime(2026, 6, 11)).name, '2606');
+    expect(terms.currentCode(['2602', '2606'], DateTime(2026, 6, 11)), '2606');
+    expect(terms.current(DateTime(2026, 7, 3)).name, '2606');
+    expect(terms.resolve(name: '2702')!.start, DateTime(2027, 2));
+  });
+
   testWidgets(
     'the statistics route renders from the background cache on entry and reentry',
     (tester) async {
@@ -437,7 +514,8 @@ void main() {
       final selected = semesters.semesters.single;
       expect(selected.name, '2609');
       expect(selected.id, 'manual-plan');
-      expect(selected.start, DateTime(2026, 8, 1));
+      // The August 13 outlier cannot expand an explicitly configured range.
+      expect(selected.start, DateTime(2026, 8, 31));
       expect(selected.end, DateTime(2027, 2, 14));
       expect(semesters.canonicalId('import-plan'), selected.id);
       expect(

@@ -12,7 +12,11 @@ String _feedback(AppLocalizations l, WemustAttendanceBatchProgress result) {
         ? l.attendanceCheckCancelled(result.processed - result.failedCount)
         : l.attendanceCacheSaveFailed;
   }
-  if (result.total == 0) return l.attendanceCheckEmpty;
+  if (result.total == 0) {
+    return result.scope == WemustAttendanceBatchScope.term
+        ? l.attendanceCheckTermEmpty
+        : l.attendanceCheckEmpty;
+  }
   return [
     l.attendanceCheckDone(
       result.completedCount,
@@ -31,6 +35,7 @@ Future<void> showWemustAttendanceBatch(
   DateTime? displayedWeekStart,
 }) async {
   final l = AppLocalizations.of(context)!;
+  final termName = ref.read(wemustAttendanceProvider.notifier).batchTermName();
   final scope = await showDialog<WemustAttendanceBatchScope>(
     context: context,
     builder: (context) => SimpleDialog(
@@ -40,16 +45,24 @@ Future<void> showWemustAttendanceBatch(
           ListTile(
             key: Key('attendance-check-${option.name}'),
             contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            leading: Icon(
-              option == WemustAttendanceBatchScope.week
-                  ? Icons.date_range_outlined
-                  : Icons.calendar_month_outlined,
-            ),
-            title: Text(
-              option == WemustAttendanceBatchScope.week
-                  ? l.attendanceCheckWeek
-                  : l.attendanceCheckTerm,
-            ),
+            leading: Icon(switch (option) {
+              WemustAttendanceBatchScope.week => Icons.date_range_outlined,
+              WemustAttendanceBatchScope.term => Icons.calendar_month_outlined,
+              WemustAttendanceBatchScope.allTerms => Icons.history_outlined,
+            }),
+            title: Text(switch (option) {
+              WemustAttendanceBatchScope.week => l.attendanceCheckWeek,
+              WemustAttendanceBatchScope.term => l.attendanceCheckTerm,
+              WemustAttendanceBatchScope.allTerms => l.attendanceCheckAllTerms,
+            }),
+            subtitle: option == WemustAttendanceBatchScope.term
+                ? FutureBuilder<String?>(
+                    future: termName,
+                    builder: (_, snapshot) => snapshot.hasData
+                        ? Text(snapshot.data!)
+                        : const SizedBox.shrink(),
+                  )
+                : null,
             onTap: () => Navigator.pop(context, option),
           ),
         Align(

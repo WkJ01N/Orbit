@@ -206,6 +206,7 @@ class _Client extends Fake implements WemustTimetableClient {
     required String termCode,
     DateTime? start,
     DateTime? end,
+    bool includeCourseExams = false,
   }) async {
     lessonTokens.add(token);
     if (expiredTokens.contains(token)) {
@@ -216,6 +217,7 @@ class _Client extends Fake implements WemustTimetableClient {
     }
     expect(start, _day);
     expect(end, _day);
+    expect(includeCourseExams, isTrue);
     return WemustTermFetchResult(
       lessons: lessons,
       exams: exams,
@@ -613,6 +615,217 @@ void main() {
     );
 
     test(
+      'historical finals reach incremental sync with scoped, redacted diagnostics',
+      () async {
+        await credentials.saveToken(_cachedToken);
+        const settings = WemustSyncSettings(selectedTerm: '2602');
+        final fall = _course('FALL');
+        final repository = _Repository([fall]);
+        WemustHttpResponse model(Object data) => WemustHttpResponse(
+          statusCode: 200,
+          body: jsonEncode({'model': data}),
+        );
+        final spring = {
+          ..._lesson(_course('CS101')),
+          'termCode': 2602,
+          'lessonDate': '2026-02-12',
+          'currUserno': _studentNo,
+          'currUsername': _studentName,
+        };
+        final windows = [
+          model(['2602', '2606', '2609', '2702']),
+          model([
+            {'startDate': '2026-02-09', 'endDate': '2026-06-14'},
+          ]),
+          model({'clStartDate': '2026-01-27', 'clEndDate': '2026-07-01'}),
+          model({
+            'lesson': [spring],
+            'exam': [],
+          }),
+          model({'lesson': [], 'exam': []}),
+          model({'lesson': [], 'exam': []}),
+        ];
+        final transport = _ScriptedTransport([
+          ...windows,
+          model({
+            'lesson': [
+              {...spring, 'lessonDate': '2026-07-02', 'termCode': '2606'},
+              {...spring, 'lessonDate': '2026-07-03', 'termCode': null},
+            ],
+            'exam': [
+              {
+                'id': 42,
+                'classdata': {'termCode': 2606},
+              },
+              {
+                'id': 42,
+                'planType': 'FINAL_EXAM',
+                'course': {'termCode': 2602, 'courseCode': 'CS101'},
+                'examDate': '2026/07/05',
+                'examStartTime': '9:00',
+                'examEndTime': '10:30',
+              },
+              {'id': 43, 'examDate': '2026-07-04T00:00:00'},
+              {'id': 45, 'termCode': '2602', 'examDate': '2026-02-30'},
+              {'id': 46, 'examDate': '2026-06-05'},
+              {
+                'lessonDate': '2026/07/03',
+                'startTime': '10:00',
+                'endTime': '11:00',
+              },
+            ],
+          }),
+          model([
+            {
+              'code': 'CS101',
+              'name': 'Course CS101',
+              'classCode': 'A',
+              'exam': [
+                {'id': 42},
+                {
+                  'id': 49,
+                  'lessonDate': '2026/05/27',
+                  'startTime': '13:00',
+                  'endTime': '15:00',
+                },
+              ],
+            },
+          ]),
+          const WemustHttpResponse(statusCode: 503, body: '{"success":false}'),
+          model({
+            'exam': {
+              'classdata': {'termCode': 2602, 'code': 'A'},
+              'course': {'courseCode': 'CS101'},
+              'startTime': '10:00',
+              'endTime': '11:45',
+            },
+          }),
+          model({'roomCode': 'Invalid date'}),
+          model({
+            'course': {'termCode': 2606},
+          }),
+          model({'seatNo': 'B12'}),
+          // After archiving, only the term-wide course list still has exams.
+          ...windows.take(3),
+          for (var i = 0; i < 3; i++) model({'lesson': [], 'exam': []}),
+          model({'lesson': [], 'exam': []}),
+          model([
+            {
+              'code': 'CS101',
+              'classCode': 'A',
+              'exam': [
+                for (final id in [42, 43, 49])
+                  {
+                    'id': id,
+                    'examDate': '2026-07-05',
+                    'examStartTime': '09:00',
+                    'examEndTime': '10:30',
+                  },
+              ],
+            },
+          ]),
+          for (final id in [42, 43, 49]) model({'seatNo': 'C$id'}),
+          // Missing exam data must not wipe previously imported finals.
+          ...windows,
+          model({'lesson': []}),
+          const WemustHttpResponse(statusCode: 503, body: '{"success":false}'),
+        ]);
+        final sync = service(
+          repository,
+          WemustTimetableClient(transport: transport),
+        );
+        Future<WemustSyncSummary> refresh() async =>
+            (await sync.sync(settings: settings, preferEnglish: false)).summary;
+        final first = await refresh();
+        expect(first.termCode, '2602');
+        expect(first.added, 4);
+        final query = transport.requests[6].uri.queryParameters;
+        expect(query['endDate'], '2026-07-12');
+        expect(
+          DateTime.parse(query['startDate']!).isAfter(DateTime(2026, 7, 5)),
+          isFalse,
+        );
+        expect(jsonDecode(transport.requests[2].body!), ['2602']);
+        expect(
+          transport.requests[7].uri.path,
+          endsWith('/lessons/student-courses'),
+        );
+        expect(transport.requests[7].uri.queryParameters['termCode'], '2602');
+        expect(
+          transport.requests
+              .skip(8)
+              .map((r) => r.uri.queryParameters['examId']),
+          ['42', '43', '45', '46', '49'],
+        );
+        final exams = repository.sessions.values.where((s) => s.isExam);
+        expect(exams.map((e) => e.id), [
+          'wemust_exam:42',
+          'wemust_exam:43',
+          'wemust_exam:49',
+        ]);
+        expect(exams.map((e) => e.semester), everyElement('2602'));
+        expect(
+          exams.map((e) => e.linkedCourseKey),
+          everyElement('code:cs101|section:a'),
+        );
+        expect(exams.first.classType, '期末考试');
+        expect(exams.first.startAt, DateTime(2026, 7, 5, 9));
+        expect(exams.elementAt(1).endAt, DateTime(2026, 7, 4, 11, 45));
+        expect(exams.last.note, contains('B12'));
+        final saved = settings.copyWith(lastSummary: first).toJson();
+        for (final value in [
+          _studentName,
+          _studentNo,
+          _cachedToken,
+          _username,
+          'B12',
+          'CS101',
+        ]) {
+          expect(jsonEncode(saved), isNot(contains(value)));
+        }
+        final info = WemustSyncSettings.fromJson(
+          saved,
+        ).lastSummary!.examDiagnostics!;
+        expect(
+          (info.startDate, info.endDate, info.windows),
+          ('2026-01-27', '2026-07-12', 4),
+        );
+        expect(
+          (
+            info.raw,
+            info.courseRows,
+            info.mapped,
+            info.filtered,
+            info.invalid,
+            info.detailFailures,
+          ),
+          (6, 2, 3, 3, 1, 1),
+        );
+        final archived = await refresh();
+        expect(archived.examDiagnostics!.raw, 0);
+        expect(archived.examDiagnostics!.courseRows, 3);
+        expect(archived.examDiagnostics!.mapped, 3);
+        expect(archived.updated, 3);
+        expect(archived.removed, 0);
+        expect(
+          repository.sessions.values.where((s) => !s.isExam),
+          hasLength(2),
+        );
+        expect(
+          exams.map((e) => e.linkedCourseKey),
+          everyElement('code:cs101|section:a'),
+        );
+        expect(repository.sessions['wemust_exam:49']!.note, contains('C49'));
+        final missing = await refresh();
+        expect(missing.examDiagnostics!.raw, 0);
+        expect(missing.examDiagnostics!.courseRows, isNull);
+        expect(missing.removed, 0);
+        expect(exams, hasLength(3));
+        expect(repository.sessions[fall.id], same(fall));
+      },
+    );
+
+    test(
       'expired exam detail retries the full download before a single commit',
       () async {
         await credentials.saveToken(_cachedToken);
@@ -624,10 +837,13 @@ void main() {
         final download = [
           model([_term]),
           model({'startDate': '2026-09-08', 'endDate': '2026-09-08'}),
+          model({'clStartDate': '2026-09-08', 'clEndDate': '2027-01-31'}),
           model({
             'lesson': [_lesson(_course('CS101'))],
             'exam': [_exam],
           }),
+          for (var i = 0; i < 3; i++) model({'lesson': [], 'exam': []}),
+          model([]),
         ];
         final transport = _ScriptedTransport([
           ...download,
@@ -970,6 +1186,38 @@ void main() {
   );
 
   group('WeMUST synchronization provider', () {
+    test(
+      'auto sync honors a historical selection then returns to the current term',
+      () async {
+        final client = _Client()
+          ..exams.add({
+            ..._exam,
+            'id': 23,
+            'termCode': null,
+            'course': {'termCode': 2602},
+            'examDate': '2026/06/25',
+          });
+        final harness = _SyncHarness(client: client, repository: _Repository());
+        final notifier = await harness.start();
+        await notifier.updateSettings((s) => s.copyWith(selectedTerm: '2602'));
+        await notifier.maybeAutoSync();
+        final historical = harness.repository.sessions['wemust_exam:23']!;
+        expect(historical.semester, '2602');
+        expect(historical.date, DateTime(2026, 6, 25));
+        expect(harness.state.settings.lastSummary!.examDiagnostics!.mapped, 1);
+        await notifier.updateSettings((s) => s.copyWith(selectedTerm: null));
+        client.exams.add(_exam);
+        harness.now = DateTime(2026, 12, 12);
+        await notifier.maybeAutoSync();
+        expect(client.termRequests, ['2602', '2609']);
+        expect(harness.repository.sessions['wemust_exam:23'], same(historical));
+        expect(harness.repository.sessions['wemust_exam:42']!.semester, '2609');
+        final saved = await SettingsService().loadWemustSyncSettings();
+        expect(saved.lastSummary!.termCode, '2609');
+        expect(saved.lastSummary!.examDiagnostics!.filtered, 1);
+      },
+    );
+
     test(
       'exam edits, moves and cancellation leave a simultaneous manual exam intact',
       () async {

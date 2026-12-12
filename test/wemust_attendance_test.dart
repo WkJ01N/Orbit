@@ -675,6 +675,12 @@ var warning = "请输入验证码";
           courseEnName: 'Math',
         );
         final other = WemustLesson(id: 8, session: _session(8));
+        final oldTerm = WemustLesson(
+          id: 10,
+          session: session.copyWith(semester: '2602'),
+        );
+        expect(matchWemustLesson(session, [oldTerm]), isNull);
+        expect(matchWemustLesson(session, [oldTerm, lesson]), lesson);
         expect(
           matchWemustLesson(
             session.copyWith(room: 'moved', courseName: 'edited'),
@@ -1176,6 +1182,7 @@ var warning = "请输入验证码";
           if (path.endsWith('/2/users')) return _error('UNAVAILABLE');
           return _model(null);
         });
+        f.now = _session().endAt;
         final updates = <WemustAttendanceBatchProgress>[];
         final results = await f.service.checkSessionsAttendanceBatch([
           ...sessions.reversed,
@@ -1183,6 +1190,7 @@ var warning = "请输入验证码";
           meeting(8, -1),
           meeting(9, 5).copyWith(deletedAt: _day),
           meeting(10, 6).copyWith(kind: SessionKind.exam),
+          meeting(11, 0).copyWith(endAt: f.now.add(const Duration(minutes: 1))),
         ], onProgress: updates.add);
         expect(windows, [
           ('2026-09-17', '2026-10-28'),
@@ -1195,22 +1203,22 @@ var warning = "请输入验证码";
           f.transport.paths.where(
             (path) => path.startsWith('$_global/lessons/'),
           ),
-          [_live],
+          isEmpty,
         );
         expect(results, hasLength(6));
         expect(results.keys, isNot(contains('session-2')));
         expect(results['session-3']!.kind, WemustAttendanceKind.missed);
-        expect(results['session-7']!.kind, WemustAttendanceKind.active);
+        expect(results['session-7']!.kind, WemustAttendanceKind.completed);
         expect(updates.map((p) => p.processed), [0, 1, 2, 3, 4, 5, 6, 7, 7]);
         final done = updates.last;
         expect(done.running, isFalse);
         expect(done.cancelled, isFalse);
         expect(done.total, 7);
         expect(done.failedCount, 1);
-        expect(done.completedCount, 3);
+        expect(done.completedCount, 4);
         expect(done.missedCount, 1);
         expect(done.noneCount, 1);
-        expect(done.activeCount, 1);
+        expect(done.activeCount, 0);
       },
     );
 

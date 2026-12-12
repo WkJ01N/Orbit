@@ -824,10 +824,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get attendanceCheckHistory => 'Check attendance history';
 
   @override
-  String get attendanceCheckWeek => 'Check past classes this week';
+  String get attendanceCheckWeek => 'Check finished classes this week';
 
   @override
-  String get attendanceCheckTerm => 'Check past classes this term';
+  String get attendanceCheckTerm => 'Check finished classes this term';
+
+  @override
+  String get attendanceCheckAllTerms =>
+      'Check finished classes across all terms';
 
   @override
   String attendanceChecking(int processed, int total) {
@@ -873,7 +877,37 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get attendanceCheckEmpty => 'No classes have started in this period.';
+  String get attendanceCheckEmpty => 'No classes have ended in this period.';
+
+  @override
+  String get attendanceCheckTermEmpty => 'No classes have ended this term.';
+
+  @override
+  String get wemustExamDiagnostics => 'Exam sync details';
+
+  @override
+  String wemustExamRange(String term, int windows, String start, String end) {
+    String _temp0 = intl.Intl.pluralLogic(
+      windows,
+      locale: localeName,
+      other: '$windows windows',
+      one: '1 window',
+    );
+    return 'Term $term, $_temp0\n$start – $end';
+  }
+
+  @override
+  String wemustExamSources(int raw, String courses) {
+    return 'Exam rows before deduplication\nTimetable $raw\nCourse list $courses';
+  }
+
+  @override
+  String wemustExamResults(int mapped, int filtered, int invalid, int failed) {
+    return 'Mapped $mapped\nOther terms $filtered\nInvalid date or time $invalid\nDetail failures $failed';
+  }
+
+  @override
+  String get wemustExamSourceUnavailable => 'Unavailable';
 
   @override
   String get attendanceCacheClear => 'Clear attendance cache';

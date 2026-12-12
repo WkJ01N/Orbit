@@ -47,6 +47,70 @@ CourseSession _map(
 ).single;
 
 void main() {
+  test(
+    'canonicalizes historical dates, clocks and nested codes before deduplication',
+    () {
+      final date = DateTime(2026, 10, 12);
+      final start = DateTime(2026, 10, 12, 9, 30);
+      final end = DateTime(2026, 10, 12, 11);
+      final rows = [
+        {
+          ..._exam,
+          'examId': null,
+          'termCode': null,
+          'classdata': {'code': 'A', 'termCode': 2609},
+          'examDate': '2026/10/12',
+          'examStartTime': '9:30',
+        },
+        {
+          ..._exam,
+          'examId': null,
+          'termCode': null,
+          'course': {'termCode': '2609', 'courseCode': 'CS101'},
+          'examDate': '2026-10-12T00:00:00+08:00',
+          'examStartTime': start.toIso8601String(),
+          'examEndTime': end.toIso8601String(),
+        },
+        {
+          ..._exam,
+          'examId': null,
+          'examDate': date.millisecondsSinceEpoch ~/ 1000,
+          'examStartTime': start.millisecondsSinceEpoch,
+          'examEndTime': end.millisecondsSinceEpoch ~/ 1000,
+        },
+        {
+          ..._exam,
+          'examId': null,
+          'examDate': null,
+          'examStartTime': null,
+          'examEndTime': null,
+          'lessonDate': '2026/10/12',
+          'lessonStartTime': '09:30:00',
+          'endTime': '11:00',
+        },
+      ];
+      for (final row in rows) {
+        expect(wemustRowTermCode(row), '2609');
+        final exam = _map(row);
+        expect((exam.date, exam.startAt, exam.endAt), (date, start, end));
+        expect(exam.id, 'wemust_exam:2026-10-12|CS101|A|09:30|MIDTERM_EXAM');
+      }
+      final exams = mapWemustExamsToSessions(
+        [
+          {
+            ...rows.first,
+            'id': 99,
+            'classdata': {'termCode': '2702'},
+          },
+          ...rows,
+        ],
+        termCode: '2609',
+        preferEnglish: true,
+      );
+      expect(exams, hasLength(1));
+    },
+  );
+
   test('maps localized exam details and default strong reminders', () {
     final exam = _map(_exam);
     expect(exam.id, 'wemust_exam:42');

@@ -413,7 +413,6 @@ void main() {
             'otherRequirement': 'Bring ID',
           },
         }),
-        _jsonResponse({'success': false}, statusCode: 503),
         _jsonResponse({
           'model': {'seatNo': 12},
         }),
@@ -437,13 +436,12 @@ void main() {
           'useToolList': ['CALC'],
           'otherRequirement': 'Bring ID',
         },
-        fallback,
+        {...fallback, 'roomCode': 'R4'},
         {...exam, 'termCode': '2606'},
         {'examId': 'e-2', 'classroomCode': 'R5', 'seatNo': 12},
       ]);
       final details = transport.requests.skip(2);
       expect(details.map((r) => r.uri.queryParameters['examId']), [
-        '17',
         '17',
         'e-2',
       ]);
@@ -522,6 +520,7 @@ void main() {
             end: DateTime(2026, 9),
           );
       expect(peak, 3);
+      expect(result.detailFailures, 2);
       expect(result.studentNumber, 'student');
       expect(result.lessons, isEmpty);
       expect(result.exams.map((e) => e['seatNo']), [
@@ -699,29 +698,43 @@ void main() {
       });
     }
 
-    test('resolves the first and last dates from unordered weeks', () async {
-      final transport = _MockTransport([
-        _jsonResponse({
-          'model': [
-            {'startDate': '2026-10-05', 'endDate': '2026-10-11'},
-            {'startDate': '2026-08-31', 'endDate': '2026-09-06'},
-            {'startDate': '2026-12-28', 'endDate': '2027-01-03'},
-          ],
-        }),
-      ]);
+    test(
+      'unions unordered teaching weeks with official limits and finals',
+      () async {
+        final transport = _MockTransport([
+          _jsonResponse({
+            'model': [
+              {'startDate': '2026-10-05', 'endDate': '2026-10-11'},
+              {'startDate': '2026-08-31', 'endDate': '2026-09-06'},
+              {'startDate': '2026-12-28', 'endDate': '2027-01-03'},
+            ],
+          }),
+          _jsonResponse({
+            'model': {
+              'clStartDate': '2026-08-29',
+              'clEndDate': '2027-01-12',
+              'createdAt': '2019-02-01',
+            },
+          }),
+        ]);
 
-      final range = await WemustTimetableClient(
-        transport: transport,
-      ).resolveTermDateRange(_token, '2609');
+        final range = await WemustTimetableClient(
+          transport: transport,
+        ).resolveTermDateRange(_token, '2609');
 
-      expect(range, (start: DateTime(2026, 8, 31), end: DateTime(2027, 1, 3)));
-      final request = transport.requests.single;
-      expect(request.method, 'GET');
-      expect(
-        request.uri.path,
-        '/classtimetable-coes/common/weeks/term-code/2609',
-      );
-    });
+        expect(range, (
+          start: DateTime(2026, 8, 29),
+          end: DateTime(2027, 1, 31),
+        ));
+        expect(jsonDecode(transport.requests.last.body!), ['2609']);
+        final request = transport.requests.first;
+        expect(request.method, 'GET');
+        expect(
+          request.uri.path,
+          '/classtimetable-coes/common/weeks/term-code/2609',
+        );
+      },
+    );
 
     test('ignores partial or unbounded ranges at a year boundary', () async {
       for (final end in ['2027-02-30', '9999-12-31']) {
@@ -739,10 +752,44 @@ void main() {
         final range = await WemustTimetableClient(
           transport: transport,
         ).resolveTermDateRange(_token, '2609');
-        expect(range, (start: DateTime(2026, 9), end: DateTime(2027)));
+        expect(range, (start: DateTime(2026, 9), end: DateTime(2027, 1, 31)));
         expect(transport.requests, hasLength(2));
       }
     });
+
+    test(
+      'keeps later official exams, supports legacy dates and caps the buffer',
+      () async {
+        final legacy = _MockTransport([
+          _jsonResponse({
+            'model': {'startDate': '2026-09-01', 'endDate': '2026-12-10'},
+          }),
+          _jsonResponse({'success': false}, statusCode: 400),
+          _jsonResponse({
+            'model': {'clStartDate': '2026/09/05', 'clEndDate': '2027/02/09'},
+          }),
+        ]);
+        final range = await WemustTimetableClient(
+          transport: legacy,
+        ).resolveTermDateRange(_token, '2609');
+        expect(range, (start: DateTime(2026, 9), end: DateTime(2027, 2, 9)));
+        expect(jsonDecode(legacy.requests[1].body!), ['2609']);
+        expect(jsonDecode(legacy.requests.last.body!), {'termCode': '2609'});
+
+        final capped = _MockTransport([
+          _jsonResponse({
+            'model': {'startDate': '2026-09-01', 'endDate': '2027-03-22'},
+          }),
+          _jsonResponse({
+            'model': {'clStartDate': '2026-09-05', 'clEndDate': '2027-01-16'},
+          }),
+        ]);
+        final bounded = await WemustTimetableClient(
+          transport: capped,
+        ).resolveTermDateRange(_token, '2609');
+        expect(bounded.end, DateTime(2027, 3, 28));
+      },
+    );
 
     test('uses date endpoint when weeks contain no dates', () async {
       final transport = _MockTransport([
@@ -756,12 +803,12 @@ void main() {
         transport: transport,
       ).resolveTermDateRange(_token, '2602');
 
-      expect(range, (start: DateTime(2026, 2, 9), end: DateTime(2026, 6, 12)));
+      expect(range, (start: DateTime(2026, 2, 9), end: DateTime(2026, 7, 10)));
       final request = transport.requests.last;
       expect(request.method, 'POST');
       expect(request.uri.path, '/classtimetable-coes/common/term-code/date');
       expect(request.uri.queryParameters, {'lang': 'zh_MO'});
-      expect(jsonDecode(request.body!), {'termCode': '2602'});
+      expect(jsonDecode(request.body!), ['2602']);
     });
 
     test(
@@ -777,6 +824,7 @@ void main() {
           final transport = _MockTransport([
             _jsonResponse({'success': false, 'errorCode': 'WEEKS_UNAVAILABLE'}),
             _jsonResponse({'model': []}),
+            _jsonResponse({'model': []}),
           ]);
           expect(
             await WemustTimetableClient(
@@ -785,7 +833,10 @@ void main() {
             entry.value,
             reason: entry.key,
           );
-          expect(transport.requests, hasLength(2));
+          expect(transport.requests, hasLength(3));
+          expect(jsonDecode(transport.requests.last.body!), {
+            'termCode': entry.key,
+          });
         }
       },
     );
@@ -933,6 +984,10 @@ void main() {
         '2603',
       );
       expect(pickCurrentTermCode([], DateTime(2026, 4)), isNull);
+      expect(
+        pickCurrentTermCode(['2509', '2602', '2702'], DateTime(2026, 12, 12)),
+        isNull,
+      );
     });
   });
 }

@@ -2,6 +2,7 @@ import '../models/course_session.dart';
 import '../models/wemust_attendance.dart';
 import 'must_cas_client.dart' show SchoolSyncRequest;
 import 'schedule_layout_engine.dart' show dateOnly, isSameScheduleDate;
+import 'term_code.dart';
 import 'wemust_credential_store.dart';
 import 'wemust_timetable_client.dart';
 
@@ -16,9 +17,13 @@ WemustLesson? matchWemustLesson(
 ) {
   if (session.isExam || session.deletedAt != null) return null;
   final key = session.computeId();
+  final term = wemustSourceTerm(session.sourceFile) ?? session.semester.trim();
+  final coded = termCodeRange(term) != null;
   final exact = <int, WemustLesson>{};
   final fallback = <int, WemustLesson>{};
   for (final lesson in lessons) {
+    final remoteTerm = lesson.session.semester.trim();
+    if (coded && remoteTerm.isNotEmpty && remoteTerm != term) continue;
     if (lesson.session.computeId() == key) {
       exact[lesson.id] = lesson;
     } else if (isSameScheduleDate(session.date, lesson.lessonDate) &&
@@ -252,14 +257,12 @@ class WemustAttendanceService {
   Future<WemustLessonAttendanceSummary?> _history(
     SchoolSyncRequest scope,
     _LessonKey key,
-    WemustSignRecord record, {
-    SchoolSyncRequest? batch,
-  }) async {
+    WemustSignRecord record,
+  ) async {
     try {
       return await _withToken(
         scope,
         (token) => _client.fetchLessonAttendance(token, key.$2),
-        batch: batch,
       );
     } on WemustClientException catch (error) {
       // A live result remains useful during a history outage. Never turn a
@@ -363,9 +366,6 @@ class WemustAttendanceService {
       if (!expired && _fresh(cached.updatedAt, ttl)) return cached;
     }
     if (batch != null) {
-      if (session.endAt.isAfter(_now())) {
-        return _readSession(scope, key, batch: batch);
-      }
       // Closed meetings cannot have an actionable live roll call.
       final summary = await _withToken(
         scope,
@@ -389,18 +389,15 @@ class WemustAttendanceService {
 
   Future<WemustSessionAttendance> _readSession(
     SchoolSyncRequest scope,
-    _LessonKey key, {
-    SchoolSyncRequest? batch,
-  }) async {
+    _LessonKey key,
+  ) async {
     final record = await _withToken(
       scope,
       (token) => _client.fetchLessonSignRecord(token, key.$2),
-      batch: batch,
     );
     final sample = _now().millisecondsSinceEpoch;
-    final summary = await _history(scope, key, record, batch: batch);
+    final summary = await _history(scope, key, record);
     scope.checkActive();
-    batch?.checkActive();
     return _results[key] = resolveWemustAttendance(
       nowMillis: _now().millisecondsSinceEpoch,
       recordReceivedAtMillis: sample,
@@ -455,7 +452,7 @@ class WemustAttendanceService {
       for (final session in targets)
         if (!session.isExam &&
             session.deletedAt == null &&
-            !session.startAt.isAfter(now))
+            !session.endAt.isAfter(now))
           session.id: session,
     }.values.toList()..sort((a, b) => a.startAt.compareTo(b.startAt));
     final account = _scope;

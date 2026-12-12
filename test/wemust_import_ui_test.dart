@@ -417,6 +417,54 @@ void main() {
   });
 
   testWidgets(
+    'selecting a historical term shows only anonymous exam diagnostics',
+    (tester) async {
+      final notifier = _FakeWemustNotifier()
+        ..nextSummary = WemustSyncSummary(
+          termCode: '2602',
+          added: 2,
+          updated: 1,
+          removed: 0,
+          total: 32,
+          syncedAt: _date,
+          examDiagnostics: WemustExamDiagnostics(
+            start: DateTime(2026, 2),
+            end: DateTime(2026, 7, 12),
+            windows: 4,
+            raw: 0,
+            courseRows: 4,
+            mapped: 3,
+            filtered: 0,
+            invalid: 1,
+            detailFailures: 2,
+          ),
+        );
+      await _pump(tester, notifier);
+      await _tap(tester, _control('term'));
+      await _tap(tester, find.text('2602').last);
+      await _tap(tester, _control('update'));
+      expect(notifier.syncedTerm, '2602');
+      await _tap(tester, find.byTooltip(_l10n.wemustExamDiagnostics));
+      final text = tester
+          .widget<SelectableText>(
+            find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(SelectableText),
+            ),
+          )
+          .data!;
+      expect(
+        text,
+        contains(_l10n.wemustExamRange('2602', 4, '2026-02-01', '2026-07-12')),
+      );
+      expect(text, contains(_l10n.wemustExamSources(0, '4')));
+      expect(text, contains(_l10n.wemustExamResults(3, 0, 1, 2)));
+      expect(text, isNot(contains(_studentName)));
+      expect(text, isNot(contains(_studentNo)));
+    },
+  );
+
+  testWidgets(
     'manual update uses the selected term and reports reminder failures',
     (tester) async {
       final notifier = _FakeWemustNotifier();

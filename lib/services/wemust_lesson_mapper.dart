@@ -1,16 +1,16 @@
 import '../models/course_operation.dart';
 import '../models/course_session.dart';
 import 'course_import_identity.dart';
+import 'term_code.dart';
 
-const kWemustSourcePrefix = 'wemust:';
+export 'term_code.dart'
+    show kWemustSourcePrefix, wemustSourceForTerm, isWemustSource;
 
-String wemustSourceForTerm(String termCode) => '$kWemustSourcePrefix$termCode';
-
-bool isWemustSource(String? sourceFile) =>
-    sourceFile?.startsWith(kWemustSourcePrefix) ?? false;
-
-final _lessonDateFormat = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-final _lessonTimeFormat = RegExp(r'^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$');
+final _dateFormat = RegExp(r'^(\d{4})-(\d{2})-(\d{2})(?:[Tt ].+)?$');
+final _clockFormat = RegExp(
+  r'^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d+)?)?$',
+);
+final _epochFormat = RegExp(r'^(?:\d{10}|\d{13})(?:\.0+)?$');
 final _teacherSeparators = RegExp(r'[,，、]');
 
 bool isWemustCancelled(Map<String, dynamic> row) {
@@ -52,7 +52,7 @@ List<CourseSession> mapWemustLessonsToSessions(
       lesson['facultyName'],
       lesson['facultyCode'],
     ]);
-    final semester = _firstText([lesson['termCode'], termCode]);
+    final semester = wemustRowTermCode(lesson) ?? termCode;
     final rawCourseCode = _text(lesson['courseCode']);
     final courseCode = rawCourseCode.isNotEmpty
         ? rawCourseCode
@@ -105,8 +105,17 @@ String _examField(Map<String, dynamic> exam, String key) {
   ]);
 }
 
+String? wemustRowTermCode(Map<String, dynamic> row) {
+  final term = _examField(row, 'termCode');
+  return term.isEmpty ? null : term;
+}
+
 String _examType(Map<String, dynamic> exam) {
-  final type = _firstText([exam['examType'], exam['type']]).toUpperCase();
+  final type = _firstText([
+    exam['planType'],
+    exam['examType'],
+    exam['type'],
+  ]).toUpperCase();
   // The details endpoint uses "type" for the book policy instead.
   return type == 'OPEN_BOOK' || type == 'CLOSED_BOOK' ? '' : type;
 }
@@ -116,9 +125,12 @@ String wemustExamKey(Map<String, dynamic> exam) {
   final id = wemustExamId(exam);
   if (id != null) return id;
   final code = _examField(exam, 'courseCode');
-  final time = _text(exam['examStartTime']);
+  final date = wemustRowDate(exam, exam: true);
+  final start = _timeField(exam, 'exam', 'Start');
+  final clock = date == null ? null : _parseLessonTime(date, start);
+  final time = clock?.toIso8601String().substring(11, 19) ?? start;
   return [
-    _text(exam['examDate']),
+    date?.toIso8601String().substring(0, 10) ?? _text(exam['examDate']),
     code.isNotEmpty
         ? code
         : _firstText([
@@ -142,6 +154,8 @@ List<CourseSession> mapWemustExamsToSessions(
   final seen = <String>{};
   for (final exam in rawExams) {
     if (isWemustCancelled(exam)) continue;
+    final semester = wemustRowTermCode(exam) ?? termCode;
+    if (termCode.isNotEmpty && semester != termCode) continue;
     final times = _sessionTimes(exam, 'exam');
     if (times == null) {
       onMalformedExam?.call();
@@ -151,7 +165,6 @@ List<CourseSession> mapWemustExamsToSessions(
 
     final id = '${CourseSession.wemustExamPrefix}${wemustExamKey(exam)}';
     if (!seen.add(id)) continue;
-    final semester = _firstText([exam['termCode'], termCode]);
     final code = _examField(exam, 'courseCode');
     final section = _examField(exam, 'classCode');
     final course = _matchingCourse(courseSessions, semester, code, section);
@@ -293,24 +306,75 @@ String _firstText(List<Object?> values) {
   Map<String, dynamic> row,
   String prefix,
 ) {
-  final date = _parseLessonDate(_text(row['${prefix}Date']));
+  final date = wemustRowDate(row, exam: prefix == 'exam');
   if (date == null) return null;
-  final startAt = _parseLessonTime(date, _text(row['${prefix}StartTime']));
-  final endAt = _parseLessonTime(date, _text(row['${prefix}EndTime']));
+  final startAt = _parseLessonTime(date, _timeField(row, prefix, 'Start'));
+  final endAt = _parseLessonTime(date, _timeField(row, prefix, 'End'));
   if (startAt == null || endAt == null || !endAt.isAfter(startAt)) return null;
   return (date: date, startAt: startAt, endAt: endAt);
 }
 
-DateTime? _parseLessonDate(String value) {
-  if (!_lessonDateFormat.hasMatch(value)) return null;
-  final date = DateTime.tryParse(value);
-  // DateTime.parse normalizes dates such as February 30 into the next month.
-  return date?.toIso8601String().startsWith('${value}T') == true ? date : null;
+String _timeField(Map<String, dynamic> row, String prefix, String edge) =>
+    _firstText([
+      row['$prefix${edge}Time'],
+      if (prefix == 'exam') row['lesson${edge}Time'],
+      row['${edge.toLowerCase()}Time'],
+    ]);
+
+DateTime? wemustRowDate(Map<String, dynamic> row, {required bool exam}) {
+  final date = _firstText([
+    if (exam) row['examDate'],
+    row['lessonDate'],
+    row['date'],
+  ]);
+  return parseWemustDate(
+    date.isEmpty && exam ? _timeField(row, 'exam', 'Start') : date,
+  );
+}
+
+DateTime? _epoch(String value) {
+  if (!_epochFormat.hasMatch(value)) return null;
+  final digits = value.split('.').first;
+  return DateTime.fromMillisecondsSinceEpoch(
+    int.parse(digits) * (digits.length == 10 ? 1000 : 1),
+  );
+}
+
+/// Date-only fields are calendar dates, including ISO midnight with an
+/// offset. Epoch values represent instants and use the device's local clock.
+DateTime? parseWemustDate(Object? value) {
+  final text = _text(value).replaceAll('/', '-');
+  final stamp = _epoch(text);
+  if (stamp != null) return DateTime(stamp.year, stamp.month, stamp.day);
+  final match = _dateFormat.firstMatch(text);
+  if (match == null || DateTime.tryParse(text) == null) return null;
+  final year = int.parse(match[1]!);
+  final month = int.parse(match[2]!);
+  final day = int.parse(match[3]!);
+  final date = DateTime(year, month, day);
+  // Reject normalized dates such as February 30.
+  return date.month == month && date.day == day ? date : null;
 }
 
 DateTime? _parseLessonTime(DateTime date, String value) {
-  final match = _lessonTimeFormat.firstMatch(value);
-  if (match == null) return null;
+  final match = _clockFormat.firstMatch(value);
+  if (match == null) {
+    final text = value.replaceAll('/', '-');
+    final instant =
+        _epoch(value) ??
+        (text.length > 10 && parseWemustDate(text) != null
+            ? DateTime.tryParse(text)?.toLocal()
+            : null);
+    if (instant == null) return null;
+    return DateTime(
+      date.year,
+      date.month,
+      date.day,
+      instant.hour,
+      instant.minute,
+      instant.second,
+    );
+  }
   return DateTime(
     date.year,
     date.month,

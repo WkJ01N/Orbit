@@ -9,6 +9,61 @@ enum WemustAutoUpdateInterval {
   final Duration? duration;
 }
 
+/// Local diagnostics only. Never persist response bodies, IDs or messages.
+class WemustExamDiagnostics {
+  const WemustExamDiagnostics({
+    required this.start,
+    required this.end,
+    required this.windows,
+    required this.raw,
+    required this.courseRows,
+    required this.mapped,
+    required this.filtered,
+    required this.invalid,
+    required this.detailFailures,
+  });
+
+  final DateTime start, end;
+  final int windows, raw, mapped, filtered, invalid, detailFailures;
+  final int? courseRows;
+
+  String get startDate => start.toIso8601String().split('T').first;
+  String get endDate => end.toIso8601String().split('T').first;
+
+  Map<String, dynamic> toJson() => {
+    'start': startDate,
+    'end': endDate,
+    'windows': windows,
+    'raw': raw,
+    'courseRows': courseRows,
+    'mapped': mapped,
+    'filtered': filtered,
+    'invalid': invalid,
+    'detailFailures': detailFailures,
+  };
+
+  factory WemustExamDiagnostics.fromJson(Map<String, dynamic> json) {
+    final start = _dateTime(json['start']);
+    final end = _dateTime(json['end']);
+    if (start == null || end == null || end.isBefore(start)) {
+      throw const FormatException('Invalid WeMUST exam date range.');
+    }
+    return WemustExamDiagnostics(
+      start: start,
+      end: end,
+      windows: _nonNegativeInt(json['windows']),
+      raw: _nonNegativeInt(json['raw']),
+      courseRows: json['courseRows'] == null
+          ? null
+          : _nonNegativeInt(json['courseRows']),
+      mapped: _nonNegativeInt(json['mapped']),
+      filtered: _nonNegativeInt(json['filtered']),
+      invalid: _nonNegativeInt(json['invalid']),
+      detailFailures: _nonNegativeInt(json['detailFailures']),
+    );
+  }
+}
+
 class WemustSyncSummary {
   const WemustSyncSummary({
     required this.termCode,
@@ -17,9 +72,11 @@ class WemustSyncSummary {
     required this.removed,
     required this.total,
     required this.syncedAt,
+    this.examDiagnostics,
   });
 
   final String termCode;
+  final WemustExamDiagnostics? examDiagnostics;
   final int added;
   final int updated;
   final int removed;
@@ -30,6 +87,7 @@ class WemustSyncSummary {
 
   Map<String, dynamic> toJson() => {
     'termCode': termCode,
+    if (examDiagnostics != null) 'examDiagnostics': examDiagnostics!.toJson(),
     'added': added,
     'updated': updated,
     'removed': removed,
@@ -45,6 +103,10 @@ class WemustSyncSummary {
     }
     return WemustSyncSummary(
       termCode: termCode,
+      examDiagnostics: _summary(
+        json['examDiagnostics'],
+        WemustExamDiagnostics.fromJson,
+      ),
       added: _nonNegativeInt(json['added']),
       updated: _nonNegativeInt(json['updated']),
       removed: _nonNegativeInt(json['removed']),

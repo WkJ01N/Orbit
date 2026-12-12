@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/features/import/wemust_exam_diagnostics.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/navigation_assist_text.dart';
+import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/wemust_launcher.dart';
 
 class WemustDebugPage extends ConsumerStatefulWidget {
@@ -61,8 +64,19 @@ class _WemustDebugPageState extends ConsumerState<WemustDebugPage> {
   @override
   Widget build(BuildContext context) {
     final t = NavigationAssistText.of(context);
-    final diagnostic =
+    final l = AppLocalizations.of(context)!;
+    final summary = ref.watch(
+      wemustSyncProvider.select(
+        (state) => state.valueOrNull?.settings.lastSummary,
+      ),
+    );
+    final exams = wemustExamDiagnosticsText(l, summary);
+    final launch =
         'WeMust: ${_version ?? "—"}\n${WemustLauncher.targetPackage}\n${WemustLauncher.timetableUri}\n${_testedAt?.toIso8601String() ?? "—"}\n${_timetable ? "timetable" : "app"}: ${_status(t)}';
+    final diagnostic = [
+      if (exams != null) '${l.wemustExamDiagnostics}\n$exams',
+      launch,
+    ].join('\n\n');
     return Scaffold(
       appBar: AppBar(
         title: PageModule(

@@ -5,6 +5,7 @@ import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
+import 'package:orbit/features/import/wemust_exam_diagnostics.dart';
 import 'package:orbit/features/session/wemust_attendance_batch.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/wemust_sync.dart';
@@ -462,13 +463,43 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                 ],
               ),
               if (settings.lastSummary case final summary?)
-                Text(
-                  l.wemustSummary(
-                    summary.termCode,
-                    summary.total,
-                    _changes(l, summary),
-                  ),
-                  style: _secondaryStyle(context),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        l.wemustSummary(
+                          summary.termCode,
+                          summary.total,
+                          _changes(l, summary),
+                        ),
+                        style: _secondaryStyle(context),
+                      ),
+                    ),
+                    if (wemustExamDiagnosticsText(l, summary)
+                        case final details?)
+                      IconButton(
+                        tooltip: l.wemustExamDiagnostics,
+                        icon: const Icon(Icons.info_outline),
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            scrollable: true,
+                            title: Text(l.wemustExamDiagnostics),
+                            content: SelectableText(details),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: Text(
+                                  MaterialLocalizations.of(
+                                    context,
+                                  ).closeButtonLabel,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
             ],
           ),

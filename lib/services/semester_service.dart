@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/schedule_import.dart';
+import 'package:orbit/services/term_code.dart';
 
 class SemesterInfo {
   const SemesterInfo({
@@ -40,13 +41,28 @@ class SemesterService {
       for (final plan in plans) plan.id: SemesterInfo.fromPlan(plan),
     };
     for (final info in explicitPlans.values) {
-      _merge(info);
+      // Rebuild legacy inferred ranges that were saved from a calendar
+      // bucket. Configured plans retain the user's exact boundaries.
+      if (info.source == 'inferred' && termCodeRange(info.name) != null) {
+        _codedTerm(info.id, info.name.trim(), null);
+      } else {
+        _merge(info);
+      }
     }
     final references = [
       for (final s in sessions)
-        (name: s.semester, id: s.semesterId, date: s.startAt),
+        if (s.deletedAt == null)
+          (
+            name: s.semester.trim().isEmpty
+                ? wemustSourceTerm(s.sourceFile) ?? ''
+                : s.semester,
+            id: s.semesterId,
+            date: s.startAt,
+          ),
       for (final r in records)
-        if (r['kind'] == 'course' || r['kind'] == 'exam')
+        if ((r['kind'] == 'course' || r['kind'] == 'exam') &&
+            r['withdrawn'] != true &&
+            r['excluded'] != true)
           (
             name: r['semester'] as String? ?? '',
             id: r['semesterId'] as String?,
@@ -58,7 +74,15 @@ class SemesterService {
     for (final named in [true, false]) {
       for (final reference in references) {
         if (reference.name.trim().isNotEmpty == named) {
-          resolve(name: reference.name, id: reference.id, at: reference.date);
+          final term = resolve(
+            name: reference.name,
+            id: reference.id,
+            at: reference.date,
+          );
+          final date = reference.date;
+          if (term != null && date != null && (named || reference.id != null)) {
+            _observe(term.id, date);
+          }
         }
       }
     }
@@ -67,6 +91,16 @@ class SemesterService {
   final _items = <String, SemesterInfo>{};
   final _aliases = <String, String>{};
   final _names = <String, String>{};
+  final _spans = <String, ({DateTime first, DateTime last})>{};
+
+  void _observe(String id, DateTime at) {
+    final date = DateTime(at.year, at.month, at.day);
+    final span = _spans[id];
+    _spans[id] = (
+      first: span == null || date.isBefore(span.first) ? date : span.first,
+      last: span == null || date.isAfter(span.last) ? date : span.last,
+    );
+  }
 
   List<SemesterInfo> get semesters => _items.values.toList()
     ..sort((a, b) {
@@ -75,8 +109,17 @@ class SemesterService {
     });
   static String normalize(String name) =>
       name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-  static String namedId(String name, [DateTime? at]) =>
-      'named|${sha256.convert(utf8.encode("${normalize(name)}${at != null && !RegExp(r'20\d{2}').hasMatch(name) ? '|${calendar(at).id}' : ''}")).toString().substring(0, 24)}';
+  static String namedId(String name, [DateTime? at]) {
+    // A code already fixes the year. Use the same identity for preparatory
+    // meetings and normal teaching, regardless of the import order.
+    final anchor = termCodeRange(name)?.start ?? at;
+    final suffix = anchor != null && !RegExp(r'20\d{2}').hasMatch(name)
+        ? '|${calendar(anchor).id}'
+        : '';
+    final key = utf8.encode('${normalize(name)}$suffix');
+    return 'named|${sha256.convert(key).toString().substring(0, 24)}';
+  }
+
   static SemesterInfo calendar(DateTime at) {
     final spring = at.month >= 2 && at.month < 8;
     final year = at.month == 1 ? at.year - 1 : at.year;
@@ -120,6 +163,11 @@ class SemesterService {
     if (alias.id != primary.id) {
       _items.remove(alias.id);
       _aliases[alias.id] = primary.id;
+      final span = _spans.remove(alias.id);
+      if (span != null) {
+        _observe(primary.id, span.first);
+        _observe(primary.id, span.last);
+      }
     }
     final start = alias.start.isBefore(primary.start)
         ? alias.start
@@ -139,6 +187,13 @@ class SemesterService {
   SemesterInfo? resolve({String name = '', String? id, DateTime? at}) {
     final known = id == null ? null : _items[canonicalId(id)];
     if (known != null &&
+        known.source == 'inferred' &&
+        at != null &&
+        !known.contains(at) &&
+        termCodeRange(known.name) != null) {
+      return _codedTerm(known.id, known.name, at);
+    }
+    if (known != null &&
         (id != known.id ||
             at == null ||
             known.source != 'inferred' ||
@@ -149,12 +204,22 @@ class SemesterService {
     if (normalizedName.isNotEmpty) {
       // A calendar ID inferred without a name can be shared by unrelated
       // courses. Keep an explicit name from replacing that calendar ID.
-      final candidateId = known == null && id != null ? id : namedId(name, at);
+      final candidateId =
+          known == null && id != null && !id.startsWith('calendar|')
+          ? id
+          : namedId(name, at);
       final named = _items[_names[normalizedName]];
-      if (named != null && (at == null || named.contains(at))) {
+      final coded = termCodeRange(normalizedName) != null;
+      // Older IDs can be hashed using January's calendar. Alias them without
+      // moving a configured plan's boundaries.
+      if (named != null &&
+          (at == null ||
+              named.contains(at) ||
+              (coded && named.source != 'inferred'))) {
         if (named.id != candidateId) _aliases[candidateId] = named.id;
         return named;
       }
+      if (coded) return _codedTerm(canonicalId(candidateId), name.trim(), at);
       final base = calendar(at ?? _yearFromName(name) ?? DateTime(1970, 2));
       return _merge(
         SemesterInfo(
@@ -166,6 +231,14 @@ class SemesterService {
       );
     }
     if (at == null) return null;
+    final day = DateTime(at.year, at.month, at.day);
+    final preferred = preferredTermCodes(day);
+
+    int rank(SemesterInfo term) {
+      final index = preferred.indexOf(term.name);
+      return index < 0 ? preferred.length : index;
+    }
+
     final explicit =
         _items.values
             .where(
@@ -175,6 +248,12 @@ class SemesterService {
             )
             .toList()
           ..sort((a, b) {
+            if (a.source == 'manual' && b.source != 'manual') return -1;
+            if (b.source == 'manual' && a.source != 'manual') return 1;
+            final inA = _observed(a, day);
+            if (inA != _observed(b, day)) return inA ? -1 : 1;
+            final natural = rank(a).compareTo(rank(b));
+            if (natural != 0) return natural;
             final priority = _priority(b).compareTo(_priority(a));
             if (priority != 0) return priority;
             final date = b.start.compareTo(a.start);
@@ -183,6 +262,38 @@ class SemesterService {
     if (explicit.isNotEmpty) return explicit.first;
     final base = calendar(at);
     return _items[canonicalId(base.id)] ?? _merge(base);
+  }
+
+  bool _observed(SemesterInfo term, DateTime day) {
+    final span = _spans[term.id];
+    return span != null && !day.isBefore(span.first) && !day.isAfter(span.last);
+  }
+
+  SemesterInfo _codedTerm(String id, String name, DateTime? at) {
+    final range = termCodeRange(name)!;
+    final day = at == null ? null : DateTime(at.year, at.month, at.day);
+    final start = range.start;
+    final end = range.end;
+    // Only actual early meetings can extend the start, by at most two
+    // weeks. A delayed exam can extend the end without adding a full term.
+    return _merge(
+      SemesterInfo(
+        id: id,
+        name: name,
+        start:
+            day != null &&
+                day.isBefore(start) &&
+                !day.isBefore(DateTime(start.year, start.month, start.day - 14))
+            ? day
+            : start,
+        end:
+            day != null &&
+                day.isAfter(end) &&
+                !day.isAfter(DateTime(end.year, end.month, end.day + 28))
+            ? day
+            : end,
+      ),
+    );
   }
 
   static DateTime? _yearFromName(String name) {
@@ -201,6 +312,19 @@ class SemesterService {
   }
 
   SemesterInfo current(DateTime now) => resolve(at: now)!;
+
+  /// Use local meeting spans to decide overlaps (e.g. spring and summer in
+  /// June), but only request a code the server offers to this account.
+  String? currentCode(List<String> availableTerms, DateTime now) {
+    final term = current(now);
+    if (availableTerms.contains(term.name) &&
+        termCodeRange(term.name) != null &&
+        _observed(term, DateTime(now.year, now.month, now.day))) {
+      return term.name;
+    }
+    return pickCurrentTermCode(availableTerms, now);
+  }
+
   String? recordSemester(Map<String, dynamic> r) => resolve(
     name: r['semester'] as String? ?? '',
     id: r['semesterId'] as String?,

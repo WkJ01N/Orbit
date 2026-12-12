@@ -8,6 +8,8 @@ import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/services/cloud_sync_queue.dart';
 import 'package:orbit/services/must_cas_client.dart' show SchoolSyncRequest;
 import 'package:orbit/services/secure_key_value_store.dart';
+import 'package:orbit/services/semester_service.dart';
+import 'package:orbit/services/term_code.dart' show termCodeRange;
 import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/wemust_lesson_mapper.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
@@ -47,7 +49,9 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
   required DateTime syncedAt,
   String? owner,
   Set<String> replaceIds = const {},
+  bool coursesComplete = true,
   bool examsComplete = true,
+  WemustExamDiagnostics? examDiagnostics,
 }) {
   final termSource = wemustSourceForTerm(termCode);
   final source = owner == null ? termSource : '$termSource:$owner';
@@ -62,7 +66,9 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
   };
   final fetchedById = <String, CourseSession>{
     for (final session in fetched)
-      if (session.sourceFile == termSource)
+      if (session.sourceFile == termSource &&
+          (session.semester.trim().isEmpty ||
+              session.semester.trim() == termCode))
         session.id: owner == null
             ? session
             : session.copyWith(sourceFile: source),
@@ -101,7 +107,11 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
         (addedByMeeting[_meetingKey(incoming)] ??= []).add(incoming);
       }
     } else {
-      final merged = _mergeLesson(old, incoming);
+      final merged = _mergeLesson(
+        old,
+        incoming,
+        coursesComplete: coursesComplete,
+      );
       if (!_hasLessonChanges(old, merged)) continue;
       updated++;
       upsert[incoming.id] = merged;
@@ -122,7 +132,7 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
   for (final old in existing) {
     if (old.sourceFile != source && !replacements.contains(old.id)) continue;
     if (fetchedById.containsKey(old.id)) continue;
-    if (old.isExam && !examsComplete) continue;
+    if (old.isExam ? !examsComplete : !coursesComplete) continue;
     deleteIds.add(old.id);
     if (old.isExam || old.sourceFile != source) continue;
     (removedByMeeting[_meetingKey(old)] ??= []).add(old);
@@ -141,6 +151,7 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
   return WemustIncrementalSyncPlan(
     summary: WemustSyncSummary(
       termCode: termCode,
+      examDiagnostics: examDiagnostics,
       added: added,
       updated: updated,
       removed: deleteIds.length,
@@ -155,7 +166,11 @@ WemustIncrementalSyncPlan planWemustIncrementalSync({
 
 // Keep local metadata on a unique move as on an in-place edit. copyWith
 // clears the old period index when the meeting moves to a different time.
-CourseSession _mergeLesson(CourseSession old, CourseSession incoming) {
+CourseSession _mergeLesson(
+  CourseSession old,
+  CourseSession incoming, {
+  bool coursesComplete = true,
+}) {
   final note = incoming.isExam
       ? mergeWemustExamNote(old.note, incoming.note)
       : old.note;
@@ -176,7 +191,8 @@ CourseSession _mergeLesson(CourseSession old, CourseSession incoming) {
     sourceFile: incoming.sourceFile,
     autoArchivePaused: old.autoArchivePaused,
     linkedCourseKey: incoming.isExam ? incoming.linkedCourseKey : null,
-    clearLinkedCourseKey: incoming.isExam && incoming.linkedCourseKey == null,
+    clearLinkedCourseKey:
+        coursesComplete && incoming.isExam && incoming.linkedCourseKey == null,
     note: note,
     clearNote: note == null,
   );
@@ -235,6 +251,7 @@ class WemustSignInResult {
 typedef _Download = ({
   String termCode,
   List<String> terms,
+  ({DateTime start, DateTime end}) range,
   WemustTermFetchResult timetable,
 });
 
@@ -376,8 +393,13 @@ class WemustScheduleSyncService {
     request?.checkActive();
     final terms = await _client.fetchTerms(token);
     request?.checkActive();
-    final termCode = selectedTerm ?? pickCurrentTermCode(terms, _now());
-    if (termCode == null) {
+    var termCode = selectedTerm?.trim();
+    if (termCode == null || termCode.isEmpty) {
+      final sessions = await _repository.getAllSessions();
+      request?.checkActive();
+      termCode = SemesterService(sessions: sessions).currentCode(terms, _now());
+    }
+    if (termCode == null || termCodeRange(termCode) == null) {
       throw const WemustClientException(
         WemustAuthErrorCode.unexpectedResponse,
         '未取得 WeMUST 学期。',
@@ -390,9 +412,15 @@ class WemustScheduleSyncService {
       termCode: termCode,
       start: range.start,
       end: range.end,
+      includeCourseExams: true,
     );
     request?.checkActive();
-    return (termCode: termCode, terms: terms, timetable: timetable);
+    return (
+      termCode: termCode,
+      terms: terms,
+      range: range,
+      timetable: timetable,
+    );
   }
 
   Future<WemustScheduleSyncResult> _apply(
@@ -430,15 +458,24 @@ class WemustScheduleSyncService {
     }
     // The date endpoint can overlap neighboring terms. Filter before mapping
     // so an adjacent term cannot win the mapper's session ID deduplication.
-    bool sameTerm(Map<String, dynamic> row) {
-      final termCode = row['termCode']?.toString().trim();
-      return termCode == null ||
-          termCode.isEmpty ||
-          termCode == fetched.termCode;
+    final natural = termCodeRange(fetched.termCode)!;
+    bool sameTerm(Map<String, dynamic> row, {bool exam = false}) {
+      final code = wemustRowTermCode(row);
+      if (code != null) return code == fetched.termCode;
+      // Untagged date-window rows cannot claim a neighboring term's buffer.
+      // A missing/invalid date is handled by the mapper's failure policy.
+      final date = wemustRowDate(row, exam: exam);
+      if (date == null) return true;
+      if (date.isBefore(natural.start) || date.isAfter(natural.end)) {
+        return false;
+      }
+      return pickCurrentTermCode([...fetched.terms, fetched.termCode], date) ==
+          fetched.termCode;
     }
 
+    final lessons = timetable.lessons.where(sameTerm).toList();
     final courses = mapWemustLessonsToSessions(
-      timetable.lessons.where(sameTerm).toList(),
+      lessons,
       termCode: fetched.termCode,
       preferEnglish: preferEnglish,
       onMalformedLesson: () => throw const WemustClientException(
@@ -448,13 +485,31 @@ class WemustScheduleSyncService {
     );
     // A partial list row may be unusable when optional details fail. Still
     // import valid rows, but don't interpret missing exams as withdrawals.
-    var examsComplete = true;
+    final matching = timetable.exams
+        .where((row) => sameTerm(row, exam: true))
+        .toList();
+    var invalid = 0;
     final exams = mapWemustExamsToSessions(
-      timetable.exams.where(sameTerm).toList(),
+      matching,
       termCode: fetched.termCode,
       preferEnglish: preferEnglish,
       courseSessions: courses,
-      onMalformedExam: () => examsComplete = false,
+      onMalformedExam: () => invalid++,
+    );
+    // Archives can omit either list entirely. A supplemental exam is not
+    // evidence that the student's previously saved classes were removed.
+    final coursesComplete = lessons.isNotEmpty || exams.isEmpty;
+    final examsComplete = invalid == 0 && matching.isNotEmpty;
+    final diagnostics = WemustExamDiagnostics(
+      start: fetched.range.start,
+      end: fetched.range.end,
+      windows: timetable.windowCount,
+      raw: timetable.rawExamCount ?? timetable.exams.length,
+      courseRows: timetable.courseExamCount,
+      mapped: exams.length,
+      filtered: timetable.exams.length - matching.length,
+      invalid: invalid,
+      detailFailures: timetable.detailFailures,
     );
     final sessions = [...courses, ...exams];
     final source = wemustSourceForTerm(fetched.termCode);
@@ -490,9 +545,9 @@ class WemustScheduleSyncService {
         final affected = {
           if (!hasOwned)
             for (final row in term)
-              if (examsComplete ||
-                  !row.isExam ||
-                  exams.any((e) => e.id == row.id))
+              if (row.isExam
+                  ? examsComplete || exams.any((e) => e.id == row.id)
+                  : coursesComplete)
                 row.id: row.sourceFile,
         };
         final approved = mapEquals(reviewed, affected);
@@ -502,6 +557,8 @@ class WemustScheduleSyncService {
           existing: existing,
           syncedAt: _now(),
           owner: id,
+          examDiagnostics: diagnostics,
+          coursesComplete: coursesComplete,
           examsComplete: examsComplete,
           replaceIds: approved && choice == WemustRemovalChoice.keep
               ? const {}

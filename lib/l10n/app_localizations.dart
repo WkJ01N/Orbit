@@ -1519,14 +1519,20 @@ abstract class AppLocalizations {
   /// No description provided for @attendanceCheckWeek.
   ///
   /// In en, this message translates to:
-  /// **'Check past classes this week'**
+  /// **'Check finished classes this week'**
   String get attendanceCheckWeek;
 
   /// No description provided for @attendanceCheckTerm.
   ///
   /// In en, this message translates to:
-  /// **'Check past classes this term'**
+  /// **'Check finished classes this term'**
   String get attendanceCheckTerm;
+
+  /// No description provided for @attendanceCheckAllTerms.
+  ///
+  /// In en, this message translates to:
+  /// **'Check finished classes across all terms'**
+  String get attendanceCheckAllTerms;
 
   /// No description provided for @attendanceChecking.
   ///
@@ -1561,8 +1567,44 @@ abstract class AppLocalizations {
   /// No description provided for @attendanceCheckEmpty.
   ///
   /// In en, this message translates to:
-  /// **'No classes have started in this period.'**
+  /// **'No classes have ended in this period.'**
   String get attendanceCheckEmpty;
+
+  /// No description provided for @attendanceCheckTermEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No classes have ended this term.'**
+  String get attendanceCheckTermEmpty;
+
+  /// No description provided for @wemustExamDiagnostics.
+  ///
+  /// In en, this message translates to:
+  /// **'Exam sync details'**
+  String get wemustExamDiagnostics;
+
+  /// No description provided for @wemustExamRange.
+  ///
+  /// In en, this message translates to:
+  /// **'Term {term}, {windows, plural, one{1 window} other{{windows} windows}}\n{start} – {end}'**
+  String wemustExamRange(String term, int windows, String start, String end);
+
+  /// No description provided for @wemustExamSources.
+  ///
+  /// In en, this message translates to:
+  /// **'Exam rows before deduplication\nTimetable {raw}\nCourse list {courses}'**
+  String wemustExamSources(int raw, String courses);
+
+  /// No description provided for @wemustExamResults.
+  ///
+  /// In en, this message translates to:
+  /// **'Mapped {mapped}\nOther terms {filtered}\nInvalid date or time {invalid}\nDetail failures {failed}'**
+  String wemustExamResults(int mapped, int filtered, int invalid, int failed);
+
+  /// No description provided for @wemustExamSourceUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable'**
+  String get wemustExamSourceUnavailable;
 
   /// No description provided for @attendanceCacheClear.
   ///

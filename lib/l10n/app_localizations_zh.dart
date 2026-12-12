@@ -748,7 +748,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get attendanceCheckWeek => '检查本周已结束课程';
 
   @override
-  String get attendanceCheckTerm => '检查本学期已结束课程';
+  String get attendanceCheckTerm => '检查当前学期已结束课程';
+
+  @override
+  String get attendanceCheckAllTerms => '检查全部学期已结束课程';
 
   @override
   String attendanceChecking(int processed, int total) {
@@ -776,7 +779,31 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get attendanceCheckEmpty => '所选范围内没有已开始的课程';
+  String get attendanceCheckEmpty => '所选范围内没有已结束的课程';
+
+  @override
+  String get attendanceCheckTermEmpty => '当前学期没有已结束的课程';
+
+  @override
+  String get wemustExamDiagnostics => '考试同步详情';
+
+  @override
+  String wemustExamRange(String term, int windows, String start, String end) {
+    return '$term 学期，$windows 个查询窗口\n$start 至 $end';
+  }
+
+  @override
+  String wemustExamSources(int raw, String courses) {
+    return '原始考试记录（去重前）\n课表 $raw\n课程列表 $courses';
+  }
+
+  @override
+  String wemustExamResults(int mapped, int filtered, int invalid, int failed) {
+    return '映射成功 $mapped\n其他学期 $filtered\n日期或时间无效 $invalid\n详情补全失败 $failed';
+  }
+
+  @override
+  String get wemustExamSourceUnavailable => '不可用';
 
   @override
   String get attendanceCacheClear => '清除考勤缓存';
@@ -3934,7 +3961,10 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get attendanceCheckWeek => '检查本周已结束课程';
 
   @override
-  String get attendanceCheckTerm => '检查本学期已结束课程';
+  String get attendanceCheckTerm => '检查当前学期已结束课程';
+
+  @override
+  String get attendanceCheckAllTerms => '检查全部学期已结束课程';
 
   @override
   String attendanceChecking(int processed, int total) {
@@ -3962,7 +3992,31 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
-  String get attendanceCheckEmpty => '所选范围内没有已开始的课程';
+  String get attendanceCheckEmpty => '所选范围内没有已结束的课程';
+
+  @override
+  String get attendanceCheckTermEmpty => '当前学期没有已结束的课程';
+
+  @override
+  String get wemustExamDiagnostics => '考试同步详情';
+
+  @override
+  String wemustExamRange(String term, int windows, String start, String end) {
+    return '$term 学期，$windows 个查询窗口\n$start 至 $end';
+  }
+
+  @override
+  String wemustExamSources(int raw, String courses) {
+    return '原始考试记录（去重前）\n课表 $raw\n课程列表 $courses';
+  }
+
+  @override
+  String wemustExamResults(int mapped, int filtered, int invalid, int failed) {
+    return '映射成功 $mapped\n其他学期 $filtered\n日期或时间无效 $invalid\n详情补全失败 $failed';
+  }
+
+  @override
+  String get wemustExamSourceUnavailable => '不可用';
 
   @override
   String get attendanceCacheClear => '清除考勤缓存';
@@ -7121,7 +7175,10 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get attendanceCheckWeek => '檢查本週已結束課程';
 
   @override
-  String get attendanceCheckTerm => '檢查本學期已結束課程';
+  String get attendanceCheckTerm => '檢查目前學期已結束課程';
+
+  @override
+  String get attendanceCheckAllTerms => '檢查全部學期已結束課程';
 
   @override
   String attendanceChecking(int processed, int total) {
@@ -7149,7 +7206,31 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   }
 
   @override
-  String get attendanceCheckEmpty => '所選範圍內沒有已開始的課程';
+  String get attendanceCheckEmpty => '所選範圍內沒有已結束的課程';
+
+  @override
+  String get attendanceCheckTermEmpty => '目前學期沒有已結束的課程';
+
+  @override
+  String get wemustExamDiagnostics => '考試同步詳情';
+
+  @override
+  String wemustExamRange(String term, int windows, String start, String end) {
+    return '$term 學期，$windows 個查詢視窗\n$start 至 $end';
+  }
+
+  @override
+  String wemustExamSources(int raw, String courses) {
+    return '原始考試記錄（去重前）\n課表 $raw\n課程列表 $courses';
+  }
+
+  @override
+  String wemustExamResults(int mapped, int filtered, int invalid, int failed) {
+    return '映射成功 $mapped\n其他學期 $filtered\n日期或時間無效 $invalid\n詳情補全失敗 $failed';
+  }
+
+  @override
+  String get wemustExamSourceUnavailable => '無法取得';
 
   @override
   String get attendanceCacheClear => '清除考勤快取';

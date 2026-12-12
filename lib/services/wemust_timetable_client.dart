@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/wemust_attendance.dart';
 import 'must_cas_client.dart';
+import 'term_code.dart';
 import 'wemust_lesson_mapper.dart';
 import 'wemust_signature.dart';
 
@@ -15,17 +16,28 @@ export 'must_cas_client.dart'
         WemustHttpRequest,
         WemustHttpResponse,
         WemustHttpTransport;
+export 'term_code.dart' show pickCurrentTermCode;
 
 class WemustTermFetchResult {
   const WemustTermFetchResult({
     required this.lessons,
     this.exams = const [],
+    this.windowCount = 0,
+    this.rawExamCount,
+    this.courseExamCount,
+    this.detailFailures = 0,
     this.studentName,
     this.studentNumber,
   });
 
   final List<Map<String, dynamic>> lessons;
   final List<Map<String, dynamic>> exams;
+  final int windowCount;
+  final int? rawExamCount;
+
+  /// Null means the optional term-wide course list was unavailable.
+  final int? courseExamCount;
+  final int detailFailures;
   final String? studentName;
   final String? studentNumber;
 }
@@ -134,43 +146,64 @@ class WemustTimetableClient {
     String token,
     String termCode,
   ) async {
+    final term = termCodeRange(termCode);
+    ({DateTime start, DateTime end})? weeks;
+    ({DateTime start, DateTime end})? dates;
     try {
-      final weeks = await _api(
-        token,
-        '/common/weeks/term-code/${Uri.encodeComponent(termCode)}',
+      weeks = _dateRange(
+        await _api(
+          token,
+          '/common/weeks/term-code/${Uri.encodeComponent(termCode)}',
+        ),
+        term,
       );
-      final range = _dateRange(weeks);
-      if (range != null) return range;
     } on WemustClientException catch (error) {
       if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
       // Some terms only have dates available on the term-date endpoint.
     }
-    try {
-      final dates = await _api(
-        token,
-        '/common/term-code/date',
-        payload: {'termCode': termCode},
-      );
-      final range = _dateRange(dates);
-      if (range != null) return range;
-    } on WemustClientException catch (error) {
-      if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
-      // The term code provides a date range when both endpoints fail.
+    // The app posts an array and reads clStartDate/clEndDate. Keep the
+    // legacy object form for deployments that reject the array.
+    for (final payload in <Object>[
+      [termCode],
+      {'termCode': termCode},
+    ]) {
+      try {
+        dates = _dateRange(
+          await _api(token, '/common/term-code/date', payload: payload),
+          term,
+        );
+        if (dates != null) break;
+      } on WemustClientException catch (error) {
+        if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
+        if (error.code == WemustAuthErrorCode.networkError) break;
+      }
     }
-
-    final term = _parseTerm(termCode);
-    if (term == null) {
+    if (weeks == null && dates == null && term == null) {
       throw const WemustClientException(
         WemustAuthErrorCode.unexpectedResponse,
         '无法确定 WeMUST 学期日期。',
       );
     }
-    final (:year, :month) = term;
-    return switch (month) {
-      >= 8 => (start: DateTime(year, 8, 20), end: DateTime(year + 1, 1, 31)),
-      <= 4 => (start: DateTime(year, 1, 15), end: DateTime(year, 6, 30)),
-      _ => (start: DateTime(year, 5, 20), end: DateTime(year, 8, 31)),
-    };
+    final starts = [weeks?.start, dates?.start].nonNulls.toList()..sort();
+    final start =
+        starts.firstOrNull ??
+        switch (term!.start) {
+          DateTime(:final year, month: >= 8) => DateTime(year, 8, 20),
+          DateTime(:final year, month: <= 4) => DateTime(year, 1, 15),
+          DateTime(:final year) => DateTime(year, 5, 20),
+        };
+    // Teaching weeks often stop before finals. Keep the official end and
+    // cover another four weeks after teaching, including makeup exams.
+    final teachingEnd = weeks?.end ?? dates?.end;
+    final ends = [
+      term?.end,
+      dates?.end,
+      if (teachingEnd != null) _daysAfter(teachingEnd, 28),
+    ].nonNulls.toList()..sort();
+    final limit = term == null
+        ? _daysAfter(start, 366)
+        : _daysAfter(term.end, 56);
+    return (start: start, end: ends.last.isAfter(limit) ? limit : ends.last);
   }
 
   Future<WemustTermFetchResult> fetchTermLessons({
@@ -178,6 +211,7 @@ class WemustTimetableClient {
     required String termCode,
     DateTime? start,
     DateTime? end,
+    bool includeCourseExams = false,
   }) async {
     if (start == null || end == null) {
       final range = await resolveTermDateRange(token, termCode);
@@ -193,16 +227,32 @@ class WemustTimetableClient {
 
     final lessons = <Map<String, dynamic>>[];
     final seen = <Object>{};
-    final examsByKey = <(String?, String), Map<String, dynamic>>{};
+    var windowCount = 0;
+    var rawExamCount = 0;
+    int? courseExamCount;
+    var detailFailures = 0;
+    final examsByKey = <(String, String), Map<String, dynamic>>{};
     void collectExam(Map<String, dynamic> exam) {
-      final key = (_nonemptyText(exam['termCode']), wemustExamKey(exam));
+      final key = (wemustRowTermCode(exam) ?? termCode, wemustExamKey(exam));
+      final previous = examsByKey[key];
       // A cancellation in a later window supersedes an earlier active row.
-      if (!examsByKey.containsKey(key) || isWemustCancelled(exam)) {
+      if (previous == null || isWemustCancelled(exam)) {
         examsByKey[key] = exam;
+      } else if (!isWemustCancelled(previous)) {
+        // A term-scoped course may supply a missing date, code or section.
+        examsByKey[key] = {
+          ...previous,
+          for (final MapEntry(:key, :value) in exam.entries)
+            if (key != 'examId' &&
+                key != 'id' &&
+                (previous[key] == null || previous[key] == ''))
+              key: value,
+        };
       }
     }
 
     while (!windowStart.isAfter(lastDay)) {
+      windowCount++;
       final limit = windowStart.add(const Duration(days: 41));
       final windowEnd = limit.isBefore(lastDay) ? limit : lastDay;
       final model = await _api(
@@ -213,7 +263,13 @@ class WemustTimetableClient {
           'endDate': _dateString(windowEnd),
         },
       );
-      for (final lesson in _lessons(model, onExam: collectExam)) {
+      for (final lesson in _lessons(
+        model,
+        onExam: (exam) {
+          rawExamCount++;
+          collectExam(exam);
+        },
+      )) {
         final id = _nonemptyText(lesson['id']);
         final code = _nonemptyText(lesson['courseCode']);
         // Without a code the mapper derives identity from localized fields.
@@ -232,11 +288,26 @@ class WemustTimetableClient {
             );
         // Windows overlap neighboring terms. A row from a different term
         // must not shadow the selected term before the service filters it.
-        if (seen.add((_nonemptyText(lesson['termCode']), key))) {
+        if (seen.add((wemustRowTermCode(lesson), key))) {
           lessons.add(lesson);
         }
       }
       windowStart = windowEnd.add(const Duration(days: 1));
+    }
+    if (includeCourseExams) {
+      try {
+        final model = await _api(
+          token,
+          '/lessons/student-courses',
+          query: {'termCode': termCode},
+        );
+        final rows = _courseExams(model, termCode).toList();
+        courseExamCount = rows.length;
+        rows.forEach(collectExam);
+      } on WemustClientException catch (error) {
+        if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
+        // The per-course list is supplemental. Keep usable timetable rows.
+      }
     }
     // Enrich only once per exam, keeping the original order. Await the
     // entire batch before retrying an expired token or starting more work.
@@ -246,10 +317,11 @@ class WemustTimetableClient {
     for (var i = 0; i < exams.length; i += concurrency) {
       enriched.addAll(
         await Future.wait(
-          exams
-              .skip(i)
-              .take(concurrency)
-              .map((exam) => _enrichExam(token, exam)),
+          exams.skip(i).take(concurrency).map((exam) {
+            final code = wemustRowTermCode(exam);
+            if (code != null && code != termCode) return Future.value(exam);
+            return _enrichExam(token, exam, () => detailFailures++);
+          }),
         ),
       );
     }
@@ -259,6 +331,10 @@ class WemustTimetableClient {
     return WemustTermFetchResult(
       lessons: List.unmodifiable(lessons),
       exams: List.unmodifiable(enriched),
+      windowCount: windowCount,
+      rawExamCount: rawExamCount,
+      courseExamCount: courseExamCount,
+      detailFailures: detailFailures,
       studentName: firstValue('currUsername'),
       studentNumber: firstValue('currUserno'),
     );
@@ -273,7 +349,10 @@ class WemustTimetableClient {
       '/lessons/exams',
       query: {'examId': '$examId'},
     );
-    if (model is Map<String, dynamic>) return model;
+    if (model is Map<String, dynamic> && model.isNotEmpty) {
+      final exam = model['exam'];
+      return exam is Map<String, dynamic> ? {...model, ...exam} : model;
+    }
     throw const WemustClientException(
       WemustAuthErrorCode.unexpectedResponse,
       'WeMUST 考试详情格式无效。',
@@ -283,6 +362,7 @@ class WemustTimetableClient {
   Future<Map<String, dynamic>> _enrichExam(
     String token,
     Map<String, dynamic> exam,
+    void Function() onFailure,
   ) async {
     final id = wemustExamId(exam);
     if (id == null || isWemustCancelled(exam)) return exam;
@@ -291,14 +371,19 @@ class WemustTimetableClient {
       details = await fetchExamDetails(token, id);
     } on WemustClientException catch (error) {
       if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
+      onFailure();
       return exam;
     } on Exception {
       // Transports can also fail before a response reaches the API parser.
+      onFailure();
       return exam;
     }
-    final term = _nonemptyText(exam['termCode']);
-    final detailTerm = _nonemptyText(details['termCode']);
-    if (term != null && detailTerm != null && term != detailTerm) return exam;
+    final term = wemustRowTermCode(exam);
+    final detailTerm = wemustRowTermCode(details);
+    if (term != null && detailTerm != null && term != detailTerm) {
+      onFailure();
+      return exam;
+    }
     final student = _nonemptyText(exam['currUserno']);
     final detailStudent = _nonemptyText(details['currUserno']);
     if (student != null && detailStudent != null && student != detailStudent) {
@@ -324,6 +409,7 @@ class WemustTimetableClient {
           ? {...original, ...value}
           : value;
     }
+    if (term == null && detailTerm != null) merged['termCode'] = detailTerm;
     return merged;
   }
 
@@ -438,7 +524,7 @@ class WemustTimetableClient {
     String token,
     String path, {
     Map<String, String> query = const {},
-    Map<String, String>? payload,
+    Object? payload,
   }) async {
     final uri = Uri.parse(
       '$coesApiBase$path',
@@ -590,16 +676,6 @@ const _expiredToken = WemustClientException(
   'WeMUST 课表访问令牌已失效。',
 );
 
-final _termPattern = RegExp(r'^\d{4}$');
-
-({int year, int month})? _parseTerm(String code) {
-  if (!_termPattern.hasMatch(code)) return null;
-  final month = int.parse(code.substring(2));
-  return month >= 1 && month <= 12
-      ? (year: 2000 + int.parse(code.substring(0, 2)), month: month)
-      : null;
-}
-
 List<String> _termCodes(Object? data) {
   final codes = <String>{};
   void collect(Object? value) {
@@ -619,7 +695,7 @@ List<String> _termCodes(Object? data) {
       }
     } else {
       final code = _nonemptyText(value);
-      if (code != null && _parseTerm(code) != null) codes.add(code);
+      if (code != null && termCodeRange(code) != null) codes.add(code);
     }
   }
 
@@ -627,48 +703,13 @@ List<String> _termCodes(Object? data) {
   return codes.toList();
 }
 
-String? pickCurrentTermCode(List<String> terms, DateTime now) {
-  final codes = _termCodes(terms);
-  String codeFor(int year, String month) =>
-      '${(year % 100).toString().padLeft(2, '0')}$month';
-  final preferred = switch (now.month) {
-    1 => [codeFor(now.year - 1, '09')],
-    <= 6 => [codeFor(now.year, '02')],
-    <= 8 => [codeFor(now.year, '06'), codeFor(now.year, '09')],
-    _ => [codeFor(now.year, '09')],
-  };
-  for (final code in preferred) {
-    if (codes.contains(code)) return code;
-  }
+DateTime _daysAfter(DateTime date, int days) =>
+    DateTime(date.year, date.month, date.day + days);
 
-  int monthIndex(({int year, int month}) term) => term.year * 12 + term.month;
-  final current = now.year * 12 + now.month;
-  codes.sort((a, b) {
-    final first = monthIndex(_parseTerm(a)!);
-    final second = monthIndex(_parseTerm(b)!);
-    final distance = (first - current).abs().compareTo(
-      (second - current).abs(),
-    );
-    return distance == 0 ? first.compareTo(second) : distance;
-  });
-  return codes.firstOrNull;
-}
-
-final _datePattern = RegExp(r'^(\d{4})-(\d{2})-(\d{2})(?:[Tt ].+)?$');
-
-DateTime? _parseDate(Object? value) {
-  if (value is! String) return null;
-  final text = value.trim();
-  final match = _datePattern.firstMatch(text);
-  if (match == null || DateTime.tryParse(text) == null) return null;
-  final year = int.parse(match[1]!);
-  final month = int.parse(match[2]!);
-  final day = int.parse(match[3]!);
-  final date = DateTime(year, month, day);
-  return date.month == month && date.day == day ? date : null;
-}
-
-({DateTime start, DateTime end})? _dateRange(Object? data) {
+({DateTime start, DateTime end})? _dateRange(
+  Object? data,
+  ({DateTime start, DateTime end})? term,
+) {
   DateTime? start;
   DateTime? end;
   var dates = 0;
@@ -676,11 +717,21 @@ DateTime? _parseDate(Object? value) {
     if (value is List) {
       value.forEach(collect);
     } else if (value is Map) {
+      if (value.containsKey('clStartDate') && value.containsKey('clEndDate')) {
+        collect(value['clStartDate']);
+        collect(value['clEndDate']);
+        return;
+      }
       value.keys.forEach(collect);
       value.values.forEach(collect);
     } else {
-      final date = _parseDate(value);
+      final date = parseWemustDate(value);
       if (date == null) return;
+      if (term != null &&
+          (date.isBefore(_daysAfter(term.start, -42)) ||
+              date.isAfter(_daysAfter(term.end, 56)))) {
+        return;
+      }
       dates++;
       if (start == null || date.isBefore(start!)) start = date;
       if (end == null || date.isAfter(end!)) end = date;
@@ -698,6 +749,37 @@ String _dateString(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-'
     '${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
+// The "all courses" view reads model[].exam for a specific term. Its
+// parent has code/name/classCode, while details use course/classdata.
+Iterable<Map<String, dynamic>> _courseExams(
+  Object? model,
+  String termCode,
+) sync* {
+  if (model is! List) throw _invalidLessonWindow;
+  for (final course in model) {
+    if (course is! Map<String, dynamic>) throw _invalidLessonWindow;
+    final rows = course['exam'];
+    if (rows == null) continue;
+    if (rows is! List) throw _invalidLessonWindow;
+    for (final exam in rows) {
+      if (exam is! Map<String, dynamic>) throw _invalidLessonWindow;
+      yield {
+        ...exam,
+        'termCode':
+            wemustRowTermCode(exam) ?? wemustRowTermCode(course) ?? termCode,
+        'course': {
+          'courseCode': course['code'] ?? course['courseCode'],
+          'courseName': course['name'] ?? course['courseName'],
+          'courseEnName': course['courseEnName'],
+          if (exam['course'] case final Map<String, dynamic> nested) ...nested,
+        },
+        if (exam['classCode'] == null && exam['classdata'] == null)
+          'classCode': course['classCode'],
+      };
+    }
+  }
+}
+
 Iterable<Map<String, dynamic>> _lessons(
   Object? value, {
   void Function(Map<String, dynamic>)? onExam,
@@ -708,6 +790,10 @@ Iterable<Map<String, dynamic>> _lessons(
     }
   } else if (value is Map<String, dynamic>) {
     if (value.isEmpty) return;
+    if (value.containsKey('examDate') || value.containsKey('examStartTime')) {
+      onExam?.call(value);
+      return;
+    }
     const wrappers = {'lesson', 'list', 'records', 'items', 'data'};
     var hasChildren = false;
     for (final entry in value.entries) {
@@ -723,7 +809,8 @@ Iterable<Map<String, dynamic>> _lessons(
         continue;
       }
       if ((entry.value is List || entry.value is Map) &&
-          (wrappers.contains(entry.key) || _parseDate(entry.key) != null)) {
+          (wrappers.contains(entry.key) ||
+              parseWemustDate(entry.key) != null)) {
         hasChildren = true;
         yield* _lessons(entry.value, onExam: onExam);
       }

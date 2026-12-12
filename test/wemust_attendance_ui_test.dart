@@ -309,6 +309,120 @@ void main() {
       body: SingleChildScrollView(child: WemustImportCard()),
     );
 
+    final previous = _course.copyWith(
+      id: 'previous',
+      semester: '2602',
+      date: DateTime(2026, 5, 4),
+      startAt: DateTime(2026, 5, 4, 8, 30),
+      endAt: DateTime(2026, 5, 4, 10),
+    );
+
+    testWidgets(
+      'automatic scope checks only this term until all terms is selected',
+      (tester) async {
+        final f = _Fixture();
+        f.client
+          ..now = DateTime(2026, 12, 12)
+          ..active = false
+          ..extra = previous
+          ..history([_signed]);
+        await f.show(
+          tester,
+          importPage,
+          sessions: [
+            previous,
+            _course,
+            nextWeek.copyWith(
+              semester: '2702',
+              startAt: DateTime(2027, 1, 26),
+              date: DateTime(2027, 1, 26),
+              endAt: DateTime(2027, 1, 26, 12),
+            ),
+          ],
+          size: const Size(550, 1050),
+        );
+        await _tap(tester, history);
+        expect(_in(find.byType(SimpleDialog), '2609'), findsOneWidget);
+        await _tap(tester, find.text('检查当前学期已结束课程'));
+        expect(f.state.batchProgress!.total, 1);
+        expect(f.cache.rows.keys, ['math']);
+        expect(f.client.historyReads, 1);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await _tap(tester, history);
+        await _tap(tester, find.text('检查全部学期已结束课程'));
+        expect(
+          f.state.batchProgress!.scope,
+          WemustAttendanceBatchScope.allTerms,
+        );
+        expect(f.state.batchProgress!.total, 2);
+        expect(f.cache.rows.keys, unorderedEquals(['math', 'previous']));
+        expect(f.client.historyReads, 3);
+      },
+    );
+
+    testWidgets(
+      'explicit term wins over settings, including renamed and source-only courses',
+      (tester) async {
+        await SettingsService().saveWemustSyncSettings(
+          const WemustSyncSettings(selectedTerm: '2609'),
+        );
+        final f = _Fixture();
+        final historical = previous.copyWith(
+          semester: '',
+          sourceFile: 'wemust:2602:owner',
+        );
+        f.client
+          ..now = DateTime(2026, 12, 12)
+          ..active = false
+          ..extra = historical;
+        await f.show(
+          tester,
+          importPage,
+          sessions: [
+            _course.copyWith(
+              semester: 'Autumn',
+              sourceFile: 'wemust:2609:owner',
+            ),
+            historical,
+          ],
+        );
+        final run = f.monitor.runBatchCheck(
+          scope: WemustAttendanceBatchScope.term,
+          termCode: ' 2602 ',
+        );
+        await tester.pumpAndSettle();
+        expect((await run)!.total, 1);
+        expect(f.cache.rows.keys, ['previous']);
+        final selected = f.monitor.runBatchCheck(
+          scope: WemustAttendanceBatchScope.term,
+          termCode: ' ',
+        );
+        await tester.pumpAndSettle();
+        expect((await selected)!.total, 1);
+        expect(f.cache.rows.keys, unorderedEquals(['previous', 'math']));
+      },
+    );
+
+    testWidgets('stale available terms cannot authorize a history scan', (
+      tester,
+    ) async {
+      await SettingsService().saveWemustSyncSettings(
+        const WemustSyncSettings(availableTerms: ['2509', '2602']),
+      );
+      final f = _Fixture();
+      f.client
+        ..now = DateTime(2026, 12, 12)
+        ..active = false;
+      await f.show(tester, const GridPage(), sessions: [previous]);
+      await _tap(tester, menu);
+      await _tap(tester, find.text('检查考勤'));
+      await _tap(tester, find.text('检查当前学期已结束课程'));
+      expect(find.text('当前学期没有已结束的课程'), findsOneWidget);
+      expect(f.client.mappingReads, 0);
+      expect(f.client.historyReads, 0);
+    });
+
     testWidgets(
       'background and strong options expand, persist and update the Android monitor',
       (tester) async {
@@ -418,7 +532,9 @@ void main() {
         );
         await _tap(tester, menu);
         await _tap(tester, find.text('检查考勤'));
-        expect(find.text('检查本学期已结束课程'), findsOneWidget);
+        expect(find.text('检查当前学期已结束课程'), findsOneWidget);
+        expect(find.text('检查全部学期已结束课程'), findsOneWidget);
+        expect(_in(find.byType(SimpleDialog), '2609'), findsOneWidget);
         await _tap(tester, find.text('检查本周已结束课程'));
         expect(_in(progress, '正在检查考勤 1/2'), findsOneWidget);
         expect(
@@ -471,7 +587,9 @@ void main() {
           size: const Size(550, 1050),
         );
         await _tap(tester, history);
-        await _tap(tester, find.text('检查本学期已结束课程'));
+        expect(find.text('检查本周已结束课程'), findsOneWidget);
+        expect(find.text('检查全部学期已结束课程'), findsOneWidget);
+        await _tap(tester, find.text('检查当前学期已结束课程'));
         expect(_in(progress, '正在检查考勤 1/2'), findsOneWidget);
         expect(f.state.batchProgress!.scope, WemustAttendanceBatchScope.term);
         gate.complete();
@@ -492,7 +610,7 @@ void main() {
     );
 
     testWidgets(
-      'no started classes gives feedback without fetching a timetable',
+      'no finished classes gives feedback without fetching a timetable',
       (tester) async {
         final f = _Fixture();
         f.client
@@ -502,7 +620,7 @@ void main() {
         await _tap(tester, menu);
         await _tap(tester, find.text('检查考勤'));
         await _tap(tester, find.text('检查本周已结束课程'));
-        expect(find.text('所选范围内没有已开始的课程'), findsOneWidget);
+        expect(find.text('所选范围内没有已结束的课程'), findsOneWidget);
         expect(f.client.mappingReads, 0);
         expect(f.client.historyReads, 0);
       },
