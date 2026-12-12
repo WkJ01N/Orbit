@@ -217,7 +217,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
   final _sceneKey = GlobalKey();
   final _captureKey = GlobalKey();
 
-  final _imported = <BackgroundAsset>[];
+  late final BackgroundEditSession _editSession;
   bool _busy = false, _browse = false, _saved = false, _mouse = false;
   int _step = 0;
   bool _allowExit = false;
@@ -231,14 +231,15 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
   late final BackgroundAssetService _service = ref.read(
     backgroundAssetServiceProvider,
   );
-  late final _preferences = ref.read(settingsServiceProvider);
   bool get _dirty =>
       jsonEncode(_draft.toJson()) != jsonEncode(widget.initial.toJson());
   @override
   void initState() {
     super.initState();
-    _service;
-    _preferences;
+    _editSession = _service.beginEditing(
+      widget.initial,
+      ref.read(settingsServiceProvider).loadBackgroundSettings,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
     });
@@ -246,12 +247,9 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
 
   @override
   void dispose() {
-    final service = _service;
-    final preferences = _preferences;
     unawaited(() async {
       try {
-        final saved = await preferences.loadBackgroundSettings();
-        await service.removeUnreferenced(_imported, saved);
+        await _editSession.close();
       } catch (_) {
         /* Keep media if committed references cannot be checked. */
       }
@@ -293,11 +291,11 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
           if (!mounted || !components.ready(id)) return;
         }
       }
-      final asset = await _service.importFile(
+      if (!mounted) return;
+      final asset = await _editSession.importFile(
         File(selected.files.single.path!),
         name: selected.files.single.name,
       );
-      _imported.add(asset);
       if (!mounted) return;
       var next = _draft;
       next = next.copyWith(
@@ -317,6 +315,16 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
       setState(() {
         _draft = next;
       });
+    } on BackgroundMediaLimitExceeded {
+      if (mounted) {
+        setState(
+          () => _error = BackgroundText(context).t(
+            'File, image dimensions or animation exceeds the limit.',
+            '文件大小、图片尺寸或动画帧数超限。',
+            '檔案大小、圖片尺寸或動畫影格數超限。',
+          ),
+        );
+      }
     } catch (_) {
       if (mounted) {
         setState(
@@ -348,15 +356,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
       _error = null;
     });
     try {
-      final used = {
-        for (final p in BackgroundPage.values) _draft.resolved(p).assetId,
-      };
-      final next = _draft.copyWith(
-        assets: Map.fromEntries(
-          _draft.assets.entries.where((e) => used.contains(e.key)),
-        ),
-      );
-      await ref.read(backgroundSettingsProvider.notifier).save(next);
+      await ref.read(backgroundSettingsProvider.notifier).save(_draft);
       if (!mounted) return true;
       _saved = true;
       ScaffoldMessenger.of(context).showAppSnackBar(

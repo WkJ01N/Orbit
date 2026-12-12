@@ -16,6 +16,7 @@ import 'package:orbit/services/strong_reminder_resolver.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/portable_settings.dart';
+import 'package:orbit/services/background_asset_service.dart';
 
 class OrbitBackup {
   const OrbitBackup({
@@ -56,10 +57,83 @@ class ScheduleBackupException implements Exception {
   String toString() => message;
 }
 
+/// Plain JSON and backup.json share one bound, including all embedded Base64.
+class BackupLimits {
+  const BackupLimits({
+    this.maxManifestBytes = 96 * 1024 * 1024,
+    this.maxExpandedBytes = 2 * 1024 * 1024 * 1024,
+    this.maxEntries = 100,
+  });
+
+  final int maxManifestBytes;
+  final int maxExpandedBytes;
+  final int maxEntries;
+
+  void checkBytes(int bytes, {int? entryLimit}) {
+    if (bytes < 0 ||
+        bytes > maxExpandedBytes ||
+        (entryLimit != null && bytes > entryLimit)) {
+      throw ScheduleBackupException('backup_size');
+    }
+  }
+
+  void checkManifest(String raw) {
+    // Bound the object tree as well as the string. A short sequence of
+    // nested arrays or millions of tiny values can exhaust the JSON parser.
+    checkBytes(raw.length, entryLimit: maxManifestBytes);
+    var bytes = 0, depth = 0, values = 0;
+    var quoted = false, escaped = false;
+    for (final ch in raw.runes) {
+      bytes += switch (ch) {
+        < 0x80 => 1,
+        < 0x800 => 2,
+        < 0x10000 => 3,
+        _ => 4,
+      };
+      if (quoted) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == r'\'.codeUnitAt(0)) {
+          escaped = true;
+        } else if (ch == '"'.codeUnitAt(0)) {
+          quoted = false;
+        }
+      } else if (ch == '"'.codeUnitAt(0)) {
+        quoted = true;
+      } else if (ch == '['.codeUnitAt(0) || ch == '{'.codeUnitAt(0)) {
+        depth++;
+        values++;
+      } else if (ch == ']'.codeUnitAt(0) || ch == '}'.codeUnitAt(0)) {
+        depth--;
+      } else if (ch == ','.codeUnitAt(0)) {
+        values++;
+      }
+      if (depth > 64 || values > 1_000_000) {
+        throw ScheduleBackupException('backup_size');
+      }
+    }
+    checkBytes(bytes, entryLimit: maxManifestBytes);
+  }
+}
+
+bool isBackupStorageFull(Object error) {
+  if (error is ScheduleBackupException) return error.message == 'storage_full';
+  if (error is! FileSystemException) return false;
+  final code = error.osError?.errorCode;
+  // ENOSPC / EDQUOT and the Windows handle/disk/quota errors.
+  return code == 28 ||
+      (Platform.isWindows
+          ? code == 39 || code == 112 || code == 1295
+          : code == 122);
+}
+
 class ScheduleBackupService {
-  ScheduleBackupService({FontService? fonts})
-    : fontService = fonts ?? FontService.shared;
+  ScheduleBackupService({
+    FontService? fonts,
+    this.limits = const BackupLimits(),
+  }) : fontService = fonts ?? FontService.shared;
   final FontService fontService;
+  final BackupLimits limits;
   static const backupVersion = 13;
 
   Future<String> encodeWithAudio(
@@ -149,16 +223,12 @@ class ScheduleBackupService {
                 ),
       ],
     );
-    final json =
-        jsonDecode(
-              encodeToJson(
-                sessions,
-                deadlines: deadlines,
-                statistics: statistics,
-                settings: settings.withReminders(reminders),
-              ),
-            )
-            as Map<String, dynamic>;
+    final json = _payload(
+      sessions,
+      deadlines,
+      statistics,
+      settings.withReminders(reminders),
+    );
     json['audio'] = audio;
     if (settings.typography != null) {
       json['fonts'] = await fontService.exportFonts(
@@ -193,7 +263,7 @@ class ScheduleBackupService {
     }
     json['sessionAliases'] = sessionAliases;
     json['seriesMemberships'] = seriesMemberships;
-    return const JsonEncoder.withIndent('  ').convert(json);
+    return _encodeManifest(json);
   }
 
   Future<
@@ -335,16 +405,56 @@ class ScheduleBackupService {
     List<Deadline> deadlines = const [],
     List<Map<String, dynamic>> statistics = const [],
     PortableSettings? settings,
-  }) {
-    final payload = {
+  }) => _encodeManifest(_payload(sessions, deadlines, statistics, settings));
+
+  Map<String, dynamic> _payload(
+    List<CourseSession> sessions,
+    List<Deadline> deadlines,
+    List<Map<String, dynamic>> statistics,
+    PortableSettings? settings,
+  ) {
+    final portable = settings?.toJson();
+    final backgrounds = settings?.backgrounds;
+    if (portable != null && backgrounds != null) {
+      portable['backgrounds'] = BackgroundAssetService.referencedOnly(
+        backgrounds,
+      ).toJson();
+    }
+    return {
       'version': backupVersion,
       'statistics': statistics,
       'exportedAt': DateTime.now().toIso8601String(),
       'sessions': sessions.map(_sessionToJson).toList(),
       'deadlines': deadlines.map((value) => value.toSyncPayload()).toList(),
-      if (settings != null) 'settings': settings.toJson(),
+      'settings': ?portable,
     };
-    return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  String _encodeManifest(Map<String, dynamic> payload) {
+    final raw = const JsonEncoder.withIndent('  ').convert(payload);
+    limits.checkManifest(raw);
+    return raw;
+  }
+
+  Future<OrbitBackup> readBackup(File file) async {
+    final length = await file.length();
+    return readManifest(file.openRead(), length);
+  }
+
+  Future<OrbitBackup> readManifest(Stream<List<int>> stream, int length) async {
+    limits.checkBytes(length, entryLimit: limits.maxManifestBytes);
+    var read = 0;
+    final raw = await stream
+        .map((chunk) {
+          read += chunk.length;
+          limits.checkBytes(read, entryLimit: limits.maxManifestBytes);
+          if (read > length) throw const FormatException('Manifest changed');
+          return chunk;
+        })
+        .transform(utf8.decoder)
+        .join();
+    if (read != length) throw const FormatException('Truncated manifest');
+    return decodeBackup(raw);
   }
 
   List<CourseSession> decodeFromJson(String raw) {
@@ -352,6 +462,7 @@ class ScheduleBackupService {
   }
 
   OrbitBackup decodeBackup(String raw) {
+    limits.checkManifest(raw);
     final dynamic decoded;
     try {
       decoded = jsonDecode(raw);

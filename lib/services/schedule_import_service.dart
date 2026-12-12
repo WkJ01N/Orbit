@@ -8,10 +8,13 @@ import 'package:charset_converter/charset_converter.dart';
 import 'package:crypto/crypto.dart';
 import 'package:csv/csv.dart';
 import 'package:excel/excel.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/services/xlsx_parser.dart';
 import 'package:orbit/services/course_import_identity.dart';
+
+export 'package:orbit/services/xlsx_parser.dart' show ScheduleImportLimits;
 
 void _workerEntry((SendPort, Object? Function()) message) {
   try {
@@ -127,11 +130,17 @@ ImportWorker<List<ImportSheet>> createFileWorker(
   List<int> bytes,
   String file,
   String? decoded,
-  String delimiter,
-) => ImportWorker(
+  String delimiter, {
+  ScheduleImportLimits limits = const ScheduleImportLimits(),
+}) => ImportWorker(
   () => decoded == null
-      ? ScheduleImportService.readXlsx(bytes, file)
-      : ScheduleImportService.readCsv(decoded, file, delimiter: delimiter),
+      ? ScheduleImportService.readXlsx(bytes, file, limits: limits)
+      : ScheduleImportService.readCsv(
+          decoded,
+          file,
+          delimiter: delimiter,
+          limits: limits,
+        ),
 );
 
 RegexTestResult testRegex(RegexRule rule, String text, {bool repeat = false}) {
@@ -158,7 +167,72 @@ RegexTestResult testRegex(RegexRule rule, String text, {bool repeat = false}) {
   );
 }
 
+class _CsvRows implements Sink<List<dynamic>> {
+  final rows = <List<String>>[];
+
+  @override
+  void add(List<dynamic> row) => rows.add(row.cast<String>());
+
+  @override
+  void close() {}
+}
+
 class ScheduleImportService {
+  const ScheduleImportService({this.limits = const ScheduleImportLimits()});
+  final ScheduleImportLimits limits;
+
+  /// Preflight the entire selection before allocating buffers or starting any
+  /// parser. Sizes from a document provider may be missing or stale.
+  Future<List<Uint8List>> readSelection(
+    List<PlatformFile> files, {
+    bool template = false,
+  }) async {
+    if (files.length > limits.maxFiles || (template && files.length != 1)) {
+      throw const FormatException('importLimit');
+    }
+    var declared = 0;
+    final expected = <int>[];
+    for (final file in files) {
+      final length = file.path == null
+          ? file.bytes?.length ?? file.size
+          : await File(file.path!).length();
+      limits.checkBytes(length, previous: declared, template: template);
+      declared += length;
+      expected.add(length);
+    }
+    var total = 0;
+    final buffers = <Uint8List>[];
+    for (final (index, file) in files.indexed) {
+      final stream = switch (file) {
+        PlatformFile(:final readStream?) => readStream,
+        PlatformFile(:final path?) => File(path).openRead(),
+        PlatformFile(:final bytes?) => Stream<List<int>>.value(bytes),
+        _ => throw const FormatException('unsupportedFile'),
+      };
+      final buffer = BytesBuilder();
+      await for (final chunk in stream) {
+        limits.checkBytes(
+          buffer.length + chunk.length,
+          previous: total,
+          template: template,
+        );
+        buffer.add(chunk);
+      }
+      if (expected[index] > 0 && buffer.length != expected[index]) {
+        throw const FormatException('unsupportedFile');
+      }
+      total += buffer.length;
+      buffers.add(buffer.takeBytes());
+    }
+    if (!template) {
+      limits.checkWorkbooks([
+        for (var i = 0; i < files.length; i++)
+          if (files[i].name.toLowerCase().endsWith('.xlsx')) buffers[i],
+      ]);
+    }
+    return buffers;
+  }
+
   Future<({List<ImportSheet> sheets, String encoding})> readFile(
     List<int> bytes,
     String file, {
@@ -166,6 +240,7 @@ class ScheduleImportService {
     String delimiter = '',
     void Function(ImportWorker<List<ImportSheet>> worker)? onWorker,
   }) async {
+    limits.checkBytes(bytes.length);
     final lower = file.toLowerCase();
     if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv')) {
       throw const FormatException('unsupportedFile');
@@ -198,8 +273,16 @@ class ScheduleImportService {
           throw const FormatException('encodingFailed');
         }
       }
+    } else {
+      limits.checkWorkbooks([bytes]);
     }
-    final worker = createFileWorker(bytes, file, decoded, delimiter);
+    final worker = createFileWorker(
+      bytes,
+      file,
+      decoded,
+      delimiter,
+      limits: limits,
+    );
     onWorker?.call(worker);
     return (
       sheets: await worker.run(),
@@ -207,8 +290,12 @@ class ScheduleImportService {
     );
   }
 
-  static List<ImportSheet> readXlsx(List<int> bytes, String file) {
-    final workbook = Excel.decodeBytes(bytes);
+  static List<ImportSheet> readXlsx(
+    List<int> bytes,
+    String file, {
+    ScheduleImportLimits limits = const ScheduleImportLimits(),
+  }) {
+    final workbook = XlsxParser(limits: limits).decodeWorkbook(bytes);
     if (workbook.tables.isEmpty) throw const FormatException('noSheet');
     return workbook.tables.entries.map((entry) {
       final sheet = entry.value;
@@ -241,21 +328,46 @@ class ScheduleImportService {
     String text,
     String file, {
     String delimiter = '',
+    ScheduleImportLimits limits = const ScheduleImportLimits(),
   }) {
+    limits.checkBytes(text.length);
     final input = text.startsWith('\uFEFF') ? text.substring(1) : text;
-    final rows = Csv(
-      fieldDelimiter: delimiter.isEmpty ? ',' : delimiter,
-      autoDetect: delimiter.isEmpty,
+    final output = _CsvRows();
+    var cells = 0;
+    final sink = CsvDecoder(
+      fieldDelimiter: delimiter.isEmpty ? null : delimiter,
       skipEmptyLines: false,
-      dynamicTyping: false,
-    ).decode(input);
-    return [
-      ImportSheet(
-        file: file,
-        name: 'CSV',
-        rows: rows.map((r) => r.map((v) => '$v').toList()).toList(),
-      ),
-    ];
+      fieldTransform: (field, column, _) {
+        if (output.rows.length >= limits.maxRows ||
+            column >= limits.maxColumns ||
+            (field as String).length > limits.maxCellLength ||
+            ++cells > limits.maxCells) {
+          throw const FormatException('importLimit');
+        }
+        return field;
+      },
+    ).startChunkedConversion(output);
+    // Keep auto-detection's line splitting bounded. A quoted field may span
+    // chunks and contain two source characters per escaped quote.
+    const step = 4096;
+    var pending = 0;
+    for (var start = 0; start < input.length; start += step) {
+      final end = (start + step).clamp(0, input.length);
+      final before = cells;
+      // Give a final empty quoted field an explicit terminator. The CSV
+      // decoder otherwise omits a last row containing just two quotes.
+      if (end == input.length && input.endsWith('"')) {
+        sink.add('${input.substring(start)}\n');
+        sink.close();
+      } else {
+        sink.addSlice(input, start, end, end == input.length);
+      }
+      pending = cells == before ? pending + end - start : 0;
+      if (pending > 2 * limits.maxCellLength + 2) {
+        throw const FormatException('importLimit');
+      }
+    }
+    return [ImportSheet(file: file, name: 'CSV', rows: output.rows)];
   }
 
   static const aliases = <ImportField, List<String>>{

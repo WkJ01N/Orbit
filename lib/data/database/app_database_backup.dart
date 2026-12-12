@@ -11,6 +11,7 @@ extension BackupDatabase on AppDatabase {
     Map<String, List<String>> memberships = const {},
     bool replace = false,
     bool deleteStatistics = false,
+    Set<String> resetReminderRuleIds = const {},
     Future<void> Function()? restoreSettings,
   }) async {
     await _db.transaction((txn) async {
@@ -19,14 +20,22 @@ extension BackupDatabase on AppDatabase {
       final owner = await _statisticsOwner(txn, includeBound: true);
       if (sessions != null) {
         final existing = await txn.query('course_sessions');
-        final importedIds = sessions.map((s) => s.id).toSet();
+        final importedKinds = {for (final s in sessions) s.id: s.kind};
         final removed = existing.where((row) {
           if (replace) return true;
           final s = CourseSession.fromMap(row);
-          return !importedIds.contains(s.id) &&
-              s.deletedAt == null &&
+          if (importedKinds.containsKey(s.id)) {
+            // A conflicting primary key would otherwise overwrite the other
+            // kind through INSERT OR REPLACE, bypassing the overlap check.
+            if (importedKinds[s.id] != s.kind) {
+              throw const FormatException('Conflicting session kind');
+            }
+            return false;
+          }
+          return s.deletedAt == null &&
               sessions.any(
                 (i) =>
+                    i.kind == s.kind &&
                     i.deletedAt == null &&
                     i.startAt.isBefore(s.endAt) &&
                     s.startAt.isBefore(i.endAt),
@@ -35,7 +44,7 @@ extension BackupDatabase on AppDatabase {
         await _withdrawPendingStatistics(
           txn,
           removed
-              .where((r) => !importedIds.contains(r['id']))
+              .where((r) => !importedKinds.containsKey(r['id']))
               .map((r) => r['id'] as String),
         );
         if (deleteStatistics) {
@@ -60,7 +69,7 @@ extension BackupDatabase on AppDatabase {
           }
         }
         for (final row in removed.where(
-          (r) => !importedIds.contains(r['id']),
+          (r) => !importedKinds.containsKey(r['id']),
         )) {
           await AppDatabase._queueCourseMutation(
             txn,
@@ -180,8 +189,9 @@ extension BackupDatabase on AppDatabase {
           }
         }
       }
+      await _clearReminderHistoryForRules(txn, resetReminderRuleIds);
       if (restoreSettings != null) await restoreSettings();
     });
-    _syncChanges.add(null);
+    if (!_syncChanges.isClosed) _syncChanges.add(null);
   }
 }

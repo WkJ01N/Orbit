@@ -1,7 +1,6 @@
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/widgets/statistics_deletion_choice.dart';
 import 'dart:async';
-import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:orbit/core/background/background_scope.dart';
@@ -115,38 +114,49 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         type: FileType.custom,
         allowedExtensions: ['xlsx', 'csv'],
         allowMultiple: true,
-        withData: true,
+        withData: false,
+        withReadStream: true,
       );
       if (result == null || !mounted || generation != _generation) return;
       picked = true;
+      setState(() {
+        _sheets = [];
+        _fileErrors.clear();
+      });
+      final service = ref.read(scheduleImportServiceProvider);
+      final buffers = await service.readSelection(result.files);
+      if (!mounted || generation != _generation) return;
       final config = await ref.read(importConfigurationProvider.future);
       final sheets = <_SelectedSheet>[], errors = <String>[];
-      for (final file in result.files) {
+      for (final (index, file) in result.files.indexed) {
         if (!mounted || generation != _generation) return;
         try {
-          final bytes =
-              file.bytes ??
-              (file.path == null ? null : await File(file.path!).readAsBytes());
-          if (bytes == null) throw const FormatException('unsupportedFile');
-          final read = await ref
-              .read(scheduleImportServiceProvider)
-              .readFile(
-                bytes,
-                file.name,
-                encoding: _encoding,
-                delimiter: _delimiter,
-                onWorker: (w) => _worker = w,
-              );
+          final bytes = buffers[index];
+          final read = await service.readFile(
+            bytes,
+            file.name,
+            encoding: _encoding,
+            delimiter: _delimiter,
+            onWorker: (w) => _worker = w,
+          );
           if (!mounted || generation != _generation) return;
           for (final sheet in read.sheets) {
             final worker = createCandidateWorker(sheet, config.templates);
             _worker = worker;
             final analysis = await worker.run();
             if (!mounted || generation != _generation) return;
-            sheets.add(_SelectedSheet(sheet, bytes, read.encoding, analysis));
+            sheets.add(
+              _SelectedSheet(
+                sheet,
+                read.encoding.isEmpty ? const [] : bytes,
+                read.encoding,
+                analysis,
+              ),
+            );
           }
         } catch (e) {
           if (!mounted || generation != _generation) return;
+          if (e is FormatException && e.message == 'importLimit') rethrow;
           errors.add(
             '${file.name}: ${importErrorMessage(importL10n(context), e)}',
           );
@@ -164,14 +174,24 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       if (mounted && generation == _generation) {
         final l10n = importL10n(context);
         setState(
-          () => _error = picked
-              ? importErrorMessage(l10n, error)
-              : l10n.importPickFailed,
+          () => _error = picked ? _readError(error) : l10n.importPickFailed,
         );
       }
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);
     }
+  }
+
+  String _readError(Object error) {
+    if (error is FormatException && error.message == 'importLimit') {
+      return pickLocalized(
+        Localizations.localeOf(context),
+        'Import limit exceeded. Select fewer files or smaller sheets.',
+        '超出导入上限，请减少文件数量或缩小表格。',
+        '超出匯入上限，請減少檔案數量或縮小表格。',
+      );
+    }
+    return importErrorMessage(importL10n(context), error);
   }
 
   Future<void> _redecode() async {
@@ -206,7 +226,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       }
     } catch (e) {
       if (mounted && generation == _generation) {
-        setState(() => _error = importErrorMessage(importL10n(context), e));
+        setState(() => _error = _readError(e));
       }
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);

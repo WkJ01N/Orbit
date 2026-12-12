@@ -2,15 +2,16 @@ import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'dart:convert';
-import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/features/import/import_labels.dart';
 import 'package:orbit/features/import/import_plan_editor.dart';
 import 'package:orbit/features/import/import_template_editor.dart';
 import 'package:orbit/models/schedule_import.dart';
 import 'package:orbit/providers/import_providers.dart';
+import 'package:orbit/services/backup_file_export.dart';
 import 'package:orbit/services/schedule_import_service.dart';
 
 const builtinListTemplate = ScheduleImportTemplate(
@@ -85,7 +86,16 @@ class _ImportTemplatesPageState extends ConsumerState<ImportTemplatesPage> {
         ScaffoldMessenger.of(context).showAppSnackBar(
           SnackBar(
             content: PageModule(
-              child: Text(importErrorMessage(importL10n(context), e)),
+              child: Text(
+                e is FormatException && e.message == 'importLimit'
+                    ? pickLocalized(
+                        Localizations.localeOf(context),
+                        'The template file is too large.',
+                        '模板文件过大。',
+                        '範本檔案過大。',
+                      )
+                    : importErrorMessage(importL10n(context), e),
+              ),
             ),
           ),
         );
@@ -99,15 +109,14 @@ class _ImportTemplatesPageState extends ConsumerState<ImportTemplatesPage> {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['json'],
-      withData: true,
+      withData: false,
+      withReadStream: true,
     );
-    if (result == null) return;
-    final file = result.files.single;
-    final bytes =
-        file.bytes ??
-        (file.path == null ? null : await File(file.path!).readAsBytes());
-    if (bytes == null) throw const FormatException('templateInvalid');
-    final template = decodeTemplate(utf8.decode(bytes));
+    if (result == null || !mounted) return;
+    final buffers = await ref
+        .read(scheduleImportServiceProvider)
+        .readSelection(result.files, template: true);
+    final template = decodeTemplate(utf8.decode(buffers.single));
     if (!mounted) return;
     final l = importL10n(context);
     final confirm = await showDialog<bool>(
@@ -144,16 +153,15 @@ class _ImportTemplatesPageState extends ConsumerState<ImportTemplatesPage> {
 
   Future<void> _export(ScheduleImportTemplate t) async {
     final bytes = utf8.encode(encodeTemplate(t));
-    final path = await FilePicker.platform.saveFile(
+    ref
+        .read(scheduleImportServiceProvider)
+        .limits
+        .checkBytes(bytes.length, template: true);
+    await exportScheduleBytes(
+      bytes,
       dialogTitle: importL10n(context).importShareTemplate,
-      fileName: 'orbit-import-template.json',
-      type: FileType.custom,
-      allowedExtensions: ['json'],
-      bytes: bytes,
+      filename: 'orbit-import-template.json',
     );
-    if (path != null && !Platform.isAndroid) {
-      await File(path).writeAsBytes(bytes);
-    }
   }
 
   @override

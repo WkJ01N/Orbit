@@ -147,6 +147,22 @@ mixin _AppDatabaseRemindersMixin on _AppDatabaseBase {
     await txn.delete('reminder_schedule');
   });
 
+  Future<void> _clearReminderHistoryForRules(
+    Transaction txn,
+    Set<String> ruleIds,
+  ) async {
+    // Backup IDs are user data. Never let them address system ledgers.
+    final ids = ruleIds.difference(const {'@deadline', '@builtin'}).toList();
+    // Stay below SQLite's variable limit even for a large imported rule set.
+    for (var start = 0; start < ids.length; start += 500) {
+      final chunk = ids.sublist(start, (start + 500).clamp(0, ids.length));
+      final where = 'rule_id IN (${List.filled(chunk.length, '?').join(',')})';
+      for (final table in ['reminder_delivery', 'reminder_schedule']) {
+        await txn.delete(table, where: where, whereArgs: chunk);
+      }
+    }
+  }
+
   Future<List<Map<String, Object?>>> reminderDeliveryStates() =>
       _db.query('reminder_delivery');
 
