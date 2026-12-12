@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/features/settings/wemust_debug_page.dart';
@@ -33,85 +34,99 @@ class _DebugPageState extends ConsumerState<DebugPage> {
     return BackgroundScaffold(
       appBar: AppBar(title: PageModule(child: Text(l10n.debugTitle))),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: settingsListPadding(context),
         children: [
-          if (ref.watch(wemustLauncherProvider).supported)
-            PageModule(
-              child: ListTile(
-                key: const Key('wemust-debug'),
-                title: const Text('WeMust'),
-                leading: const Icon(Icons.open_in_new),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const WemustDebugPage(),
+          SettingsGroup(
+            horizontalMargin: 0,
+            divided: true,
+            children: [
+              if (ref.watch(wemustLauncherProvider).supported)
+                PageModule(
+                  child: ListTile(
+                    key: const Key('wemust-debug'),
+                    title: const Text('WeMust'),
+                    leading: const Icon(Icons.open_in_new),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const WemustDebugPage(),
+                      ),
+                    ),
                   ),
                 ),
+              PageModule(
+                child: ListTile(
+                  title: Text(OrbitFeatureText.of(context).strongTest),
+                  subtitle: Text(OrbitFeatureText.of(context).testHint),
+                  leading: const Icon(Icons.alarm),
+                  enabled: !_testing,
+                  onTap: () => _strongTest(context, false),
+                ),
               ),
-            ),
-          PageModule(
-            child: ListTile(
-              title: Text(OrbitFeatureText.of(context).strongTest),
-              subtitle: Text(OrbitFeatureText.of(context).testHint),
-              leading: const Icon(Icons.alarm),
-              enabled: !_testing,
-              onTap: () => _strongTest(context, false),
-            ),
+              if ((widget.showAndroidTools ?? Platform.isAndroid) ||
+                  Platform.isWindows)
+                PageModule(
+                  child: ListTile(
+                    title: Text(
+                      OrbitFeatureText.of(context).backgroundStrongTest,
+                    ),
+                    leading: const Icon(Icons.alarm_on),
+                    enabled: !_testing,
+                    onTap: () => _strongTest(context, true),
+                  ),
+                ),
+              PageModule(
+                child: ListTile(
+                  title: Text(OrbitFeatureText.of(context).stopTest),
+                  leading: const Icon(Icons.stop_circle_outlined),
+                  enabled: !_testing,
+                  onTap: () => _stopTests(context),
+                ),
+              ),
+              if (Platform.isWindows)
+                PageModule(
+                  child: ListTile(
+                    title: Text(WindowsReminderText.of(context).diagnostics),
+                    leading: const Icon(Icons.fact_check_outlined),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _showWindowsDiagnostics(context),
+                  ),
+                ),
+            ],
           ),
-          if ((widget.showAndroidTools ?? Platform.isAndroid) ||
-              Platform.isWindows)
-            PageModule(
-              child: ListTile(
-                title: Text(OrbitFeatureText.of(context).backgroundStrongTest),
-                leading: const Icon(Icons.alarm_on),
-                enabled: !_testing,
-                onTap: () => _strongTest(context, true),
+          SettingsGroup(
+            horizontalMargin: 0,
+            divided: true,
+            children: [
+              PageModule(
+                child: ListTile(
+                  title: Text(l10n.androidTestImmediateReminder),
+                  subtitle: Text(l10n.androidTestImmediateReminderSubtitle),
+                  leading: const Icon(Icons.notifications_active_outlined),
+                  onTap: () => _showImmediateTestReminder(context, ref),
+                ),
               ),
-            ),
-          PageModule(
-            child: ListTile(
-              title: Text(OrbitFeatureText.of(context).stopTest),
-              leading: const Icon(Icons.stop_circle_outlined),
-              enabled: !_testing,
-              onTap: () => _stopTests(context),
-            ),
+              if (widget.showAndroidTools ?? Platform.isAndroid)
+                PageModule(
+                  child: ListTile(
+                    title: Text(l10n.androidTestBackgroundReminder),
+                    subtitle: Text(l10n.androidTestBackgroundReminderSubtitle),
+                    leading: const Icon(Icons.alarm_on_outlined),
+                    onTap: () => _scheduleBackgroundTestReminder(context, ref),
+                  ),
+                ),
+              if (widget.showAndroidTools ?? Platform.isAndroid)
+                PageModule(
+                  child: ListTile(
+                    title: Text(l10n.androidReminderDiagnostics),
+                    leading: const Icon(Icons.fact_check_outlined),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _showReminderDiagnostics(context),
+                  ),
+                ),
+            ],
           ),
-          if (Platform.isWindows)
-            PageModule(
-              child: ListTile(
-                title: Text(WindowsReminderText.of(context).diagnostics),
-                leading: const Icon(Icons.fact_check_outlined),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _showWindowsDiagnostics(context),
-              ),
-            ),
-          PageModule(
-            child: ListTile(
-              title: Text(l10n.androidTestImmediateReminder),
-              subtitle: Text(l10n.androidTestImmediateReminderSubtitle),
-              leading: const Icon(Icons.notifications_active_outlined),
-              onTap: () => _showImmediateTestReminder(context, ref),
-            ),
-          ),
-          if (widget.showAndroidTools ?? Platform.isAndroid)
-            PageModule(
-              child: ListTile(
-                title: Text(l10n.androidTestBackgroundReminder),
-                subtitle: Text(l10n.androidTestBackgroundReminderSubtitle),
-                leading: const Icon(Icons.alarm_on_outlined),
-                onTap: () => _scheduleBackgroundTestReminder(context, ref),
-              ),
-            ),
-          if (widget.showAndroidTools ?? Platform.isAndroid)
-            PageModule(
-              child: ListTile(
-                title: Text(l10n.androidReminderDiagnostics),
-                leading: const Icon(Icons.fact_check_outlined),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _showReminderDiagnostics(context),
-              ),
-            ),
         ],
       ),
     );

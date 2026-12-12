@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -294,279 +295,338 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
     return BackgroundScaffold(
       appBar: AppBar(title: PageModule(child: Text(t.check))),
       body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 16),
+        padding: settingsListPadding(context),
         children: [
-          PageModule(
-            child: Text(
-              '${t.current}: $kAppVersion ($kAppBuildNumber)',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
-          PageModule(
-            child: SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(t.autoCheck),
-              value: _prefs['automatic'] != false,
-              onChanged: (value) async {
-                await ref.read(appUpdateServiceProvider).savePreferences({
-                  ..._prefs,
-                  'automatic': value,
-                });
-                await _load();
-              },
-            ),
-          ),
-          PageModule(
-            child: FilledButton.icon(
-              onPressed: _busy ? null : _check,
-              icon: const Icon(Icons.system_update),
-              label: Text(t.check),
-            ),
-          ),
-          Wrap(
-            spacing: 8,
+          SettingsGroup(
+            horizontalMargin: 0,
             children: [
-              PageModule(
-                child: OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _run(() async {
-                          final current = await ref
-                              .read(appUpdateServiceProvider)
-                              .release(kAppVersion);
-                          if (mounted) {
-                            setState(() {
-                              _release = current;
-                              _assetName = null;
-                              _file = null;
-                              _latencies = {};
-                              _progress = null;
-                            });
-                          }
-                        }),
-                  child: Text(
-                    extra.pick('Reinstall this version', '重新安装此版本', '重新安裝此版本'),
-                  ),
-                ),
-              ),
-              PageModule(
-                child: TextButton(
-                  onPressed: _busy ? null : _chooseRelease,
-                  child: Text(extra.pick('Version history', '历史版本', '歷史版本')),
-                ),
-              ),
-            ],
-          ),
-          if (_busy)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: LinearProgressIndicator(),
-            ),
-          if (_error != null)
-            SelectableText(updateErrorMessage(context, _error!)),
-          if (_release != null) ...[
-            const SizedBox(height: 16),
-            PageModule(
-              child: Text(
-                newer
-                    ? '${t.available}: ${_release!.version} (${_release!.buildNumber})'
-                    : _older
-                    ? '${extra.pick('Older version', '旧版本', '舊版本')}: ${_release!.version}'
-                    : t.latest,
-              ),
-            ),
-            SelectableText(_release!.notes),
-          ] else if (_checked)
-            PageModule(child: Text(t.latest)),
-          if (_asset != null) ...[
-            const SizedBox(height: 16),
-            PageModule(
-              child: DropdownButtonFormField<String>(
-                key: ValueKey('asset-${_release!.version}-${_asset!.name}'),
-                initialValue: _asset!.name,
-                isExpanded: true,
-                isDense: false,
-                itemHeight: null,
-                decoration: InputDecoration(
-                  labelText: extra.pick('Package type', '安装包类型', '安裝包類型'),
-                ),
-                items: [
-                  for (final item in _release!.assets.where(
-                    (e) => e.platform == Platform.operatingSystem,
-                  ))
-                    DropdownMenuItem(
-                      value: item.name,
-                      enabled:
-                          item.abi == null || _supportedAbis.contains(item.abi),
-                      child: Text(
-                        item.abi != null && !_supportedAbis.contains(item.abi)
-                            ? localeParenthetical(
-                                locale,
-                                item.abi!,
-                                extra.pick('Incompatible', '不兼容', '不相容'),
-                              )
-                            : item.abi ??
-                                  (item.platform == 'android'
-                                      ? universalApk
-                                      : 'Windows x64'),
-                      ),
-                    ),
-                ],
-                onChanged: _busy
-                    ? null
-                    : (value) => setState(() {
-                        _assetName = value;
-                        _file = null;
-                        _progress = null;
-                        _latencies = {};
-                      }),
-              ),
-            ),
-            if (_older)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: PageModule(
-                  child: Text(
-                    extra.pick(
-                      'Downgrading needs an external backup. Android normally requires uninstalling first; unsupported data cannot be restored.',
-                      '降级前必须导出外部备份。Android 通常需要先卸载再安装；旧版不支持的数据无法恢复。',
-                      '降級前必須匯出外部備份。Android 通常需要先解除安裝再安裝；舊版不支援的資料無法恢復。',
-                    ),
-                  ),
-                ),
-              ),
-            PageModule(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 2,
+              SettingsFormFields(
                 children: [
-                  Text(
-                    _asset!.platform == 'android' && _asset!.abi == null
-                        ? localeParenthetical(
-                            locale,
-                            _asset!.name,
-                            universalApk,
-                          )
-                        : _asset!.name,
-                  ),
-                  Text(
-                    '${(_asset!.size / 1024 / 1024).toStringAsFixed(1)} MB',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-            if (!_asset!.verifiable) ...[
-              PageModule(child: Text(t.unverified)),
-              PageModule(
-                child: TextButton(
-                  onPressed: () => launchUrl(
-                    Uri.parse(_release!.releaseUrl),
-                    mode: LaunchMode.externalApplication,
-                  ),
-                  child: Text(
-                    extra.pick('View official release', '查看官方发布页', '查看官方發佈頁'),
-                  ),
-                ),
-              ),
-            ],
-            PageModule(
-              child: DropdownButtonFormField<String>(
-                initialValue: _source ?? 'automatic',
-                isExpanded: true,
-                decoration: InputDecoration(labelText: t.source),
-                items: [
-                  DropdownMenuItem(
-                    value: 'automatic',
-                    child: Text(t.automatic, overflow: TextOverflow.ellipsis),
-                  ),
-                  for (final source in _sources)
-                    DropdownMenuItem(
-                      value: source.prefix,
-                      child: Text(source.name),
+                  PageModule(
+                    child: Text(
+                      '${t.current}: $kAppVersion ($kAppBuildNumber)',
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
-                ],
-                onChanged: _busy
-                    ? null
-                    : (value) async {
-                        setState(
-                          () => _source = value == 'automatic' ? null : value,
-                        );
+                  ),
+                  PageModule(
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(t.autoCheck),
+                      value: _prefs['automatic'] != false,
+                      onChanged: (value) async {
                         await ref
                             .read(appUpdateServiceProvider)
-                            .savePreferences({..._prefs, 'source': _source});
+                            .savePreferences({..._prefs, 'automatic': value});
                         await _load();
                       },
+                    ),
+                  ),
+                  PageModule(
+                    child: FilledButton.icon(
+                      onPressed: _busy ? null : _check,
+                      icon: const Icon(Icons.system_update),
+                      label: Text(t.check),
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      PageModule(
+                        child: OutlinedButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _run(() async {
+                                  final current = await ref
+                                      .read(appUpdateServiceProvider)
+                                      .release(kAppVersion);
+                                  if (mounted) {
+                                    setState(() {
+                                      _release = current;
+                                      _assetName = null;
+                                      _file = null;
+                                      _latencies = {};
+                                      _progress = null;
+                                    });
+                                  }
+                                }),
+                          child: Text(
+                            extra.pick(
+                              'Reinstall this version',
+                              '重新安装此版本',
+                              '重新安裝此版本',
+                            ),
+                          ),
+                        ),
+                      ),
+                      PageModule(
+                        child: TextButton(
+                          onPressed: _busy ? null : _chooseRelease,
+                          child: Text(
+                            extra.pick('Version history', '历史版本', '歷史版本'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_busy) const LinearProgressIndicator(),
+                  if (_error != null)
+                    SelectableText(updateErrorMessage(context, _error!)),
+                ],
               ),
-            ),
-            Wrap(
-              spacing: 8,
+            ],
+          ),
+          if (_release != null || _checked)
+            SettingsGroup(
+              horizontalMargin: 0,
               children: [
-                PageModule(
-                  child: OutlinedButton(
-                    onPressed: _busy
-                        ? null
-                        : () => _run(() async {
-                            await _test();
-                          }),
-                    child: Text(t.probe),
-                  ),
-                ),
-                PageModule(
-                  child: TextButton(
-                    onPressed: _busy ? null : _addSource,
-                    child: Text(t.custom),
-                  ),
+                SettingsFormFields(
+                  children: [
+                    if (_release != null) ...[
+                      PageModule(
+                        child: Text(
+                          newer
+                              ? '${t.available}: ${_release!.version} (${_release!.buildNumber})'
+                              : _older
+                              ? '${extra.pick('Older version', '旧版本', '舊版本')}: ${_release!.version}'
+                              : t.latest,
+                        ),
+                      ),
+                      SelectableText(_release!.notes),
+                    ] else if (_checked)
+                      PageModule(child: Text(t.latest)),
+                  ],
                 ),
               ],
             ),
-            for (final r in _latencies.values)
-              PageModule(
-                child: ListTile(
-                  dense: true,
-                  title: Text(r.source.name),
-                  subtitle: Text(
-                    MaterialLocalizations.of(context).formatTimeOfDay(
-                      TimeOfDay.fromDateTime(r.testedAt.toLocal()),
-                      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(
-                        context,
+          if (_asset != null) ...[
+            SettingsGroup(
+              horizontalMargin: 0,
+              children: [
+                SettingsFormFields(
+                  children: [
+                    PageModule(
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey(
+                          'asset-${_release!.version}-${_asset!.name}',
+                        ),
+                        initialValue: _asset!.name,
+                        isExpanded: true,
+                        isDense: false,
+                        itemHeight: null,
+                        decoration: InputDecoration(
+                          labelText: extra.pick(
+                            'Package type',
+                            '安装包类型',
+                            '安裝包類型',
+                          ),
+                        ),
+                        items: [
+                          for (final item in _release!.assets.where(
+                            (e) => e.platform == Platform.operatingSystem,
+                          ))
+                            DropdownMenuItem(
+                              value: item.name,
+                              enabled:
+                                  item.abi == null ||
+                                  _supportedAbis.contains(item.abi),
+                              child: Text(
+                                item.abi != null &&
+                                        !_supportedAbis.contains(item.abi)
+                                    ? localeParenthetical(
+                                        locale,
+                                        item.abi!,
+                                        extra.pick(
+                                          'Incompatible',
+                                          '不兼容',
+                                          '不相容',
+                                        ),
+                                      )
+                                    : item.abi ??
+                                          (item.platform == 'android'
+                                              ? universalApk
+                                              : 'Windows x64'),
+                              ),
+                            ),
+                        ],
+                        onChanged: _busy
+                            ? null
+                            : (value) => setState(() {
+                                _assetName = value;
+                                _file = null;
+                                _progress = null;
+                                _latencies = {};
+                              }),
                       ),
                     ),
-                  ),
-                  trailing: Text(
-                    r.milliseconds == null ? t.failed : '${r.milliseconds} ms',
-                  ),
+                    if (_older)
+                      PageModule(
+                        child: Text(
+                          extra.pick(
+                            'Downgrading needs an external backup. Android normally requires uninstalling first; unsupported data cannot be restored.',
+                            '降级前必须导出外部备份。Android 通常需要先卸载再安装；旧版不支持的数据无法恢复。',
+                            '降級前必須匯出外部備份。Android 通常需要先解除安裝再安裝；舊版不支援的資料無法恢復。',
+                          ),
+                        ),
+                      ),
+                    PageModule(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 2,
+                        children: [
+                          Text(
+                            _asset!.platform == 'android' && _asset!.abi == null
+                                ? localeParenthetical(
+                                    locale,
+                                    _asset!.name,
+                                    universalApk,
+                                  )
+                                : _asset!.name,
+                          ),
+                          Text(
+                            '${(_asset!.size / 1024 / 1024).toStringAsFixed(1)} MB',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!_asset!.verifiable) ...[
+                      PageModule(child: Text(t.unverified)),
+                      PageModule(
+                        child: TextButton(
+                          onPressed: () => launchUrl(
+                            Uri.parse(_release!.releaseUrl),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                          child: Text(
+                            extra.pick(
+                              'View official release',
+                              '查看官方发布页',
+                              '查看官方發佈頁',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    PageModule(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _source ?? 'automatic',
+                        isExpanded: true,
+                        decoration: InputDecoration(labelText: t.source),
+                        items: [
+                          DropdownMenuItem(
+                            value: 'automatic',
+                            child: Text(
+                              t.automatic,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          for (final source in _sources)
+                            DropdownMenuItem(
+                              value: source.prefix,
+                              child: Text(source.name),
+                            ),
+                        ],
+                        onChanged: _busy
+                            ? null
+                            : (value) async {
+                                setState(
+                                  () => _source = value == 'automatic'
+                                      ? null
+                                      : value,
+                                );
+                                await ref
+                                    .read(appUpdateServiceProvider)
+                                    .savePreferences({
+                                      ..._prefs,
+                                      'source': _source,
+                                    });
+                                await _load();
+                              },
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        PageModule(
+                          child: OutlinedButton(
+                            onPressed: _busy
+                                ? null
+                                : () => _run(() async {
+                                    await _test();
+                                  }),
+                            child: Text(t.probe),
+                          ),
+                        ),
+                        PageModule(
+                          child: TextButton(
+                            onPressed: _busy ? null : _addSource,
+                            child: Text(t.custom),
+                          ),
+                        ),
+                      ],
+                    ),
+                    for (final (index, r) in _latencies.values.indexed) ...[
+                      if (index > 0) const Divider(height: 1),
+                      PageModule(
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(r.source.name),
+                          subtitle: Text(
+                            MaterialLocalizations.of(context).formatTimeOfDay(
+                              TimeOfDay.fromDateTime(r.testedAt.toLocal()),
+                              alwaysUse24HourFormat:
+                                  MediaQuery.alwaysUse24HourFormatOf(context),
+                            ),
+                          ),
+                          trailing: Text(
+                            r.milliseconds == null
+                                ? t.failed
+                                : '${r.milliseconds} ms',
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (_progress != null) ...[
+                      LinearProgressIndicator(value: _progress),
+                      PageModule(
+                        child: Text(
+                          '${(_progress! * 100).toStringAsFixed(1)}%',
+                        ),
+                      ),
+                    ],
+                    if (_file != null) ...[
+                      PageModule(child: Text(t.verified)),
+                      if (Platform.isWindows)
+                        PageModule(child: Text(t.zipHelp)),
+                      PageModule(
+                        child: FilledButton(
+                          onPressed: _busy ? null : _install,
+                          child: Text(t.install),
+                        ),
+                      ),
+                    ],
+                    PageModule(
+                      child: FilledButton(
+                        onPressed: _busy || !_asset!.verifiable
+                            ? null
+                            : _download,
+                        child: Text(t.download),
+                      ),
+                    ),
+                    if (_operation != null)
+                      PageModule(
+                        child: TextButton(
+                          onPressed: () => _operation?.cancel(),
+                          child: Text(t.cancel),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
-            if (_progress != null) ...[
-              LinearProgressIndicator(value: _progress),
-              PageModule(
-                child: Text('${(_progress! * 100).toStringAsFixed(1)}%'),
-              ),
-            ],
-            if (_file != null) ...[
-              PageModule(child: Text(t.verified)),
-              if (Platform.isWindows) PageModule(child: Text(t.zipHelp)),
-              PageModule(
-                child: FilledButton(
-                  onPressed: _busy ? null : _install,
-                  child: Text(t.install),
-                ),
-              ),
-            ],
-            PageModule(
-              child: FilledButton(
-                onPressed: _busy || !_asset!.verifiable ? null : _download,
-                child: Text(t.download),
-              ),
+              ],
             ),
-            if (_operation != null)
-              PageModule(
-                child: TextButton(
-                  onPressed: () => _operation?.cancel(),
-                  child: Text(t.cancel),
-                ),
-              ),
           ],
         ],
       ),
@@ -631,8 +691,11 @@ class _ReleaseHistoryPageState extends ConsumerState<_ReleaseHistoryPage> {
       ),
       body: OrbitPageBody(
         child: ListView(
+          padding: settingsListPadding(context, bottom: 16),
           children: [
-            for (final item in _items)
+            for (final (index, item) in _items.indexed) ...[
+              if (index > 0)
+                const Divider(height: 1, indent: 16, endIndent: 16),
               PageModule(
                 child: ListTile(
                   title: Text('v${item.version}'),
@@ -640,6 +703,7 @@ class _ReleaseHistoryPageState extends ConsumerState<_ReleaseHistoryPage> {
                   onTap: () => Navigator.pop(context, item.version),
                 ),
               ),
+            ],
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
@@ -650,10 +714,13 @@ class _ReleaseHistoryPageState extends ConsumerState<_ReleaseHistoryPage> {
             if (_busy)
               const LinearProgressIndicator()
             else if (_more)
-              PageModule(
-                child: TextButton(
-                  onPressed: _load,
-                  child: Text(t.pick('Load more', '加载更多', '載入更多')),
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: PageModule(
+                  child: TextButton(
+                    onPressed: _load,
+                    child: Text(t.pick('Load more', '加载更多', '載入更多')),
+                  ),
                 ),
               ),
           ],

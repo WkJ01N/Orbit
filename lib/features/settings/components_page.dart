@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:orbit/core/motion/page_module.dart';
@@ -150,15 +151,13 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
               return const Center(child: CircularProgressIndicator());
             }
             return ListView(
-              padding: const EdgeInsets.symmetric(vertical: 16),
+              padding: settingsListPadding(context, bottom: 16),
               children: [
-                PageModule(
-                  child: Text(
-                    t.pick(
-                      'Download once, then use offline. System fonts and image/GIF backgrounds work without downloads.',
-                      '下载后可离线使用。系统字体、图片及 GIF 背景无需下载组件。',
-                      '下載後可離線使用。系統字體、圖片及 GIF 背景無需下載元件。',
-                    ),
+                SettingsDescription(
+                  t.pick(
+                    'Download once, then use offline. System fonts and image/GIF backgrounds work without downloads.',
+                    '下载后可离线使用。系统字体、图片及 GIF 背景无需下载组件。',
+                    '下載後可離線使用。系統字體、圖片及 GIF 背景無需下載元件。',
                   ),
                 ),
                 PageModule(
@@ -201,9 +200,11 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
                     ),
                   ),
                 ),
-                for (final item in snapshot.data!)
+                for (final item in snapshot.data!) ...[
+                  const SizedBox(height: 12),
                   PageModule(
                     child: Card(
+                      margin: EdgeInsets.zero,
                       color: item.id == widget.focusId
                           ? Theme.of(context).colorScheme.secondaryContainer
                           : null,
@@ -211,6 +212,7 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
                         padding: const EdgeInsets.all(16),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 4,
                           children: [
                             Text(
                               item.platform == 'any'
@@ -257,6 +259,7 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
                                   '下載或校驗失敗，請檢查網路後重試；已載入的元件可能需要重啟後再操作。',
                                 ),
                               ),
+                            const SizedBox(height: 4),
                             if (service.pendingRemoval.contains(item.id))
                               Text(
                                 t.pick(
@@ -292,6 +295,7 @@ class _ComponentsPageState extends ConsumerState<ComponentsPage> {
                       ),
                     ),
                   ),
+                ],
               ],
             );
           },

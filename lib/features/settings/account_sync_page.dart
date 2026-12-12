@@ -198,15 +198,20 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
                     .loadLocalJson('sync_sound_reselect'),
                 builder: (context, snapshot) =>
                     snapshot.data?['required'] == true
-                    ? PageModule(
-                        child: ListTile(
-                          leading: const Icon(Icons.volume_up_outlined),
-                          title: Text(SyncUpdateText.of(context).soundHint),
-                        ),
+                    ? Column(
+                        children: [
+                          const Divider(height: 1, indent: 16, endIndent: 16),
+                          PageModule(
+                            child: ListTile(
+                              leading: const Icon(Icons.volume_up_outlined),
+                              title: Text(SyncUpdateText.of(context).soundHint),
+                            ),
+                          ),
+                        ],
                       )
                     : const SizedBox.shrink(),
               ),
-              const Divider(),
+              const Divider(height: 1),
               const _AutoSyncSection(),
             ],
           ),
@@ -216,7 +221,7 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
             children: [
               PageModule(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  padding: const EdgeInsets.all(16),
                   child: OutlinedButton.icon(
                     key: const Key('webdav-create-snapshot'),
                     onPressed: disabled
@@ -238,6 +243,7 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
                   ),
                 ),
               ),
+              const Divider(height: 1),
               PageModule(
                 child: ListTile(
                   key: const Key('webdav-manage-snapshots'),
@@ -277,7 +283,7 @@ class _AccountSyncPageState extends ConsumerState<AccountSyncPage> {
               : () => _edit(credentials),
         ),
       ),
-      const Divider(),
+      const Divider(height: 1),
       PageModule(
         child: ListTile(
           key: const Key('webdav-disconnect'),
@@ -672,6 +678,7 @@ class _AutoSyncSection extends ConsumerWidget {
                   onChanged: (enabled) =>
                       _save(context, ref, value.copyWith(onStartup: enabled)),
                 ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
                 SwitchListTile(
                   key: const Key('webdav-auto-resume'),
                   title: Text(l10n.webdavSyncOnResume),
@@ -679,6 +686,7 @@ class _AutoSyncSection extends ConsumerWidget {
                   onChanged: (enabled) =>
                       _save(context, ref, value.copyWith(onAppResume: enabled)),
                 ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
                 SwitchListTile(
                   key: const Key('webdav-auto-local-change'),
                   title: Text(l10n.webdavSyncOnLocalChange),
@@ -689,6 +697,7 @@ class _AutoSyncSection extends ConsumerWidget {
                     value.copyWith(onLocalChange: enabled),
                   ),
                 ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
                 SwitchListTile(
                   key: const Key('webdav-auto-network'),
                   title: Text(l10n.webdavSyncOnNetworkRestored),
@@ -699,6 +708,7 @@ class _AutoSyncSection extends ConsumerWidget {
                     value.copyWith(onNetworkRestored: enabled),
                   ),
                 ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
                 SwitchListTile(
                   key: const Key('webdav-wifi-only'),
                   title: Text(l10n.webdavWifiOnly),

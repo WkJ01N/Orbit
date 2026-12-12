@@ -92,8 +92,10 @@ class CustomRemindersPage extends ConsumerWidget {
                 ],
               ),
             )
-          : ListView.builder(
-              padding: const EdgeInsets.only(bottom: 16),
+          : ListView.separated(
+              padding: settingsListPadding(context, bottom: 16),
+              separatorBuilder: (_, _) =>
+                  const Divider(height: 1, indent: 16, endIndent: 16),
               itemCount: rules.length,
               itemBuilder: (context, index) {
                 final rule = rules[index];
@@ -341,22 +343,42 @@ class _CustomReminderEditorState extends ConsumerState<CustomReminderEditor> {
   }
 
   Widget _number(String key, String label, {int min = 0, int max = 9999}) =>
-      SizedBox(
-        width: 150,
-        child: PageModule(
-          child: TextFormField(
-            key: Key('reminder-field-$key'),
-            controller: _fields[key],
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(labelText: label),
-            onChanged: (_) => setState(() {}),
-            validator: (value) {
-              final v = int.tryParse(value ?? '');
-              return v == null || v < min || v > max ? '$min–$max' : null;
-            },
-          ),
+      PageModule(
+        child: TextFormField(
+          key: Key('reminder-field-$key'),
+          controller: _fields[key],
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(labelText: label),
+          onChanged: (_) => setState(() {}),
+          validator: (value) {
+            final v = int.tryParse(value ?? '');
+            return v == null || v < min || v > max ? '$min–$max' : null;
+          },
         ),
       );
+
+  Widget _timeFields(List<Widget> fields) => LayoutBuilder(
+    builder: (context, constraints) {
+      const gap = 12.0;
+      final minWidth = 24 + 6 * MediaQuery.textScalerOf(context).scale(14);
+      final width = constraints.maxWidth;
+      // Keep four units in balanced pairs on phones, and in one row on desktop.
+      final columns = width >= fields.length * (minWidth + gap) - gap
+          ? fields.length
+          : fields.length == 4 && width >= 2 * minWidth + gap
+          ? 2
+          : 1;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final field in fields)
+            SizedBox(width: (width + gap) / columns - gap, child: field),
+        ],
+      );
+    },
+  );
+
   Widget _choice<T>(
     String label,
     T value,
@@ -462,286 +484,346 @@ class _CustomReminderEditorState extends ConsumerState<CustomReminderEditor> {
         body: Form(
           key: _form,
           child: ListView(
-            padding: const EdgeInsets.symmetric(vertical: 20),
+            padding: settingsListPadding(context),
             children: [
-              PageModule(
-                child: TextFormField(
-                  controller: _fields['name'],
-                  key: const Key('reminder-field-name'),
-                  decoration: InputDecoration(labelText: l.reminderName),
-                  validator: (v) =>
-                      v == null || v.trim().isEmpty ? l.reminderInvalid : null,
-                ),
-              ),
-              _choice(
-                l.reminderBasis,
-                _rule.basis,
-                ReminderTimeBasis.values,
-                [l.reminderStart, l.reminderEnd, l.reminderDate],
-                (v) => _rule = _rule.copyWith(basis: v),
-              ),
-              if (_rule.basis == ReminderTimeBasis.date) ...[
-                _choice(
-                  l.reminderDateOffset,
-                  _dateDirection,
-                  [-1, 0, 1],
-                  [l.reminderBefore, l.reminderSameDay, l.reminderAfter],
-                  (v) => _dateDirection = v,
-                ),
-                if (_dateDirection != 0) _number('dateDays', l.reminderDays),
-                const SizedBox(height: 12),
-                PageModule(child: Text(l.reminderFixedTime)),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  children: [
-                    _number('clockHours', l.reminderHours, max: 23),
-                    _number('clockMinutes', l.reminderMinutes, max: 59),
-                    _number('clockSeconds', l.reminderSeconds, max: 59),
-                  ],
-                ),
-              ] else ...[
-                _choice(
-                  '${l.reminderBefore} / ${l.reminderAfter}',
-                  _after,
-                  [false, true],
-                  [l.reminderBefore, l.reminderAfter],
-                  (v) => _after = v,
-                ),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  children: [
-                    _number('days', l.reminderDays),
-                    _number('hours', l.reminderHours),
-                    _number('minutes', l.reminderMinutes, max: 59),
-                    _number('seconds', l.reminderSeconds, max: 59),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 16),
-              _choice(
-                l.reminderScope,
-                _rule.scope,
-                ReminderCourseScope.values,
-                [l.reminderAll, l.reminderSeries, l.reminderSessions],
-                (v) => _rule = _rule.copyWith(scope: v, courseKeys: []),
-              ),
-              if (_rule.scope != ReminderCourseScope.all)
-                PageModule(
-                  child: ListTile(
-                    title: Text(l.reminderScope),
-                    subtitle: Text('${_rule.courseKeys.length}'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _courses(sessions),
-                  ),
-                ),
-              const SizedBox(height: 16),
-              PageModule(child: Text(l.reminderWeekdays)),
-              Wrap(
-                spacing: 8,
+              SettingsGroup(
+                horizontalMargin: 0,
                 children: [
-                  for (var d = 1; d <= 7; d++)
-                    FilterChip(
-                      label: PageModule(
-                        child: Text(l.reminderFilterWeekdays.split('|')[d - 1]),
-                      ),
-                      selected: _rule.weekdays.contains(d),
-                      onSelected: (v) => setState(
-                        () => _rule = _rule.copyWith(
-                          weekdays: v
-                              ? [..._rule.weekdays, d]
-                              : _rule.weekdays.where((x) => x != d).toList(),
+                  SettingsFormFields(
+                    children: [
+                      PageModule(
+                        child: TextFormField(
+                          controller: _fields['name'],
+                          key: const Key('reminder-field-name'),
+                          decoration: InputDecoration(
+                            labelText: l.reminderName,
+                          ),
+                          validator: (v) => v == null || v.trim().isEmpty
+                              ? l.reminderInvalid
+                              : null,
                         ),
                       ),
-                    ),
-                ],
-              ),
-              PageModule(child: Text(l.reminderTypes)),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final t in sessions.map((s) => s.classType).toSet())
-                    FilterChip(
-                      label: PageModule(child: Text(t)),
-                      selected: _rule.classTypes.contains(t),
-                      onSelected: (v) => setState(
-                        () => _rule = _rule.copyWith(
-                          classTypes: v
-                              ? [..._rule.classTypes, t]
-                              : _rule.classTypes.where((x) => x != t).toList(),
-                        ),
+                      _choice(
+                        l.reminderBasis,
+                        _rule.basis,
+                        ReminderTimeBasis.values,
+                        [l.reminderStart, l.reminderEnd, l.reminderDate],
+                        (v) => _rule = _rule.copyWith(basis: v),
                       ),
-                    ),
-                ],
-              ),
-              PageModule(
-                child: ListTile(
-                  title: Text(l.reminderDateRange),
-                  subtitle: Text(
-                    '${_rule.dateFrom ?? ''} – ${_rule.dateTo ?? ''}',
-                  ),
-                  trailing: const Icon(Icons.date_range),
-                  onTap: () async {
-                    final range = await showDateRangePicker(
-                      context: context,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime(2100),
-                      initialDateRange:
-                          _rule.dateFrom != null && _rule.dateTo != null
-                          ? DateTimeRange(
-                              start: _rule.dateFrom!,
-                              end: _rule.dateTo!,
-                            )
-                          : null,
-                    );
-                    if (range != null && mounted) {
-                      setState(
-                        () => _rule = _rule.copyWith(
-                          dateFrom: range.start,
-                          dateTo: range.end,
+                      if (_rule.basis == ReminderTimeBasis.date) ...[
+                        _choice(
+                          l.reminderDateOffset,
+                          _dateDirection,
+                          [-1, 0, 1],
+                          [
+                            l.reminderBefore,
+                            l.reminderSameDay,
+                            l.reminderAfter,
+                          ],
+                          (v) => _dateDirection = v,
                         ),
-                      );
-                    }
-                  },
-                ),
-              ),
-              if (_rule.dateFrom != null)
-                PageModule(
-                  child: TextButton(
-                    onPressed: () => setState(
-                      () => _rule = _rule.copyWith(clearDates: true),
-                    ),
-                    child: Text(l.reminderClearFilter),
-                  ),
-                ),
-              for (final entry in {
-                'title': l.reminderTitle,
-                'body': l.reminderBody,
-              }.entries) ...[
-                PageModule(
-                  child: TextFormField(
-                    controller: _fields[entry.key],
-                    minLines: 1,
-                    maxLines: entry.key == 'body' ? 5 : 1,
-                    textAlignVertical: TextAlignVertical.top,
-                    decoration: InputDecoration(
-                      labelText: entry.value,
-                      errorMaxLines: 3,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 12,
-                      ),
-                      border: const OutlineInputBorder(),
-                      errorText:
-                          invalidReminderVariables(
-                            _fields[entry.key]!.text,
-                          ).isEmpty
-                          ? null
-                          : '${l.reminderInvalid}: ${invalidReminderVariables(_fields[entry.key]!.text).join(', ')}',
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                ReminderVariableButtons(
-                  controller: _fields[entry.key]!,
-                  variables: reminderVariables,
-                  onChanged: () => setState(() {}),
-                ),
-                const SizedBox(height: 16),
-              ],
-              Wrap(
-                spacing: 12,
-                children: [
-                  _number('count', l.reminderCount, min: 1, max: 100),
-                  _number(
-                    'interval',
-                    l.reminderInterval,
-                    min: 1,
-                    max: 2147483647,
+                        if (_dateDirection != 0)
+                          _number('dateDays', l.reminderDays),
+                        PageModule(child: Text(l.reminderFixedTime)),
+                        _timeFields([
+                          _number('clockHours', l.reminderHours, max: 23),
+                          _number('clockMinutes', l.reminderMinutes, max: 59),
+                          _number('clockSeconds', l.reminderSeconds, max: 59),
+                        ]),
+                      ] else ...[
+                        _choice(
+                          '${l.reminderBefore} / ${l.reminderAfter}',
+                          _after,
+                          [false, true],
+                          [l.reminderBefore, l.reminderAfter],
+                          (v) => _after = v,
+                        ),
+                        _timeFields([
+                          _number('days', l.reminderDays),
+                          _number('hours', l.reminderHours),
+                          _number('minutes', l.reminderMinutes, max: 59),
+                          _number('seconds', l.reminderSeconds, max: 59),
+                        ]),
+                      ],
+                    ],
                   ),
                 ],
               ),
-              PageModule(
-                child: SwitchListTile(
-                  title: Text(l.reminderUntilAck),
-                  value:
-                      _rule.repeatMode == ReminderRepeatMode.untilAcknowledged,
-                  onChanged: (v) => setState(
-                    () => _rule = _rule.copyWith(
-                      repeatMode: v
-                          ? ReminderRepeatMode.untilAcknowledged
-                          : ReminderRepeatMode.fixed,
-                    ),
-                  ),
-                ),
-              ),
-              _choice(
-                l.reminderStrong,
-                _rule.strength,
-                ReminderStrength.values,
-                [l.reminderInherit, l.reminderNormal, l.reminderStrong],
-                (v) => _rule = _rule.copyWith(strength: v),
-              ),
-              if (_rule.strength != ReminderStrength.normal) ...[
-                PageModule(
-                  child: SwitchListTile(
-                    title: Text(l.reminderOverride),
-                    value: _rule.strongOverride != null,
-                    onChanged: (v) => setState(
-                      () => _rule = _rule.copyWith(
-                        strongOverride: v
-                            ? ref.read(reminderSettingsProvider).value!.strong
-                            : null,
-                        clearStrongOverride: !v,
+              SettingsGroup(
+                horizontalMargin: 0,
+                children: [
+                  SettingsFormFields(
+                    children: [
+                      _choice(
+                        l.reminderScope,
+                        _rule.scope,
+                        ReminderCourseScope.values,
+                        [l.reminderAll, l.reminderSeries, l.reminderSessions],
+                        (v) => _rule = _rule.copyWith(scope: v, courseKeys: []),
                       ),
-                    ),
-                  ),
-                ),
-                if (_rule.strongOverride != null)
-                  PageModule(
-                    child: ListTile(
-                      title: Text(l.reminderStrongConfig),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () async {
-                        final value =
-                            await Navigator.push<StrongReminderSettings>(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => StrongReminderPage(
-                                  initial: _rule.strongOverride!,
-                                  showTargets: false,
+                      if (_rule.scope != ReminderCourseScope.all)
+                        PageModule(
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(l.reminderScope),
+                            subtitle: Text('${_rule.courseKeys.length}'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _courses(sessions),
+                          ),
+                        ),
+                      PageModule(child: Text(l.reminderWeekdays)),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (var d = 1; d <= 7; d++)
+                            FilterChip(
+                              label: PageModule(
+                                child: Text(
+                                  l.reminderFilterWeekdays.split('|')[d - 1],
                                 ),
                               ),
+                              selected: _rule.weekdays.contains(d),
+                              onSelected: (v) => setState(
+                                () => _rule = _rule.copyWith(
+                                  weekdays: v
+                                      ? [..._rule.weekdays, d]
+                                      : _rule.weekdays
+                                            .where((x) => x != d)
+                                            .toList(),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      PageModule(child: Text(l.reminderTypes)),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final t
+                              in sessions.map((s) => s.classType).toSet())
+                            FilterChip(
+                              label: PageModule(child: Text(t)),
+                              selected: _rule.classTypes.contains(t),
+                              onSelected: (v) => setState(
+                                () => _rule = _rule.copyWith(
+                                  classTypes: v
+                                      ? [..._rule.classTypes, t]
+                                      : _rule.classTypes
+                                            .where((x) => x != t)
+                                            .toList(),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      PageModule(
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(l.reminderDateRange),
+                          subtitle: Text(
+                            '${_rule.dateFrom ?? ''} – ${_rule.dateTo ?? ''}',
+                          ),
+                          trailing: const Icon(Icons.date_range),
+                          onTap: () async {
+                            final range = await showDateRangePicker(
+                              context: context,
+                              firstDate: DateTime(2000),
+                              lastDate: DateTime(2100),
+                              initialDateRange:
+                                  _rule.dateFrom != null && _rule.dateTo != null
+                                  ? DateTimeRange(
+                                      start: _rule.dateFrom!,
+                                      end: _rule.dateTo!,
+                                    )
+                                  : null,
                             );
-                        if (value != null && mounted) {
-                          setState(
-                            () => _rule = _rule.copyWith(strongOverride: value),
-                          );
-                        }
-                      },
-                    ),
+                            if (range != null && mounted) {
+                              setState(
+                                () => _rule = _rule.copyWith(
+                                  dateFrom: range.start,
+                                  dateTo: range.end,
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                      if (_rule.dateFrom != null)
+                        PageModule(
+                          child: TextButton(
+                            onPressed: () => setState(
+                              () => _rule = _rule.copyWith(clearDates: true),
+                            ),
+                            child: Text(l.reminderClearFilter),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
-              const SizedBox(height: 20),
-              PageModule(
-                child: Text(
-                  '${l.reminderPreview} (${matches.length})',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+                ],
               ),
-              for (final spec in preview.take(5))
-                PageModule(
-                  child: ListTile(
-                    title: Text(spec.title),
-                    subtitle: Text(
-                      '${reminderTimestamp(spec.fireAt)}\n${spec.body}',
+              SettingsGroup(
+                horizontalMargin: 0,
+                children: [
+                  SettingsFormFields(
+                    children: [
+                      for (final entry in {
+                        'title': l.reminderTitle,
+                        'body': l.reminderBody,
+                      }.entries) ...[
+                        PageModule(
+                          child: TextFormField(
+                            controller: _fields[entry.key],
+                            minLines: 1,
+                            maxLines: entry.key == 'body' ? 5 : 1,
+                            textAlignVertical: TextAlignVertical.top,
+                            decoration: InputDecoration(
+                              labelText: entry.value,
+                              errorMaxLines: 3,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
+                              border: const OutlineInputBorder(),
+                              errorText:
+                                  invalidReminderVariables(
+                                    _fields[entry.key]!.text,
+                                  ).isEmpty
+                                  ? null
+                                  : '${l.reminderInvalid}: ${invalidReminderVariables(_fields[entry.key]!.text).join(', ')}',
+                            ),
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ),
+                        ReminderVariableButtons(
+                          controller: _fields[entry.key]!,
+                          variables: reminderVariables,
+                          onChanged: () => setState(() {}),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+              SettingsGroup(
+                horizontalMargin: 0,
+                children: [
+                  SettingsFormFields(
+                    children: [
+                      _number('count', l.reminderCount, min: 1, max: 100),
+                      _number(
+                        'interval',
+                        l.reminderInterval,
+                        min: 1,
+                        max: 2147483647,
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 1),
+                  PageModule(
+                    child: SwitchListTile(
+                      title: Text(l.reminderUntilAck),
+                      value:
+                          _rule.repeatMode ==
+                          ReminderRepeatMode.untilAcknowledged,
+                      onChanged: (v) => setState(
+                        () => _rule = _rule.copyWith(
+                          repeatMode: v
+                              ? ReminderRepeatMode.untilAcknowledged
+                              : ReminderRepeatMode.fixed,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              PageModule(child: Text(l.reminderTimingNotice)),
-              const SizedBox(height: 24),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: _choice(
+                      l.reminderStrong,
+                      _rule.strength,
+                      ReminderStrength.values,
+                      [l.reminderInherit, l.reminderNormal, l.reminderStrong],
+                      (v) => _rule = _rule.copyWith(strength: v),
+                    ),
+                  ),
+                  if (_rule.strength != ReminderStrength.normal) ...[
+                    const Divider(height: 1),
+                    PageModule(
+                      child: SwitchListTile(
+                        title: Text(l.reminderOverride),
+                        value: _rule.strongOverride != null,
+                        onChanged: (v) => setState(
+                          () => _rule = _rule.copyWith(
+                            strongOverride: v
+                                ? ref
+                                      .read(reminderSettingsProvider)
+                                      .value!
+                                      .strong
+                                : null,
+                            clearStrongOverride: !v,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_rule.strongOverride != null) ...[
+                      const Divider(height: 1),
+                      PageModule(
+                        child: ListTile(
+                          title: Text(l.reminderStrongConfig),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            final value =
+                                await Navigator.push<StrongReminderSettings>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => StrongReminderPage(
+                                      initial: _rule.strongOverride!,
+                                      showTargets: false,
+                                    ),
+                                  ),
+                                );
+                            if (value != null && mounted) {
+                              setState(
+                                () => _rule = _rule.copyWith(
+                                  strongOverride: value,
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+              SettingsGroup(
+                horizontalMargin: 0,
+                title: '${l.reminderPreview} (${matches.length})',
+                divided: true,
+                children: [
+                  for (final spec in preview.take(5))
+                    PageModule(
+                      child: ListTile(
+                        title: Text(spec.title),
+                        subtitle: Text(
+                          '${reminderTimestamp(spec.fireAt)}\n${spec.body}',
+                        ),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: PageModule(
+                      child: Text(
+                        l.reminderTimingNotice,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),

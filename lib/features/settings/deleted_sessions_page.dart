@@ -153,6 +153,10 @@ class _DeletedSessionsPageState extends ConsumerState<DeletedSessionsPage> {
             children: [
               Expanded(
                 child: ListView.separated(
+                  padding: EdgeInsets.only(
+                    top: 16,
+                    bottom: 16 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   itemCount: sessions.length,
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, index) {

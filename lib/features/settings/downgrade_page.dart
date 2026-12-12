@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -248,77 +249,98 @@ class _DowngradePageState extends ConsumerState<DowngradePage> {
       ),
       body: OrbitPageBody(
         child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 16),
+          padding: settingsListPadding(context),
           children: [
-            PageModule(child: Text('v${widget.release.version}')),
-            PageModule(
-              child: Text(
-                t.pick(
-                  'A lower Android version normally requires uninstalling Orbit, which removes local data. Save the backup and installer outside the app first.',
-                  'Android 安装较低版本通常需要先卸载 Orbit，本地数据会被删除。请先把备份和安装包保存到应用外。',
-                  'Android 安裝較低版本通常需要先解除安裝 Orbit，本機資料會被刪除。請先把備份和安裝包儲存至應用外。',
+            SettingsGroup(
+              horizontalMargin: 0,
+              children: [
+                SettingsFormFields(
+                  children: [
+                    PageModule(child: Text('v${widget.release.version}')),
+                    PageModule(
+                      child: Text(
+                        t.pick(
+                          'A lower Android version normally requires uninstalling Orbit, which removes local data. Save the backup and installer outside the app first.',
+                          'Android 安装较低版本通常需要先卸载 Orbit，本地数据会被删除。请先把备份和安装包保存到应用外。',
+                          'Android 安裝較低版本通常需要先解除安裝 Orbit，本機資料會被刪除。請先把備份和安裝包儲存至應用外。',
+                        ),
+                      ),
+                    ),
+                    if (DowngradeService.backupVersionFor(
+                          widget.release.version,
+                        ) ==
+                        null)
+                      PageModule(
+                        child: Text(
+                          t.pick(
+                            'No verified data conversion for this release.',
+                            '该版本未做数据适配。',
+                            '此版本未做資料適配。',
+                          ),
+                        ),
+                      ),
+                    if (_error != null) SelectableText(_error!),
+                    if (_busy) const LinearProgressIndicator(),
+                    PageModule(
+                      child: FilledButton(
+                        onPressed: _busy ? null : _export,
+                        child: Text(
+                          t.pick(
+                            'Export verified protection bundle',
+                            '导出并校验保护包',
+                            '匯出並校驗保護包',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ),
-            if (DowngradeService.backupVersionFor(widget.release.version) ==
-                null)
-              PageModule(
-                child: Text(
-                  t.pick(
-                    'No verified data conversion for this release.',
-                    '该版本未做数据适配。',
-                    '此版本未做資料適配。',
-                  ),
-                ),
-              ),
-            if (_error != null) SelectableText(_error!),
-            if (_busy) const LinearProgressIndicator(),
-            PageModule(
-              child: FilledButton(
-                onPressed: _busy ? null : _export,
-                child: Text(
-                  t.pick(
-                    'Export verified protection bundle',
-                    '导出并校验保护包',
-                    '匯出並校驗保護包',
-                  ),
-                ),
-              ),
+              ],
             ),
             if (_exported) ...[
-              PageModule(
-                child: Text(
-                  t.pick(
-                    'Protection bundle saved and verified. Extract it before proceeding.',
-                    '保护包已保存并校验。请先解压，再继续操作。',
-                    '保護包已儲存並校驗。請先解壓，再繼續操作。',
+              SettingsGroup(
+                horizontalMargin: 0,
+                children: [
+                  SettingsFormFields(
+                    children: [
+                      PageModule(
+                        child: Text(
+                          t.pick(
+                            'Protection bundle saved and verified. Extract it before proceeding.',
+                            '保护包已保存并校验。请先解压，再继续操作。',
+                            '保護包已儲存並校驗。請先解壓，再繼續操作。',
+                          ),
+                        ),
+                      ),
+                      PageModule(
+                        child: CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _acknowledged,
+                          onChanged: (value) =>
+                              setState(() => _acknowledged = value ?? false),
+                          title: Text(
+                            t.pick(
+                              'I have the backup and installer, and understand the listed losses.',
+                              '我已取得备份与安装包，并理解列出的数据损失。',
+                              '我已取得備份與安裝包，並理解列出的資料損失。',
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_acknowledged)
+                        PageModule(
+                          child: Text(
+                            t.pick(
+                              'Close Orbit. Follow README.txt in the exported bundle to uninstall/reinstall and restore the compatible file.',
+                              '请退出 Orbit，按保护包 README.txt 指引手动卸载重装并恢复兼容备份。',
+                              '請退出 Orbit，按保護包 README.txt 指引手動解除安裝、重裝並恢復相容備份。',
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                ),
+                ],
               ),
-              PageModule(
-                child: CheckboxListTile(
-                  value: _acknowledged,
-                  onChanged: (value) =>
-                      setState(() => _acknowledged = value ?? false),
-                  title: Text(
-                    t.pick(
-                      'I have the backup and installer, and understand the listed losses.',
-                      '我已取得备份与安装包，并理解列出的数据损失。',
-                      '我已取得備份與安裝包，並理解列出的資料損失。',
-                    ),
-                  ),
-                ),
-              ),
-              if (_acknowledged)
-                PageModule(
-                  child: Text(
-                    t.pick(
-                      'Close Orbit. Follow README.txt in the exported bundle to uninstall/reinstall and restore the compatible file.',
-                      '请退出 Orbit，按保护包 README.txt 指引手动卸载重装并恢复兼容备份。',
-                      '請退出 Orbit，按保護包 README.txt 指引手動解除安裝、重裝並恢復相容備份。',
-                    ),
-                  ),
-                ),
             ],
           ],
         ),

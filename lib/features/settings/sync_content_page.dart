@@ -3,6 +3,7 @@ import 'package:orbit/features/settings/webdav_connection_form.dart'
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/motion/page_module.dart';
+import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -98,10 +99,13 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                   for (final c in preview.conflicts)
                     PageModule(
                       child: ListTile(
+                        contentPadding: EdgeInsets.zero,
                         title: Text(
                           '${c.remote.payload['title'] ?? c.remote.payload['courseName'] ?? c.remote.id}${c.remote.deleted ? ' 🗑' : ''}',
                         ),
                         subtitle: Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
                           children: [
                             for (final local in [true, false])
                               ChoiceChip(
@@ -214,15 +218,17 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                   : PageModule(child: Text(error)),
             )
           : ListView(
+              padding: settingsListPadding(context),
               children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: PageModule(child: Text(t.scopeHint)),
-                ),
-                if (_busy) const LinearProgressIndicator(),
+                SettingsDescription(t.scopeHint),
+                if (_busy)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 16),
+                    child: LinearProgressIndicator(),
+                  ),
                 if (error != null)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
                     child: PageModule(child: Text(error)),
                   ),
                 RadioGroup<SyncScopeMode>(
@@ -230,7 +236,9 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                   onChanged: (v) {
                     if (!_busy && v != null) _switchMode(v);
                   },
-                  child: Column(
+                  child: SettingsGroup(
+                    horizontalMargin: 0,
+                    divided: true,
                     children: [
                       PageModule(
                         child: RadioListTile(
@@ -247,23 +255,36 @@ class _SyncContentPageState extends ConsumerState<SyncContentPage> {
                     ],
                   ),
                 ),
-                for (final c in content.pending)
-                  PageModule(
-                    child: ListTile(
-                      leading: const Icon(Icons.merge),
-                      title: Text('${t.preview}: ${t.category(c)}'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: _busy ? null : () => _change(c, true),
-                    ),
+                if (content.pending.isNotEmpty)
+                  SettingsGroup(
+                    horizontalMargin: 0,
+                    divided: true,
+                    children: [
+                      for (final c in content.pending)
+                        PageModule(
+                          child: ListTile(
+                            leading: const Icon(Icons.merge),
+                            title: Text('${t.preview}: ${t.category(c)}'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: _busy ? null : () => _change(c, true),
+                          ),
+                        ),
+                    ],
                   ),
-                for (final c in SyncCategory.values)
-                  PageModule(
-                    child: SwitchListTile(
-                      title: Text(t.category(c)),
-                      value: content.selection.enabled.contains(c),
-                      onChanged: _busy ? null : (v) => _change(c, v),
-                    ),
-                  ),
+                SettingsGroup(
+                  horizontalMargin: 0,
+                  divided: true,
+                  children: [
+                    for (final c in SyncCategory.values)
+                      PageModule(
+                        child: SwitchListTile(
+                          title: Text(t.category(c)),
+                          value: content.selection.enabled.contains(c),
+                          onChanged: _busy ? null : (v) => _change(c, v),
+                        ),
+                      ),
+                  ],
+                ),
               ],
             ),
     );

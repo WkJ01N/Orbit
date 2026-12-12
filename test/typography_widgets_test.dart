@@ -82,6 +82,7 @@ void main() {
           find.byKey(const Key('font-option-maiyuan')),
           250,
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('font-option-maiyuan')));
         await tester.pumpAndSettle();
         expect(container.read(typographySettingsProvider).appFontId, 'system');
@@ -89,6 +90,7 @@ void main() {
           find.byKey(const Key('apply-font')),
           -250,
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('apply-font')));
         await tester.pumpAndSettle();
         expect(container.read(typographySettingsProvider).appFontId, 'maiyuan');
@@ -97,6 +99,7 @@ void main() {
           'nunito',
         );
         await tester.ensureVisible(find.byKey(const Key('launch-font-choice')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('launch-font-choice')));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(

@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/models/v162_text.dart';
 import 'package:orbit/models/v163_text.dart';
@@ -176,111 +177,132 @@ class _TypographySettingsPageState
       appBar: AppBar(title: PageModule(child: Text(text.title))),
       body: OrbitPageBody(
         child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 16),
+          padding: settingsListPadding(context),
           children: [
-            PageModule(child: Text(text.independent)),
-            if (value.loadWarning)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: PageModule(child: Text(text.warning)),
-              ),
-            for (final launch in [false, true])
-              PageModule(
-                child: ListTile(
-                  key: Key(launch ? 'launch-font-choice' : 'app-font-choice'),
-                  enabled: !_busy,
-                  title: Text(launch ? text.launch : text.app),
-                  subtitle: Text(
-                    text.name(
-                      launch ? value.launchFontId : value.appFontId,
-                      value
-                          .imports[launch
-                              ? value.launchFontId
-                              : value.appFontId]
-                          ?.name,
-                    ),
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => FontPickerPage(launch: launch),
-                    ),
-                  ),
-                ),
-              ),
-            if (value.appFontId != defaults.appFontId ||
-                value.launchFontId != defaults.launchFontId)
-              PageModule(
-                child: TextButton.icon(
-                  key: const Key('restore-default-fonts'),
-                  onPressed: _busy
-                      ? null
-                      : () => _run(
-                          ref
-                              .read(typographySettingsProvider.notifier)
-                              .restoreDefaults,
-                        ),
-                  icon: const Icon(Icons.restore),
-                  label: Text(
-                    text.t(
-                      'Restore both default fonts',
-                      '恢复界面与开屏默认字体',
-                      '還原介面與啟動畫面預設字型',
-                    ),
-                  ),
-                ),
-              ),
-            PageModule(
-              child: ListTile(
-                leading: const Icon(Icons.font_download_outlined),
-                title: Text(V162Text.of(context).fallbacks),
-                subtitle: Text(V163Text.of(context).fallbackDescription),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _busy
-                    ? null
-                    : () => Navigator.push<void>(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const FallbackFontsPage(),
+            SettingsDescription(text.independent),
+            if (value.loadWarning) SettingsDescription(text.warning),
+            SettingsGroup(
+              horizontalMargin: 0,
+              divided: true,
+              children: [
+                for (final launch in [false, true])
+                  PageModule(
+                    child: ListTile(
+                      key: Key(
+                        launch ? 'launch-font-choice' : 'app-font-choice',
+                      ),
+                      enabled: !_busy,
+                      title: Text(launch ? text.launch : text.app),
+                      subtitle: Text(
+                        text.name(
+                          launch ? value.launchFontId : value.appFontId,
+                          value
+                              .imports[launch
+                                  ? value.launchFontId
+                                  : value.appFontId]
+                              ?.name,
                         ),
                       ),
-              ),
-            ),
-            const Divider(),
-            PageModule(
-              child: FilledButton.tonalIcon(
-                style: AppTheme.tonalButtonStyle(context),
-                onPressed: _busy ? null : _import,
-                icon: const Icon(Icons.file_upload_outlined),
-                label: Text(text.importFont),
-              ),
-            ),
-            const SizedBox(height: 8),
-            PageModule(child: Text(text.importHint)),
-            const SizedBox(height: 20),
-            PageModule(
-              child: Text(
-                text.imported,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-            for (final font in value.imports.values)
-              PageModule(
-                child: ListTile(
-                  title: Text(font.name),
-                  subtitle: Text(font.extension.toUpperCase()),
-                  trailing: PopupMenuButton<String>(
-                    enabled: !_busy,
-                    onSelected: (value) =>
-                        value == 'rename' ? _rename(font) : _delete(font),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(value: 'rename', child: Text(text.rename)),
-                      PopupMenuItem(value: 'delete', child: Text(text.delete)),
-                    ],
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => FontPickerPage(launch: launch),
+                        ),
+                      ),
+                    ),
+                  ),
+                PageModule(
+                  child: ListTile(
+                    title: Text(V162Text.of(context).fallbacks),
+                    subtitle: Text(V163Text.of(context).fallbackDescription),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _busy
+                        ? null
+                        : () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const FallbackFontsPage(),
+                            ),
+                          ),
                   ),
                 ),
-              ),
+                if (value.appFontId != defaults.appFontId ||
+                    value.launchFontId != defaults.launchFontId)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: PageModule(
+                      child: TextButton.icon(
+                        key: const Key('restore-default-fonts'),
+                        onPressed: _busy
+                            ? null
+                            : () => _run(
+                                ref
+                                    .read(typographySettingsProvider.notifier)
+                                    .restoreDefaults,
+                              ),
+                        icon: const Icon(Icons.restore),
+                        label: Text(
+                          text.t(
+                            'Restore both default fonts',
+                            '恢复界面与开屏默认字体',
+                            '還原介面與啟動畫面預設字型',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            SettingsGroup(
+              horizontalMargin: 0,
+              title: text.imported,
+              divided: true,
+              children: [
+                SettingsFormFields(
+                  children: [
+                    PageModule(
+                      child: FilledButton.tonalIcon(
+                        style: AppTheme.tonalButtonStyle(context),
+                        onPressed: _busy ? null : _import,
+                        icon: const Icon(Icons.file_upload_outlined),
+                        label: Text(text.importFont),
+                      ),
+                    ),
+                    PageModule(
+                      child: Text(
+                        text.importHint,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                for (final font in value.imports.values)
+                  PageModule(
+                    child: ListTile(
+                      title: Text(font.name),
+                      subtitle: Text(font.extension.toUpperCase()),
+                      trailing: PopupMenuButton<String>(
+                        enabled: !_busy,
+                        onSelected: (value) =>
+                            value == 'rename' ? _rename(font) : _delete(font),
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'rename',
+                            child: Text(text.rename),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(text.delete),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ],
         ),
       ),
@@ -361,89 +383,119 @@ class _FallbackFontsPageState extends ConsumerState<FallbackFontsPage> {
       appBar: AppBar(title: PageModule(child: Text(t.fallbacks))),
       body: OrbitPageBody(
         child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 16),
+          padding: settingsListPadding(context),
           children: [
-            PageModule(child: Text(t.fallbackHint)),
-            const SizedBox(height: 16),
-            ReorderableListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              buildDefaultDragHandles: false,
-              itemCount: value.fallbackFontIds.length,
-              onReorderItem: (old, next) {
-                if (_busy) return;
-                final ids = [...value.fallbackFontIds];
-                ids.insert(next, ids.removeAt(old));
-                _save(ids);
-              },
-              itemBuilder: (_, index) {
-                final id = value.fallbackFontIds[index];
-                return PageModule(
-                  key: ValueKey(id),
-                  child: ListTile(
-                    key: ValueKey(id),
-                    leading: CircleAvatar(child: Text('${index + 1}')),
-                    title: Text(names.name(id, value.imports[id]?.name)),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: names.delete,
-                          onPressed: _busy
-                              ? null
-                              : () => _save(
-                                  value.fallbackFontIds
-                                      .where((f) => f != id)
-                                      .toList(),
+            SettingsDescription(t.fallbackHint),
+            SettingsGroup(
+              horizontalMargin: 0,
+              divided: true,
+              children: [
+                if (value.fallbackFontIds.isNotEmpty)
+                  ReorderableListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    itemCount: value.fallbackFontIds.length,
+                    onReorderItem: (old, next) {
+                      if (_busy) return;
+                      final ids = [...value.fallbackFontIds];
+                      ids.insert(next, ids.removeAt(old));
+                      _save(ids);
+                    },
+                    itemBuilder: (_, index) {
+                      final id = value.fallbackFontIds[index];
+                      return PageModule(
+                        key: ValueKey(id),
+                        child: Column(
+                          children: [
+                            if (index > 0)
+                              const Divider(
+                                height: 1,
+                                indent: 16,
+                                endIndent: 16,
+                              ),
+                            ListTile(
+                              key: ValueKey(id),
+                              leading: CircleAvatar(
+                                child: Text('${index + 1}'),
+                              ),
+                              title: Text(
+                                names.name(id, value.imports[id]?.name),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: names.delete,
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _save(
+                                            value.fallbackFontIds
+                                                .where((f) => f != id)
+                                                .toList(),
+                                          ),
+                                    icon: const Icon(Icons.close),
+                                  ),
+                                  ReorderableDragStartListener(
+                                    index: index,
+                                    enabled: !_busy,
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(12),
+                                      child: Icon(Icons.drag_handle),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                if (value.fallbackFontIds.length < 3)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: PageModule(
+                      child: FilledButton.tonalIcon(
+                        style: AppTheme.tonalButtonStyle(context),
+                        onPressed: _busy
+                            ? null
+                            : () => Navigator.push<void>(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const FontPickerPage(
+                                    launch: false,
+                                    fallback: true,
+                                  ),
                                 ),
-                          icon: const Icon(Icons.close),
-                        ),
-                        ReorderableDragStartListener(
-                          index: index,
-                          enabled: !_busy,
-                          child: const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Icon(Icons.drag_handle),
-                          ),
-                        ),
-                      ],
+                              ),
+                        icon: const Icon(Icons.add),
+                        label: Text(t.addFallback),
+                      ),
                     ),
                   ),
-                );
-              },
-            ),
-            if (value.fallbackFontIds.length < 3)
-              PageModule(
-                child: FilledButton.tonalIcon(
-                  style: AppTheme.tonalButtonStyle(context),
-                  onPressed: _busy
-                      ? null
-                      : () => Navigator.push<void>(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const FontPickerPage(
-                              launch: false,
-                              fallback: true,
-                            ),
-                          ),
-                        ),
-                  icon: const Icon(Icons.add),
-                  label: Text(t.addFallback),
+                PageModule(
+                  child: ListTile(
+                    leading: const Icon(Icons.phone_android_outlined),
+                    title: Text(names.name('system', null)),
+                    subtitle: Text(t.systemFallback),
+                  ),
                 ),
-              ),
-            PageModule(
-              child: ListTile(
-                leading: const Icon(Icons.phone_android_outlined),
-                title: Text(names.name('system', null)),
-                subtitle: Text(t.systemFallback),
-              ),
+              ],
             ),
-            const SizedBox(height: 20),
-            PageModule(
-              child: Text(
-                '今天有高等数学。\n今天有高等數學。\nOrbit 0123456789',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
+            SettingsGroup(
+              horizontalMargin: 0,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: PageModule(
+                    child: Text(
+                      '今天有高等数学。\n今天有高等數學。\nOrbit 0123456789',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -606,10 +658,11 @@ class _FontPickerPageState extends ConsumerState<FontPickerPage> {
       ),
       body: OrbitPageBody(
         child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 16),
+          padding: settingsListPadding(context),
           children: [
             PageModule(
               child: Card(
+                margin: EdgeInsets.zero,
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
@@ -636,6 +689,7 @@ class _FontPickerPageState extends ConsumerState<FontPickerPage> {
                 ),
               ),
             ),
+            const SizedBox(height: 12),
             PageModule(
               child: FilledButton(
                 key: const Key('apply-font'),
@@ -651,23 +705,34 @@ class _FontPickerPageState extends ConsumerState<FontPickerPage> {
                 ),
               ),
             ),
-            if (_busy) const LinearProgressIndicator(),
-            for (final id in choices.where(
-              (id) => !widget.fallback || !value.fallbackFontIds.contains(id),
-            ))
-              PageModule(
-                child: ListTile(
-                  key: ValueKey('font-option-$id'),
-                  enabled: !_busy,
-                  leading: Icon(
-                    _selected == id
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
+            if (_busy) ...[
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(),
+            ],
+            const SizedBox(height: 16),
+            SettingsGroup(
+              horizontalMargin: 0,
+              divided: true,
+              children: [
+                for (final id in choices.where(
+                  (id) =>
+                      !widget.fallback || !value.fallbackFontIds.contains(id),
+                ))
+                  PageModule(
+                    child: ListTile(
+                      key: ValueKey('font-option-$id'),
+                      enabled: !_busy,
+                      leading: Icon(
+                        _selected == id
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_off,
+                      ),
+                      title: Text(text.name(id, value.imports[id]?.name)),
+                      onTap: () => _select(id),
+                    ),
                   ),
-                  title: Text(text.name(id, value.imports[id]?.name)),
-                  onTap: () => _select(id),
-                ),
-              ),
+              ],
+            ),
           ],
         ),
       ),

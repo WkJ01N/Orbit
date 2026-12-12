@@ -91,7 +91,8 @@ class _WebDavSnapshotsSheetState extends State<_WebDavSnapshotsSheet> {
               if (entries.isEmpty) return Text(l10n.webdavSnapshotEmpty);
               return Column(
                 children: [
-                  for (final item in entries.take(5))
+                  for (final (index, item) in entries.take(5).indexed) ...[
+                    if (index > 0) const Divider(height: 1),
                     ListTile(
                       key: ValueKey('webdav-snapshot-${item.fileName}'),
                       contentPadding: EdgeInsets.zero,
@@ -101,6 +102,7 @@ class _WebDavSnapshotsSheetState extends State<_WebDavSnapshotsSheet> {
                       subtitle: Text(_size(context, item.sizeBytes)),
                       onTap: () => _select(item),
                     ),
+                  ],
                 ],
               );
             },

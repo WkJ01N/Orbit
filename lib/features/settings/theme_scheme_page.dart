@@ -171,7 +171,7 @@ class ThemeSchemePage extends ConsumerWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: settingsListPadding(context),
         children: [
           SettingsGroup(
             horizontalMargin: 0,
@@ -189,6 +189,7 @@ class ThemeSchemePage extends ConsumerWidget {
           SettingsGroup(
             horizontalMargin: 0,
             title: l.themeMulticolor,
+            divided: true,
             children: [
               SettingsChoiceTile(
                 title: Text(l.paletteScheme),
@@ -247,7 +248,6 @@ class ThemeSchemePage extends ConsumerWidget {
                   ),
                 ),
               ),
-              const Divider(),
               for (var role = 0; role < 3; role++)
                 PageModule(
                   child: ListTile(

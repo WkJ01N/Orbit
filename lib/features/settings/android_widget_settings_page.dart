@@ -199,7 +199,7 @@ class _AndroidWidgetSettingsPageState
     return BackgroundScaffold(
       appBar: AppBar(title: Text(text.title)),
       body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: settingsListPadding(context),
         children: [
           SettingsGroup(
             horizontalMargin: 0,
@@ -227,6 +227,7 @@ class _AndroidWidgetSettingsPageState
                   ),
                 ),
               ),
+              const Divider(height: 1),
               PageModule(
                 child: ListTile(
                   key: const Key('pin-today-schedule-widget'),
@@ -286,8 +287,9 @@ class _AndroidWidgetSettingsPageState
                   ),
                 ),
               ),
+              const Divider(height: 1),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -326,6 +328,7 @@ class _AndroidWidgetSettingsPageState
                   ],
                 ),
               ),
+              const Divider(height: 1),
               PageModule(
                 child: ListTile(
                   key: const Key('widget-refresh-now'),
@@ -337,7 +340,6 @@ class _AndroidWidgetSettingsPageState
               ),
             ],
           ),
-          const SizedBox(height: 16),
         ],
       ),
     );
@@ -507,7 +509,7 @@ class _WidgetPreviewCard extends StatelessWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(16),
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),

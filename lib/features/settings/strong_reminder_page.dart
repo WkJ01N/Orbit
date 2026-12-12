@@ -115,7 +115,7 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
   // Keep all three timing fields registered with the form even when scrolled
   // off screen. A lazy list can dispose fields before validation on Save.
   Widget _settingsList({required List<Widget> children}) => ListView(
-    padding: const EdgeInsets.symmetric(vertical: 20),
+    padding: settingsListPadding(context),
     children: [
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -290,7 +290,7 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
           key: _form,
           child: _settingsList(
             children: [
-              PageModule(child: Text(l.reminderStrongDescription)),
+              SettingsDescription(l.reminderStrongDescription),
               SettingsGroup(
                 title: WakeText.of(context).task,
                 horizontalMargin: 0,
@@ -298,6 +298,7 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         PageModule(
                           child: DropdownButtonFormField<StrongDismissTask>(
@@ -524,10 +525,16 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                           WakeText.of(context).answer,
                           StrongReminderTiming.answer,
                         ),
-                        Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: PageModule(
-                            child: Text(WakeText.of(context).timing),
+                        const SizedBox(height: 8),
+                        PageModule(
+                          child: Text(
+                            WakeText.of(context).timing,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
                           ),
                         ),
                       ],
@@ -537,135 +544,158 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
               ),
 
               if (widget.showTargets) ...[
-                PageModule(
-                  child: SwitchListTile(
-                    title: Text(OrbitFeatureText.of(context).onlyFirst),
-                    value: _value.onlyFirstClass,
-                    onChanged: (v) => setState(
-                      () => _value = _value.copyWith(onlyFirstClass: v),
+                SettingsGroup(
+                  horizontalMargin: 0,
+                  children: [
+                    PageModule(
+                      child: SwitchListTile(
+                        title: Text(OrbitFeatureText.of(context).onlyFirst),
+                        value: _value.onlyFirstClass,
+                        onChanged: (v) => setState(
+                          () => _value = _value.copyWith(onlyFirstClass: v),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                SettingsSubpanel(
-                  expanded: _value.onlyFirstClass,
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      PageModule(
-                        child: DropdownButtonFormField<FirstClassMode>(
-                          isExpanded: true,
-                          initialValue: _value.firstClassMode,
-                          items: [
-                            for (final m in FirstClassMode.values)
-                              DropdownMenuItem(
-                                value: m,
-                                child: Text(
-                                  m == FirstClassMode.firstPeriod
-                                      ? OrbitFeatureText.of(context).firstPeriod
-                                      : OrbitFeatureText.of(context).beforeTime,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                          ],
-                          onChanged: (m) {
-                            if (m != null) {
-                              setState(
-                                () =>
-                                    _value = _value.copyWith(firstClassMode: m),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                      PageModule(
-                        child: ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(OrbitFeatureText.of(context).cutoff),
-                          trailing: Text(
-                            TimeOfDay(
-                              hour: _value.cutoffMinute ~/ 60,
-                              minute: _value.cutoffMinute % 60,
-                            ).format(context),
-                          ),
-                          onTap: () async {
-                            final time = await showTimePicker(
-                              context: context,
-                              initialTime: TimeOfDay(
-                                hour: _value.cutoffMinute ~/ 60,
-                                minute: _value.cutoffMinute % 60,
-                              ),
-                            );
-                            if (time != null && mounted) {
-                              setState(
-                                () => _value = _value.copyWith(
-                                  cutoffMinute: time.hour * 60 + time.minute,
-                                ),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                      if (_value.firstClassMode == FirstClassMode.firstPeriod)
-                        PageModule(
-                          child: DropdownButtonFormField<String>(
-                            isExpanded: true,
-                            initialValue:
-                                (ref
-                                            .watch(importConfigurationProvider)
-                                            .valueOrNull
-                                            ?.periodTimes ??
-                                        [])
-                                    .any((p) => p.id == _value.periodTimePlanId)
-                                ? _value.periodTimePlanId
-                                : '',
-                            decoration: InputDecoration(
-                              labelText: OrbitFeatureText.of(context).plan,
+                    SettingsSubpanel(
+                      expanded: _value.onlyFirstClass,
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 12,
+                        children: [
+                          PageModule(
+                            child: DropdownButtonFormField<FirstClassMode>(
+                              isExpanded: true,
+                              initialValue: _value.firstClassMode,
+                              items: [
+                                for (final m in FirstClassMode.values)
+                                  DropdownMenuItem(
+                                    value: m,
+                                    child: Text(
+                                      m == FirstClassMode.firstPeriod
+                                          ? OrbitFeatureText.of(
+                                              context,
+                                            ).firstPeriod
+                                          : OrbitFeatureText.of(
+                                              context,
+                                            ).beforeTime,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (m) {
+                                if (m != null) {
+                                  setState(
+                                    () => _value = _value.copyWith(
+                                      firstClassMode: m,
+                                    ),
+                                  );
+                                }
+                              },
                             ),
-                            items: [
-                              DropdownMenuItem(
-                                value: '',
-                                child: Text(
-                                  OrbitFeatureText.of(context).automatic,
-                                ),
+                          ),
+                          PageModule(
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(OrbitFeatureText.of(context).cutoff),
+                              trailing: Text(
+                                TimeOfDay(
+                                  hour: _value.cutoffMinute ~/ 60,
+                                  minute: _value.cutoffMinute % 60,
+                                ).format(context),
                               ),
-                              for (final p
-                                  in ref
-                                          .watch(importConfigurationProvider)
-                                          .valueOrNull
-                                          ?.periodTimes ??
-                                      [])
-                                DropdownMenuItem(
-                                  value: p.id,
-                                  child: Text(
-                                    p.name,
-                                    overflow: TextOverflow.ellipsis,
+                              onTap: () async {
+                                final time = await showTimePicker(
+                                  context: context,
+                                  initialTime: TimeOfDay(
+                                    hour: _value.cutoffMinute ~/ 60,
+                                    minute: _value.cutoffMinute % 60,
+                                  ),
+                                );
+                                if (time != null && mounted) {
+                                  setState(
+                                    () => _value = _value.copyWith(
+                                      cutoffMinute:
+                                          time.hour * 60 + time.minute,
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          if (_value.firstClassMode ==
+                              FirstClassMode.firstPeriod)
+                            PageModule(
+                              child: DropdownButtonFormField<String>(
+                                isExpanded: true,
+                                initialValue:
+                                    (ref
+                                                .watch(
+                                                  importConfigurationProvider,
+                                                )
+                                                .valueOrNull
+                                                ?.periodTimes ??
+                                            [])
+                                        .any(
+                                          (p) =>
+                                              p.id == _value.periodTimePlanId,
+                                        )
+                                    ? _value.periodTimePlanId
+                                    : '',
+                                decoration: InputDecoration(
+                                  labelText: OrbitFeatureText.of(context).plan,
+                                ),
+                                items: [
+                                  DropdownMenuItem(
+                                    value: '',
+                                    child: Text(
+                                      OrbitFeatureText.of(context).automatic,
+                                    ),
+                                  ),
+                                  for (final p
+                                      in ref
+                                              .watch(
+                                                importConfigurationProvider,
+                                              )
+                                              .valueOrNull
+                                              ?.periodTimes ??
+                                          [])
+                                    DropdownMenuItem(
+                                      value: p.id,
+                                      child: Text(
+                                        p.name,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (id) => setState(
+                                  () => _value = _value.copyWith(
+                                    periodTimePlanId: id,
+                                    clearPeriodPlan: id == '',
                                   ),
                                 ),
-                            ],
-                            onChanged: (id) => setState(
-                              () => _value = _value.copyWith(
-                                periodTimePlanId: id,
-                                clearPeriodPlan: id == '',
                               ),
                             ),
+                          PageModule(
+                            child: Text(
+                              OrbitFeatureText.of(context).firstHint,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                            ),
                           ),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: PageModule(
-                          child: Text(OrbitFeatureText.of(context).firstHint),
-                        ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
-              if (widget.showTargets) ...[
                 SettingsGroup(
                   horizontalMargin: 0,
                   title: l.strongTargets,
+                  divided: true,
                   children: [
                     for (final type in StrongReminderType.values)
                       PageModule(
@@ -692,6 +722,7 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                   SettingsGroup(
                     horizontalMargin: 0,
                     title: l.strongCustom,
+                    divided: true,
                     children: [
                       PageModule(
                         child: SwitchListTile(
@@ -746,6 +777,7 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                 SettingsGroup(
                   horizontalMargin: 0,
                   title: l.strongCourses,
+                  divided: true,
                   children: [
                     Padding(
                       padding: const EdgeInsets.all(16),
@@ -812,172 +844,185 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                       ),
                     Padding(
                       padding: const EdgeInsets.all(16),
-                      child: PageModule(child: Text(l.strongSummaryNotice)),
+                      child: PageModule(
+                        child: Text(
+                          l.strongSummaryNotice,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-                PageModule(child: Text(l.strongRuleOverrideNotice)),
+                SettingsDescription(l.strongRuleOverrideNotice, small: true),
               ],
-              if (Platform.isAndroid || Platform.isWindows)
-                _secondsField(
-                  _duration,
-                  WakeText.of(context).roundDuration,
-                  StrongReminderTiming.duration,
-                ),
-              if (Platform.isAndroid) ...[
-                PageModule(
-                  child: SwitchListTile(
-                    title: Text(l.reminderSound),
-                    value: _value.soundEnabled,
-                    onChanged: (v) => setState(
-                      () => _value = _value.copyWith(
-                        soundEnabled: v,
-                        vibrationEnabled: !v ? true : _value.vibrationEnabled,
-                      ),
-                    ),
-                  ),
-                ),
-                PageModule(
-                  child: SwitchListTile(
-                    title: Text(l.reminderVibration),
-                    value: _value.vibrationEnabled,
-                    onChanged: (v) => setState(
-                      () => _value = _value.copyWith(
-                        vibrationEnabled: v,
-                        soundEnabled: !v ? true : _value.soundEnabled,
-                      ),
-                    ),
-                  ),
-                ),
-                PageModule(
-                  child: ListTile(
-                    title: Text(l.reminderSystemSound),
-                    subtitle: Text(_value.sound.name),
-                    onTap: () => _audio(true),
-                  ),
-                ),
-                PageModule(
-                  child: ListTile(
-                    title: Text(l.reminderImportSound),
-                    onTap: () => _audio(false),
-                  ),
-                ),
-                PageModule(
-                  child: TextButton.icon(
-                    icon: Icon(_playing ? Icons.stop : Icons.play_arrow),
-                    label: Text(l.reminderPreviewSound),
-                    onPressed: _preview,
-                  ),
-                ),
-              ] else if (Platform.isWindows) ...[
-                PageModule(
-                  child: SwitchListTile(
-                    title: Text(l.reminderSound),
-                    value: _value.soundEnabled,
-                    onChanged: (v) => setState(
-                      () => _value = _value.copyWith(soundEnabled: v),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: WindowsReminderText.of(context).source,
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _value.sound.kind,
-                      isExpanded: true,
-                      items: [
-                        DropdownMenuItem(
-                          value: 'system',
-                          child: PageModule(
-                            child: Text(WindowsReminderText.of(context).system),
-                          ),
-                        ),
-                        DropdownMenuItem(
-                          value: 'file',
-                          child: PageModule(
-                            child: Text(
-                              WindowsReminderText.of(context).imported,
-                            ),
-                          ),
-                        ),
-                      ],
-                      onChanged: (v) async {
-                        if (_playing) await _preview();
-                        if (v == 'file') {
-                          await _audio(false);
-                        } else if (v == 'system') {
-                          setState(
-                            () => _value = _value.copyWith(
-                              sound: const ReminderSound(),
-                              soundEnabled: true,
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                ),
-                if (_value.sound.kind == 'system') ...[
-                  const SizedBox(height: 12),
-                  PageModule(
-                    child: DropdownButtonFormField<int>(
-                      initialValue: _value.windowsSound,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: l.reminderSystemSound,
-                      ),
-                      items: [
-                        for (var n = 1; n <= 10; n++)
-                          DropdownMenuItem(
-                            value: n,
-                            child: Text('${l.reminderSound} $n'),
-                          ),
-                      ],
-                      onChanged: (n) {
-                        if (n != null) {
-                          setState(
-                            () => _value = _value.copyWith(windowsSound: n),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                ],
-                PageModule(
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    leading: const Icon(Icons.audio_file_outlined),
-                    title: Text(l.reminderImportSound),
-                    subtitle: Text(
-                      _value.sound.kind == 'file'
-                          ? _value.sound.name
-                          : WindowsReminderText.of(context).selectFile,
-                    ),
-                    onTap: () async {
-                      if (_playing) await _preview();
-                      await _audio(false);
-                    },
-                  ),
-                ),
-                PageModule(
-                  child: TextButton.icon(
-                    icon: Icon(_playing ? Icons.stop : Icons.play_arrow),
-                    label: Text(
-                      _playing
-                          ? WindowsReminderText.of(context).stopPreview
-                          : WindowsReminderText.of(context).preview,
-                    ),
-                    onPressed: _preview,
-                  ),
-                ),
-              ],
+              if (Platform.isAndroid || Platform.isWindows) _soundGroup(l),
             ],
           ),
         ),
       ),
     );
   }
+
+  Widget _soundGroup(AppLocalizations l) => SettingsGroup(
+    title: WakeText.of(context).ringing,
+    horizontalMargin: 0,
+    divided: true,
+    children: [
+      Padding(
+        padding: const EdgeInsets.all(16),
+        child: _secondsField(
+          _duration,
+          WakeText.of(context).roundDuration,
+          StrongReminderTiming.duration,
+        ),
+      ),
+      if (Platform.isAndroid) ...[
+        PageModule(
+          child: SwitchListTile(
+            title: Text(l.reminderSound),
+            value: _value.soundEnabled,
+            onChanged: (v) => setState(
+              () => _value = _value.copyWith(
+                soundEnabled: v,
+                vibrationEnabled: !v ? true : _value.vibrationEnabled,
+              ),
+            ),
+          ),
+        ),
+        PageModule(
+          child: SwitchListTile(
+            title: Text(l.reminderVibration),
+            value: _value.vibrationEnabled,
+            onChanged: (v) => setState(
+              () => _value = _value.copyWith(
+                vibrationEnabled: v,
+                soundEnabled: !v ? true : _value.soundEnabled,
+              ),
+            ),
+          ),
+        ),
+        PageModule(
+          child: ListTile(
+            title: Text(l.reminderSystemSound),
+            subtitle: Text(_value.sound.name),
+            onTap: () => _audio(true),
+          ),
+        ),
+        PageModule(
+          child: ListTile(
+            title: Text(l.reminderImportSound),
+            onTap: () => _audio(false),
+          ),
+        ),
+      ] else if (Platform.isWindows) ...[
+        PageModule(
+          child: SwitchListTile(
+            title: Text(l.reminderSound),
+            value: _value.soundEnabled,
+            onChanged: (v) =>
+                setState(() => _value = _value.copyWith(soundEnabled: v)),
+          ),
+        ),
+        SettingsFormFields(
+          children: [
+            InputDecorator(
+              decoration: InputDecoration(
+                labelText: WindowsReminderText.of(context).source,
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _value.sound.kind,
+                  isExpanded: true,
+                  items: [
+                    DropdownMenuItem(
+                      value: 'system',
+                      child: PageModule(
+                        child: Text(WindowsReminderText.of(context).system),
+                      ),
+                    ),
+                    DropdownMenuItem(
+                      value: 'file',
+                      child: PageModule(
+                        child: Text(WindowsReminderText.of(context).imported),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) async {
+                    if (_playing) await _preview();
+                    if (v == 'file') {
+                      await _audio(false);
+                    } else if (v == 'system') {
+                      setState(
+                        () => _value = _value.copyWith(
+                          sound: const ReminderSound(),
+                          soundEnabled: true,
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ),
+            ),
+            if (_value.sound.kind == 'system') ...[
+              PageModule(
+                child: DropdownButtonFormField<int>(
+                  initialValue: _value.windowsSound,
+                  isExpanded: true,
+                  decoration: InputDecoration(labelText: l.reminderSystemSound),
+                  items: [
+                    for (var n = 1; n <= 10; n++)
+                      DropdownMenuItem(
+                        value: n,
+                        child: Text('${l.reminderSound} $n'),
+                      ),
+                  ],
+                  onChanged: (n) {
+                    if (n != null) {
+                      setState(() => _value = _value.copyWith(windowsSound: n));
+                    }
+                  },
+                ),
+              ),
+            ],
+          ],
+        ),
+        PageModule(
+          child: ListTile(
+            leading: const Icon(Icons.audio_file_outlined),
+            title: Text(l.reminderImportSound),
+            subtitle: Text(
+              _value.sound.kind == 'file'
+                  ? _value.sound.name
+                  : WindowsReminderText.of(context).selectFile,
+            ),
+            onTap: () async {
+              if (_playing) await _preview();
+              await _audio(false);
+            },
+          ),
+        ),
+      ],
+      Padding(
+        padding: const EdgeInsets.all(16),
+        child: PageModule(
+          child: TextButton.icon(
+            icon: Icon(_playing ? Icons.stop : Icons.play_arrow),
+            label: Text(
+              Platform.isAndroid
+                  ? l.reminderPreviewSound
+                  : _playing
+                  ? WindowsReminderText.of(context).stopPreview
+                  : WindowsReminderText.of(context).preview,
+            ),
+            onPressed: _preview,
+          ),
+        ),
+      ),
+    ],
+  );
 }

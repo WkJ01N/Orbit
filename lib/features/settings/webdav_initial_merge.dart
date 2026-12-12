@@ -262,6 +262,7 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 WebDavConflictDetails(conflict: conflict),
+                const SizedBox(height: 12),
                 RadioGroup<bool>(
                   groupValue: _choices[conflict.id],
                   onChanged: (value) {
@@ -277,6 +278,7 @@ class _WebDavInitialMergeState extends ConsumerState<WebDavInitialMerge> {
                         value: true,
                         title: Text(l10n.webdavKeepLocal),
                       ),
+                      const Divider(height: 1),
                       RadioListTile<bool>(
                         contentPadding: EdgeInsets.zero,
                         enabled: !widget.confirming,

@@ -44,6 +44,7 @@ class WakeText extends OrbitFeatureText {
   String get prepare =>
       pick('Preparation time (seconds)', '准备时间（秒）', '準備時間（秒）');
   String get answer => pick('Task time (seconds)', '答题时间（秒）', '答題時間（秒）');
+  String get ringing => pick('Ring settings', '响铃设置', '響鈴設定');
   String get roundDuration =>
       pick('Sound per round (seconds)', '每轮响铃时长（秒）', '每輪響鈴時長（秒）');
   String get timing => pick(

@@ -1,3 +1,4 @@
+import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/features/settings/components_page.dart';
@@ -72,122 +73,137 @@ class BackgroundSettingsPage extends ConsumerWidget {
           ),
         ),
         data: (settings) => ListView(
+          padding: settingsListPadding(context),
           children: [
-            PageModule(
-              child: ListTile(
-                leading: const Icon(Icons.download_for_offline_outlined),
-                title: Text(
-                  text.t('Video playback component', '视频背景组件', '影片背景元件'),
-                ),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => const ComponentsPage(),
+            SettingsGroup(
+              horizontalMargin: 0,
+              divided: true,
+              children: [
+                PageModule(
+                  child: ListTile(
+                    leading: const Icon(Icons.download_for_offline_outlined),
+                    title: Text(
+                      text.t('Video playback component', '视频背景组件', '影片背景元件'),
+                    ),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ComponentsPage(),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            PageModule(
-              child: SwitchListTile(
-                title: Text(
-                  text.t('Enable page backgrounds', '启用页面背景', '啟用頁面背景'),
-                ),
-                value: settings.enabled,
-                onChanged: (v) => save(settings.copyWith(enabled: v)),
-              ),
-            ),
-            PageModule(
-              child: SwitchListTile(
-                title: Text(
-                  text.t('Play animated backgrounds', '播放动态背景', '播放動態背景'),
-                ),
-                subtitle: Text(
-                  text.t(
-                    'Muted; paused when hidden or reduced motion is enabled',
-                    '静音；后台或系统减少动态效果时暂停',
-                    '靜音；背景或系統減少動態效果時暫停',
+                PageModule(
+                  child: SwitchListTile(
+                    title: Text(
+                      text.t('Enable page backgrounds', '启用页面背景', '啟用頁面背景'),
+                    ),
+                    value: settings.enabled,
+                    onChanged: (v) => save(settings.copyWith(enabled: v)),
                   ),
                 ),
-                value: settings.animate,
-                onChanged: (v) => save(settings.copyWith(animate: v)),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: PageModule(
-                child: FilledButton.icon(
-                  key: const Key('background-configure'),
-                  icon: const Icon(Icons.wallpaper),
-                  label: Text(
-                    text.t('Choose a page and edit', '选择页面并编辑', '選擇頁面並編輯'),
+                PageModule(
+                  child: SwitchListTile(
+                    title: Text(
+                      text.t('Play animated backgrounds', '播放动态背景', '播放動態背景'),
+                    ),
+                    subtitle: Text(
+                      text.t(
+                        'Muted; paused when hidden or reduced motion is enabled',
+                        '静音；后台或系统减少动态效果时暂停',
+                        '靜音；背景或系統減少動態效果時暫停',
+                      ),
+                    ),
+                    value: settings.animate,
+                    onChanged: (v) => save(settings.copyWith(animate: v)),
                   ),
-                  onPressed: () => edit(settings),
                 ),
-              ),
+              ],
             ),
-            for (final page in BackgroundPage.values)
-              PageModule(
-                child: ListTile(
-                  title: Text(text.page(page)),
-                  subtitle: Text(
-                    settings.assets[settings.resolved(page).assetId]?.name ??
-                        text.t('No background', '未设置背景', '未設定背景'),
+            SettingsGroup(
+              horizontalMargin: 0,
+              divided: true,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: PageModule(
+                    child: FilledButton.icon(
+                      key: const Key('background-configure'),
+                      icon: const Icon(Icons.wallpaper),
+                      label: Text(
+                        text.t('Choose a page and edit', '选择页面并编辑', '選擇頁面並編輯'),
+                      ),
+                      onPressed: () => edit(settings),
+                    ),
                   ),
-                  leading: const Icon(Icons.image_outlined),
-                  onTap: () => edit(settings, page),
-                  trailing: IconButton(
-                    tooltip: text.t('Clear this page', '清除此页背景', '清除此頁背景'),
-                    icon: const Icon(Icons.clear),
-                    onPressed: () async {
-                      var next = settings;
-                      if (page == BackgroundPage.grid) {
-                        for (final other in BackgroundPage.values.where(
-                          (p) => p != page && next.page(p).followGrid,
-                        )) {
-                          next = next.detach(other);
-                        }
-                      }
-                      next = next.updatePage(
-                        page,
-                        const PageBackgroundSettings(),
+                ),
+                for (final page in BackgroundPage.values)
+                  PageModule(
+                    child: ListTile(
+                      title: Text(text.page(page)),
+                      subtitle: Text(
+                        settings
+                                .assets[settings.resolved(page).assetId]
+                                ?.name ??
+                            text.t('No background', '未设置背景', '未設定背景'),
+                      ),
+                      leading: const Icon(Icons.image_outlined),
+                      onTap: () => edit(settings, page),
+                      trailing: IconButton(
+                        tooltip: text.t('Clear this page', '清除此页背景', '清除此頁背景'),
+                        icon: const Icon(Icons.clear),
+                        onPressed: () async {
+                          var next = settings;
+                          if (page == BackgroundPage.grid) {
+                            for (final other in BackgroundPage.values.where(
+                              (p) => p != page && next.page(p).followGrid,
+                            )) {
+                              next = next.detach(other);
+                            }
+                          }
+                          next = next.updatePage(
+                            page,
+                            const PageBackgroundSettings(),
+                          );
+                          await save(next);
+                        },
+                      ),
+                    ),
+                  ),
+                PageModule(
+                  child: ListTile(
+                    title: Text(
+                      text.t('Restore default backgrounds', '恢复默认背景', '恢復預設背景'),
+                    ),
+                    leading: const Icon(Icons.restore),
+                    onTap: () async {
+                      final yes = await showDialog<bool>(
+                        context: context,
+                        builder: (c) => AlertDialog(
+                          title: Text(
+                            text.t(
+                              'Remove background configuration?',
+                              '清除所有页面背景设置？',
+                              '清除所有頁面背景設定？',
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(c, false),
+                              child: Text(text.t('Cancel', '取消')),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.pop(c, true),
+                              child: Text(text.t('Restore', '恢复', '恢復')),
+                            ),
+                          ],
+                        ),
                       );
-                      await save(next);
+                      if (yes == true) await save(const BackgroundSettings());
                     },
                   ),
                 ),
-              ),
-            PageModule(
-              child: ListTile(
-                title: Text(
-                  text.t('Restore default backgrounds', '恢复默认背景', '恢復預設背景'),
-                ),
-                leading: const Icon(Icons.restore),
-                onTap: () async {
-                  final yes = await showDialog<bool>(
-                    context: context,
-                    builder: (c) => AlertDialog(
-                      title: Text(
-                        text.t(
-                          'Remove background configuration?',
-                          '清除所有页面背景设置？',
-                          '清除所有頁面背景設定？',
-                        ),
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(c, false),
-                          child: Text(text.t('Cancel', '取消')),
-                        ),
-                        TextButton(
-                          onPressed: () => Navigator.pop(c, true),
-                          child: Text(text.t('Restore', '恢复', '恢復')),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (yes == true) await save(const BackgroundSettings());
-                },
-              ),
+              ],
             ),
           ],
         ),
@@ -961,6 +977,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
       key: ValueKey('controls-${_page.name}-$_step'),
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Column(
+        spacing: 12,
         children: [
           if (_step == 2) ...[
             _slider(
@@ -1004,7 +1021,6 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
-          if (desktop) const SizedBox(height: 12),
           PageModule(
             child: TextButton(
               onPressed: _busy
@@ -1017,7 +1033,6 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
               ),
             ),
           ),
-          if (desktop) const SizedBox(height: 12),
           if (_page != BackgroundPage.grid)
             PageModule(
               child: SwitchListTile(
@@ -1072,7 +1087,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
             Wrap(
               key: const Key('background-region-controls'),
               spacing: desktop ? 8 : 4,
-              runSpacing: desktop ? 8 : 0,
+              runSpacing: 8,
               children: [
                 for (final region in backgroundRegions(_page))
                   FilterChip(
@@ -1088,7 +1103,6 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
                   ),
               ],
             ),
-            if (desktop) const SizedBox(height: 12),
             PageModule(
               child: TextButton.icon(
                 onPressed: canFrame ? _pick : null,
@@ -1096,13 +1110,12 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
                 label: Text(t.t('Change media', '更换素材', '更換素材')),
               ),
             ),
-            if (desktop) const SizedBox(height: 12),
           ],
           Wrap(
             key: const Key('background-framing-controls'),
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: desktop ? 8 : 0,
-            runSpacing: desktop ? 8 : 0,
+            runSpacing: 8,
             children: [
               if (desktop)
                 Row(mainAxisSize: MainAxisSize.min, children: zoomControls)
@@ -1126,7 +1139,6 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
               ),
             ],
           ),
-          if (desktop) const SizedBox(height: 12),
           PageModule(
             child: SwitchListTile(
               contentPadding: EdgeInsets.zero,
