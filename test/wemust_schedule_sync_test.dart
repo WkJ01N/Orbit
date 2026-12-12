@@ -140,7 +140,7 @@ class _Repository implements ScheduleRepository {
       throw UnimplementedError(invocation.memberName.toString());
 }
 
-class _Client implements WemustTimetableClient {
+class _Client extends Fake implements WemustTimetableClient {
   _Client([List<CourseSession> incoming = const []])
     : lessons = incoming.map(_lesson).toList();
 

@@ -1,7 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:uuid/uuid.dart';
+
+import '../models/wemust_attendance.dart';
 import 'must_cas_client.dart';
+import 'wemust_lesson_mapper.dart';
+import 'wemust_signature.dart';
 
 export 'must_cas_client.dart'
     show
@@ -43,6 +48,12 @@ class WemustTimetableClient {
     'ACCESS_CHECK',
     'AUTHORIZATION_NULL_AND_VOID',
     'F_GET_TOKEN_FAILED',
+    'ERRCODE_AUTHORIZATION_NULL_AND_VOID',
+    'ERRCODE_ACCESS_CARD_IS_INVALID_OR_EXPIRED',
+    'ACCOUNT_DISABLE',
+    'ACCOUNT_FREEZE_OR_DEACTIVATE',
+    'ACCOUNT_EXCEPTION',
+    'ERRCODE_ERROR_OF_UPDATING_SCEPTER',
   };
 
   final MustCasClient _cas;
@@ -68,6 +79,7 @@ class WemustTimetableClient {
     if (!loginPage.response.isSuccessful) {
       throw MustCasClient.unexpectedWebResponse;
     }
+    var finalUri = loginPage.uri;
     if (MustCasClient.isCasUri(loginPage.uri)) {
       final result = await _cas.authenticateAtCas(
         loginPage,
@@ -79,12 +91,25 @@ class WemustTimetableClient {
       if (!result.response.isSuccessful) {
         throw MustCasClient.unexpectedWebResponse;
       }
+      finalUri = result.uri;
     }
-    return _readToken(cookies);
-  }
-
-  static String _readToken(MustCasCookieJar cookies) {
-    final token = cookies.findToken(_appUri, tokenCookieName);
+    var token = cookies.findToken(_appUri, tokenCookieName);
+    if (token == null && !MustCasClient.isCasUri(finalUri)) {
+      // Some callbacks only establish the session. The localized timetable
+      // page sets its application cookie on the subsequent GET.
+      await _cas.followRedirects(
+        WemustHttpRequest(
+          method: 'GET',
+          uri: _appUri.replace(
+            queryParameters: {'locale': 'zh_MO', 'lang': 'zh_MO'},
+          ),
+          headers: MustCasClient.webHeaders,
+        ),
+        cookies,
+        allowedOrigins: _loginOrigins,
+      );
+      token = cookies.findToken(_appUri, tokenCookieName);
+    }
     if (token != null) return token;
     throw const WemustClientException(
       WemustAuthErrorCode.tokenMissing,
@@ -210,6 +235,113 @@ class WemustTimetableClient {
     );
   }
 
+  Future<List<WemustLesson>> fetchLessonsInRange(
+    String token, {
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    final startDate = _dateString(start);
+    final endDate = _dateString(end);
+    if (startDate.compareTo(endDate) > 0) {
+      throw ArgumentError('The end date must be on or after the start date.');
+    }
+    final model = await _signedGet(
+      token,
+      '/lessons/student',
+      query: {'startDate': startDate, 'endDate': endDate},
+    );
+    final lessons = <WemustLesson>[];
+    for (final row in _lessons(model ?? const [])) {
+      final id = _positiveId(row['id']);
+      if (id == null) continue;
+      // Map each row separately so two distinct lesson IDs with the same
+      // timetable key remain ambiguous rather than being deduplicated.
+      final session = mapWemustLessonsToSessions(
+        [row],
+        termCode: '',
+        preferEnglish: false,
+      ).firstOrNull;
+      if (session == null) continue;
+      lessons.add(
+        WemustLesson(
+          id: id,
+          session: session,
+          courseEnName: _nonemptyText(row['courseEnName']) ?? '',
+          signing: _flag(row['signing']),
+        ),
+      );
+    }
+    return List.unmodifiable(lessons);
+  }
+
+  Future<WemustSignRecord> fetchActiveSignRecord(String token) async =>
+      _signRecord(await _signedGet(token, '/sign-records/users'));
+
+  Future<WemustSignRecord> fetchLessonSignRecord(
+    String token,
+    int lessonId,
+  ) async => _signRecord(
+    await _signedGet(token, '/sign-records/users/lessons/$lessonId'),
+    lessonId: lessonId,
+  );
+
+  Future<WemustLessonAttendanceSummary> fetchLessonAttendance(
+    String token,
+    int lessonId,
+  ) async {
+    WemustClientException? failure;
+    var receivedData = false;
+    Future<Object?> optional(String path) async {
+      try {
+        final model = await _signedGet(token, path);
+        receivedData = true;
+        return model;
+      } on WemustClientException catch (error) {
+        if (!isAttendanceDataError(error)) rethrow;
+        failure ??= error;
+        return null;
+      }
+    }
+
+    final primary = await optional(
+      '/sign-records/student-mobiles/lesson-zooms/$lessonId/',
+    );
+    final data = primary is Map ? primary : const {};
+    final zoom = data['mobileSignRecordZoomVO'];
+    var entries = _historyEntries(data['mobileSignRecordVOList']);
+    if (entries.isEmpty) {
+      entries = _historyEntries(data['mobileSignRecordStatisticsVOList']);
+    }
+    if (entries.isEmpty) {
+      final backup = await optional('/sign-records/lessons/$lessonId/users');
+      entries = _historyEntries(backup);
+    }
+    final historyAvailable = receivedData;
+    final teacher = await optional('/sign-statistics/$lessonId/teacher-resign');
+    final teacherResign = _flag(data['teacherResignInd']) || _flag(teacher);
+    if (!historyAvailable && !teacherResign) {
+      // An unavailable history must not overwrite cached attendance with none.
+      throw failure!;
+    }
+    return WemustLessonAttendanceSummary(
+      lessonId: lessonId,
+      entries: List.unmodifiable(entries),
+      zoomLoginTime: zoom is Map ? _attendanceTime(zoom['loginTime']) : null,
+      zoomLogoutTime: zoom is Map ? _attendanceTime(zoom['logoutTime']) : null,
+      teacherResign: teacherResign,
+    );
+  }
+
+  Future<Object?> _signedGet(
+    String token,
+    String path, {
+    Map<String, String> query = const {},
+  }) {
+    final params = {'lang': 'zh_MO', ...query, 'nonce': const Uuid().v4()};
+    params['signature'] = createWemustSignature(params);
+    return _api(token, path, query: params);
+  }
+
   Future<Object?> _api(
     String token,
     String path, {
@@ -261,6 +393,12 @@ class WemustTimetableClient {
       );
     }
     if (unauthorized) throw _expiredToken;
+    // A closed roll call can have history even when no live record exists.
+    if (serverCode == 'NO_EXISTS' &&
+        (path == '/sign-records/users' ||
+            path.startsWith('/sign-records/users/lessons/'))) {
+      return null;
+    }
     if (data is Map && data['success'] == false) {
       throw const WemustClientException(
         WemustAuthErrorCode.apiError,
@@ -275,6 +413,83 @@ class WemustTimetableClient {
     }
     return data is Map && data.containsKey('model') ? data['model'] : data;
   }
+}
+
+/// Only optional data sources may degrade. Authentication errors must reach
+/// the caller so token renewal still runs.
+bool isAttendanceDataError(WemustClientException error) => switch (error.code) {
+  WemustAuthErrorCode.apiError ||
+  WemustAuthErrorCode.networkError ||
+  WemustAuthErrorCode.unexpectedResponse => true,
+  _ => false,
+};
+
+int _integer(Object? value) => value is num
+    ? value.toInt()
+    : int.tryParse(_nonemptyText(value) ?? '') ?? 0;
+
+int? _positiveId(Object? value) {
+  final id = _integer(value);
+  return id > 0 ? id : null;
+}
+
+bool _flag(Object? value) =>
+    value == true ||
+    value == 1 ||
+    (value is String &&
+        const {'Y', 'YES', 'TRUE', '1'}.contains(value.trim().toUpperCase()));
+
+DateTime? _attendanceTime(Object? value) {
+  final text = _nonemptyText(value);
+  if (text == null) return null;
+  final number = num.tryParse(text);
+  if (number == null) return DateTime.tryParse(text)?.toLocal();
+  if (!number.isFinite || number <= 0) return null;
+  final ms = number < 100000000000 ? number * 1000 : number;
+  if (ms > 8640000000000000) return null;
+  return DateTime.fromMillisecondsSinceEpoch(ms.toInt());
+}
+
+WemustSignRecord _signRecord(Object? model, {int? lessonId}) {
+  final data = model is Map ? model : const {};
+  final lesson = data['lessonVO'];
+  return WemustSignRecord(
+    id: _nonemptyText(data['id']),
+    lessonId:
+        _positiveId(data['lessonId']) ??
+        (lesson is Map ? _positiveId(lesson['id']) : null) ??
+        lessonId,
+    status: _nonemptyText(data['status'])?.toUpperCase() ?? '',
+    currTimestamp: _integer(data['currTimestamp']),
+    signStartTimestamp: _integer(data['signStartTimestamp']),
+    signEndTimestamp: _integer(data['signEndTimestamp']),
+    signTime: _attendanceTime(data['signTime']),
+    resignTime: _attendanceTime(data['resignTime']),
+    room: lesson is Map ? _nonemptyText(lesson['classroomCode']) ?? '' : '',
+  );
+}
+
+List<WemustSignHistoryEntry> _historyEntries(Object? model) {
+  if (model is Map) {
+    for (final key in ['list', 'records']) {
+      if (model[key] is List) {
+        final rows = _historyEntries(model[key]);
+        if (rows.isNotEmpty) return rows;
+      }
+    }
+    model = [model];
+  }
+  if (model is! List) return const [];
+  return [
+    for (final row in model.whereType<Map>())
+      if (_nonemptyText(row['status']) case final status?)
+        WemustSignHistoryEntry(
+          status: status.toUpperCase(),
+          signTime: _attendanceTime(row['signTime']),
+          resignTime: _attendanceTime(row['resignTime']),
+          remark: _nonemptyText(row['remark']),
+        ),
+  ];
 }
 
 const _expiredToken = WemustClientException(

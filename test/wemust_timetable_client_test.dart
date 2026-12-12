@@ -346,6 +346,7 @@ void main() {
         _casPage(),
         _redirect(302, _appUrl),
         const WemustHttpResponse(statusCode: 200),
+        const WemustHttpResponse(statusCode: 200), // Localized cookie retry.
       ]);
 
       await expectLater(
@@ -355,6 +356,10 @@ void main() {
         throwsA(_clientError(WemustAuthErrorCode.tokenMissing)),
       );
       expect(transport.requests.last.method, 'GET');
+      expect(
+        transport.requests.last.uri.toString(),
+        '$_appUrl?locale=zh_MO&lang=zh_MO',
+      );
       expect(transport.requests.last.body, isNull);
     });
   });

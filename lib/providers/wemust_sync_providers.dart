@@ -703,6 +703,8 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         wifiOnly: current.settings.wifiOnly,
         hideStudentIdentity: current.settings.hideStudentIdentity,
         moodleSyncEnabled: current.settings.moodleSyncEnabled,
+        attendanceMonitoringEnabled:
+            current.settings.attendanceMonitoringEnabled,
         shiftMidnightDeadlines: current.settings.shiftMidnightDeadlines,
       );
       if (!_disposed) {
