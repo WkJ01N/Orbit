@@ -210,24 +210,22 @@ class LaunchReveal extends StatelessWidget {
     final motion = LaunchMotionScope.maybeOf(context);
     final reduced = MediaQuery.disableAnimationsOf(context);
     final participates = LaunchEntranceRegion.enabledOf(context);
+    final animate =
+        motion != null &&
+        motion.startup &&
+        !motion.finished &&
+        motion.settings.onStartup &&
+        participates &&
+        !reduced;
     // Keep the same element path in every phase. Unwrapping a finished reveal
     // remounts the timetable and discards its scroll position and layout cache.
     return PageModule(
       enabled: participates && motion != null && !motion.startup && pageModule,
       child: AnimatedBuilder(
-        animation: motion != null && motion.startup
-            ? motion.timeline
-            : kAlwaysCompleteAnimation,
+        animation: animate ? motion.timeline : kAlwaysCompleteAnimation,
         child: child,
         builder: (context, child) {
-          final skip =
-              motion == null ||
-              motion.finished ||
-              !participates ||
-              !motion.startup ||
-              (motion.startup && !motion.settings.onStartup) ||
-              reduced;
-          final t = skip
+          final t = !animate || motion.finished
               ? 1.0
               : launchProgress(motion.milliseconds, startMs, durationMs);
           final p = (spring ? Curves.easeOutBack : Curves.easeOutCubic)
@@ -295,7 +293,13 @@ class LaunchCard extends StatelessWidget {
       );
     }
     return AnimatedBuilder(
-      animation: motion?.cards ?? kAlwaysCompleteAnimation,
+      animation:
+          motion != null &&
+              !motion.finished &&
+              !reduced &&
+              (pending || spec != null)
+          ? motion.cards
+          : kAlwaysCompleteAnimation,
       child: child,
       builder: (context, child) {
         final skip = motion == null || motion.finished || reduced;
@@ -478,6 +482,21 @@ class _OrbitLaunchHostState extends ConsumerState<OrbitLaunchHost>
         ThemeData.estimateBrightnessForColor(brand) == Brightness.dark
         ? Colors.white
         : const Color(0xFF172C2B);
+    // Reuse the brand's text layout and image widget across the startup frames.
+    late final brandIcon = LaunchIcon(path: motion.settings.iconPath);
+    late final brandName = Text(
+      'Orbit',
+      style: TextStyle(
+        inherit: false,
+        fontFamily: launchFamily,
+        fontFamilyFallback: typography.fallbackFamilies(launchFont),
+        fontSize: 36,
+        fontWeight: FontWeight.w800,
+        letterSpacing: 0.3,
+        color: foreground,
+        decoration: TextDecoration.none,
+      ),
+    );
     return LaunchMotionScope(
       motion: motion,
       child: Listener(
@@ -518,9 +537,7 @@ class _OrbitLaunchHostState extends ConsumerState<OrbitLaunchHost>
                             Center(
                               child: Transform.scale(
                                 scale: .99 + .01 * icon,
-                                child: LaunchIcon(
-                                  path: motion.settings.iconPath,
-                                ),
+                                child: brandIcon,
                               ),
                             ),
                             Center(
@@ -530,20 +547,7 @@ class _OrbitLaunchHostState extends ConsumerState<OrbitLaunchHost>
                                   translation: const Offset(0, .5),
                                   child: Opacity(
                                     opacity: name,
-                                    child: Text(
-                                      'Orbit',
-                                      style: TextStyle(
-                                        inherit: false,
-                                        fontFamily: launchFamily,
-                                        fontFamilyFallback: typography
-                                            .fallbackFamilies(launchFont),
-                                        fontSize: 36,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.3,
-                                        color: foreground,
-                                        decoration: TextDecoration.none,
-                                      ),
-                                    ),
+                                    child: brandName,
                                   ),
                                 ),
                               ),

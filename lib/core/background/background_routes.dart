@@ -68,20 +68,24 @@ class BackgroundRouteObserver extends NavigatorObserver with ChangeNotifier {
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    // Popups keep their own Material surfaces. Track their stack position for
+    // didReplace, but leave the underlying wallpaper and page themes alone.
+    if (route is! PageRoute<dynamic>) {
+      _routes.add(route);
+      return;
+    }
     final origin = owner;
     final settings = capturedSettings ?? settingsSnapshot?.call();
     _routes.add(route);
-    if (route is PageRoute<dynamic>) {
-      _primary ??= route;
-      _paintRoutes.add(route);
-      if (settings != null) {
-        _snapshots[route] = BackgroundRouteSnapshot(
-          route.settings.arguments is BackgroundPage
-              ? route.settings.arguments as BackgroundPage
-              : origin,
-          settings,
-        );
-      }
+    _primary ??= route;
+    _paintRoutes.add(route);
+    if (settings != null) {
+      _snapshots[route] = BackgroundRouteSnapshot(
+        route.settings.arguments is BackgroundPage
+            ? route.settings.arguments as BackgroundPage
+            : origin,
+        settings,
+      );
     }
     _changed();
   }
@@ -95,13 +99,14 @@ class BackgroundRouteObserver extends NavigatorObserver with ChangeNotifier {
         _forget(route);
         _changed();
       });
+      _changed();
     }
-    _changed();
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
     _routes.remove(route);
+    if (route is! PageRoute<dynamic>) return;
     _forget(route);
     _changed();
   }
@@ -126,7 +131,9 @@ class BackgroundRouteObserver extends NavigatorObserver with ChangeNotifier {
         if (snapshot != null) _snapshots[newRoute] = snapshot;
       }
     }
-    _changed();
+    if (oldRoute is PageRoute<dynamic> || newRoute is PageRoute<dynamic>) {
+      _changed();
+    }
   }
 
   @override

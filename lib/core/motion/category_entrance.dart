@@ -130,7 +130,7 @@ class _CategoryEntranceHostState extends ConsumerState<CategoryEntranceHost>
       _arm();
     }
     return AnimatedBuilder(
-      animation: _modules,
+      animation: _modules.pageHidden,
       child: ModuleEntranceScope(
         motion: _modules,
         child: Listener(
@@ -145,10 +145,8 @@ class _CategoryEntranceHostState extends ConsumerState<CategoryEntranceHost>
           ),
         ),
       ),
-      builder: (context, child) => Opacity(
-        opacity: _modules.pending && _modules.gatePage ? 0 : 1,
-        child: child,
-      ),
+      builder: (context, child) =>
+          Opacity(opacity: _modules.pageHidden.value ? 0 : 1, child: child),
     );
   }
 

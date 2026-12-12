@@ -3,6 +3,7 @@ import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/core/theme/app_theme.dart' show PaletteColor;
 import 'package:orbit/models/course_icon_catalog.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/providers/reminder_providers.dart'
@@ -150,6 +151,55 @@ class CourseIconOverridesNotifier extends Notifier<Map<String, String>> {
   }
 }
 
+// Retain first-occurrence order and the last legacy preference for each key.
+Map<String, int> _preferences(List<CourseSession> sessions) => {
+  for (final s in sessions)
+    automaticCourseColorKey(s): legacyAutomaticColorId(s),
+};
+
+// Recoloring a palette does not change course keys or legacy preferences.
+final _coursePreferencesProvider = Provider((ref) {
+  final sessions = ref.watch(sessionsProvider.select((s) => s.valueOrNull));
+  return _preferences(sessions ?? const []);
+});
+
+// The renderer and the persistence listener share one allocation.
+class _CourseColors {
+  _CourseColors(this._preferred, this.palette, this.retiredIds);
+
+  final Map<String, int> _preferred;
+  final List<PaletteColor> palette;
+  final Set<int> retiredIds;
+  Map<String, int>? _saved, _resolved;
+
+  Map<String, int> resolve(Map<String, int> saved) {
+    if (identical(saved, _saved) || identical(saved, _resolved)) {
+      return _resolved!;
+    }
+    final ids = allocateCourseColorIds(
+      saved,
+      _preferred.keys,
+      palette: palette,
+      retiredIds: retiredIds,
+      preferred: _preferred,
+    );
+    _saved = saved;
+    return _resolved = mapEquals(ids, saved) ? saved : ids;
+  }
+}
+
+final _courseColorsProvider = Provider<_CourseColors>((ref) {
+  final preferred = ref.watch(_coursePreferencesProvider);
+  final (palette, retired) = ref.watch(
+    multicolorSettingsProvider.select(
+      (s) => s.enabled
+          ? (s.palette, s.retiredIds)
+          : (const <PaletteColor>[], const <int>{}),
+    ),
+  );
+  return _CourseColors(preferred, palette, retired);
+});
+
 final automaticCourseColorIdsProvider =
     NotifierProvider<AutomaticCourseColorIdsNotifier, Map<String, int>>(
       AutomaticCourseColorIdsNotifier.new,
@@ -165,10 +215,7 @@ class AutomaticCourseColorIdsNotifier extends Notifier<Map<String, int>> {
     _ready = false;
     final generation = ++_generation;
     ref.onDispose(() => _generation++);
-    ref.listen(sessionsProvider, (_, next) {
-      if (_ready) _sync();
-    });
-    ref.listen(multicolorSettingsProvider, (_, next) {
+    ref.listen(_courseColorsProvider, (_, next) {
       if (_ready) _sync();
     });
     _loading = _load(generation);
@@ -193,20 +240,14 @@ class AutomaticCourseColorIdsNotifier extends Notifier<Map<String, int>> {
   }
 
   void _sync([List<CourseSession>? current]) {
-    final sessions = current ?? ref.read(sessionsProvider).value ?? [];
-    final keys = sessions.map(automaticCourseColorKey);
-    final multi = ref.read(multicolorSettingsProvider);
-    final updated = allocateCourseColorIds(
-      state,
-      keys,
-      palette: multi.enabled ? multi.palette : const [],
-      retiredIds: multi.enabled ? multi.retiredIds : const {},
-      preferred: {
-        for (final s in sessions)
-          automaticCourseColorKey(s): legacyAutomaticColorId(s),
-      },
-    );
-    if (mapEquals(updated, state)) return;
+    final plan = ref.read(_courseColorsProvider);
+    final colors =
+        current == null ||
+            identical(current, ref.read(sessionsProvider).valueOrNull)
+        ? plan
+        : _CourseColors(_preferences(current), plan.palette, plan.retiredIds);
+    final updated = colors.resolve(state);
+    if (identical(updated, state)) return;
     state = updated;
     final service = ref.read(settingsServiceProvider);
     _saves = _saves
@@ -221,17 +262,5 @@ final resolvedAutomaticCourseColorIdsProvider = Provider<Map<String, int>>((
   ref,
 ) {
   final saved = ref.watch(automaticCourseColorIdsProvider);
-  final sessions = ref.watch(sessionsProvider).value ?? [];
-  final keys = sessions.map(automaticCourseColorKey);
-  final multi = ref.watch(multicolorSettingsProvider);
-  return allocateCourseColorIds(
-    saved,
-    keys,
-    palette: multi.enabled ? multi.palette : const [],
-    retiredIds: multi.enabled ? multi.retiredIds : const {},
-    preferred: {
-      for (final s in sessions)
-        automaticCourseColorKey(s): legacyAutomaticColorId(s),
-    },
-  );
+  return ref.watch(_courseColorsProvider).resolve(saved);
 });

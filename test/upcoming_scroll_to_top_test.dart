@@ -83,17 +83,43 @@ Future<void> _jump(WidgetTester tester, double offset) async {
   await tester.pumpAndSettle();
 }
 
-double _progress(WidgetTester tester, Key key) {
-  final builder = tester.widget<AnimatedBuilder>(
+UpcomingReturnProgressPainter _painter(WidgetTester tester, Key key) {
+  final paint = tester.widget<CustomPaint>(
     find.descendant(
       of: find.byKey(key),
-      matching: find.byType(AnimatedBuilder),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is CustomPaint &&
+            widget.painter is UpcomingReturnProgressPainter,
+      ),
     ),
   );
-  return (builder.animation as Animation<double>).value;
+  return paint.painter! as UpcomingReturnProgressPainter;
 }
 
+double _progress(WidgetTester tester, Key key) =>
+    _painter(tester, key).progress.value;
+
 void main() {
+  testWidgets(
+    'scroll progress repaints both rings without rebuilding the buttons',
+    (tester) async {
+      await _pumpList(tester, position: BackToTopPosition.center);
+      final start = _position(tester).maxScrollExtent - 72;
+      await _jump(tester, start);
+      final floating = _painter(tester, _floatingKey);
+      final footer = _painter(tester, _footerKey);
+      for (var i = 1; i <= 8; i++) {
+        final previous = floating.progress.value;
+        _position(tester).jumpTo(start + i * 7.0);
+        await tester.pump();
+        expect(_painter(tester, _floatingKey), same(floating));
+        expect(_painter(tester, _footerKey), same(footer));
+        expect(floating.progress.value, greaterThan(previous));
+        expect(footer.progress.value, floating.progress.value);
+      }
+    },
+  );
   for (final mode in BackToTopPosition.values) {
     testWidgets('floating and footer share ${mode.name} alignment', (
       tester,

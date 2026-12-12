@@ -30,6 +30,7 @@ class _MotionEntry {
   final int serial;
   final double from, to, offset, delay, duration;
   final bool removing;
+  bool get animated => from != to || offset != 0;
   double progress(double ms) =>
       Curves.easeOutQuint.transform(((ms - delay) / duration).clamp(0.0, 1.0));
   double opacity(double ms) => from + (to - from) * progress(ms);
@@ -65,7 +66,7 @@ class _GridEventMotionState extends State<GridEventMotion>
     vsync: this,
     duration: const Duration(milliseconds: 480),
     value: 1,
-  )..addStatusListener(_settle);
+  );
   int _serial = 0;
   late List<_MotionEntry> _entries = [
     for (final event in widget.events)
@@ -92,6 +93,7 @@ class _GridEventMotionState extends State<GridEventMotion>
   @override
   void initState() {
     super.initState();
+    _clock.addStatusListener(_settle);
     if (widget.animateInitial) {
       _clock.value = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -106,7 +108,9 @@ class _GridEventMotionState extends State<GridEventMotion>
       !MediaQuery.disableAnimationsOf(context);
   double get _milliseconds => _clock.value * _clock.duration!.inMilliseconds;
   void _settle(AnimationStatus status) {
-    if (status == AnimationStatus.completed && mounted) {
+    if (status == AnimationStatus.completed &&
+        mounted &&
+        _entries.any((e) => e.removing)) {
       setState(() => _entries.removeWhere((e) => e.removing));
     }
   }
@@ -126,7 +130,6 @@ class _GridEventMotionState extends State<GridEventMotion>
   @override
   void didUpdateWidget(GridEventMotion oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final old = {for (final event in oldWidget.events) event.id: event};
     if (!_enabled || oldWidget.viewportIdentity != widget.viewportIdentity) {
       _clock.stop();
       _entries = [
@@ -135,6 +138,7 @@ class _GridEventMotionState extends State<GridEventMotion>
       ];
       return;
     }
+    final old = {for (final event in oldWidget.events) event.id: event};
     if (old.length == widget.events.length &&
         widget.events.every((e) => old[e.id]?.signature == e.signature)) {
       final latest = {for (final event in widget.events) event.id: event};
@@ -168,21 +172,25 @@ class _GridEventMotionState extends State<GridEventMotion>
         final y = a.rect.top.compareTo(b.rect.top);
         return y == 0 ? a.rect.left.compareTo(b.rect.left) : y;
       });
-    final additions = sorted
-        .where(
-          (e) =>
-              !old.containsKey(e.id) &&
-              !widget.identityChanges.containsValue(e.id) &&
-              e.rect.overlaps(widget.viewport),
-        )
-        .toList();
+    // Keep the first matching old identity, including when a save merges IDs.
+    final originalIds = <String, String?>{};
+    for (final change in widget.identityChanges.entries) {
+      originalIds[change.value] ??= old.containsKey(change.key)
+          ? change.key
+          : null;
+    }
+    final additions = <String, int>{};
+    for (final event in sorted) {
+      if (!old.containsKey(event.id) &&
+          !originalIds.containsKey(event.id) &&
+          event.rect.overlaps(widget.viewport)) {
+        additions[event.id] = additions.length;
+      }
+    }
     for (final event in sorted) {
       final originalId = old.containsKey(event.id)
           ? event.id
-          : widget.identityChanges.entries
-                .where((e) => e.value == event.id && old.containsKey(e.key))
-                .firstOrNull
-                ?.key;
+          : originalIds[event.id];
       final original = originalId == null ? null : old[originalId];
       if (original != null) consumed.add(original.id);
       if (original != null && original.signature == event.signature) {
@@ -208,7 +216,7 @@ class _GridEventMotionState extends State<GridEventMotion>
         );
         next.add(_MotionEntry(event, serial: _serial++, from: 0));
       } else if (event.rect.overlaps(widget.viewport)) {
-        final index = additions.indexWhere((e) => e.id == event.id);
+        final index = additions[event.id] ?? -1;
         next.add(
           _MotionEntry(
             event,
@@ -247,7 +255,7 @@ class _GridEventMotionState extends State<GridEventMotion>
     _entries = next;
     _clock.duration = Duration(
       milliseconds: next
-          .where((e) => e.from != e.to || e.offset != 0)
+          .where((e) => e.animated)
           .fold<double>(
             220,
             (duration, e) => math.max(duration, e.duration + e.delay),
@@ -265,29 +273,40 @@ class _GridEventMotionState extends State<GridEventMotion>
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _clock,
-    builder: (context, _) => Stack(
-      children: [
-        for (final entry in _entries)
-          Positioned.fromRect(
-            key: ValueKey(entry.serial),
-            rect: entry.event.rect,
-            child: IgnorePointer(
-              ignoring: entry.removing || entry.opacity(_milliseconds) < .05,
-              child: ExcludeSemantics(
-                excluding: entry.removing,
-                child: Opacity(
-                  opacity: entry.opacity(_milliseconds).clamp(0.0, 1.0),
-                  child: Transform.translate(
-                    offset: Offset(0, entry.displacement(_milliseconds)),
-                    child: entry.event.child,
+  Widget build(BuildContext context) => Stack(
+    children: [
+      for (final entry in _entries)
+        Positioned.fromRect(
+          key: ValueKey(entry.serial),
+          rect: entry.event.rect,
+          // Keep the element tree stable when an existing card becomes
+          // animated, while ticking only the entries actually in motion.
+          child: AnimatedBuilder(
+            animation: entry.animated
+                ? _clock
+                : const AlwaysStoppedAnimation(1.0),
+            child: entry.event.child,
+            builder: (context, child) {
+              final progress = entry.animated
+                  ? entry.progress(_milliseconds)
+                  : 1.0;
+              final opacity = entry.from + (entry.to - entry.from) * progress;
+              return IgnorePointer(
+                ignoring: entry.removing || opacity < .05,
+                child: ExcludeSemantics(
+                  excluding: entry.removing,
+                  child: Opacity(
+                    opacity: opacity.clamp(0.0, 1.0),
+                    child: Transform.translate(
+                      offset: Offset(0, entry.offset * (1 - progress)),
+                      child: child,
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
-      ],
-    ),
+        ),
+    ],
   );
 }

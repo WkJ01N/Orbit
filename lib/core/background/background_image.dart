@@ -2,6 +2,24 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
 
+/// Keep enough physical pixels for the full transformed image (including
+/// offscreen crop), and use one cache key across small viewport/zoom changes.
+/// Specifying a single dimension lets the codec preserve the source aspect.
+ImageProvider<Object> backgroundImageProvider(
+  ImageProvider<Object> source, {
+  required Size intrinsic,
+  required Size rendered,
+  required double pixelRatio,
+}) {
+  final pixels = rendered.longestSide * pixelRatio;
+  if (pixels <= 0 || pixels >= intrinsic.longestSide) return source;
+  final bucket = (pixels / 128).ceil() * 128;
+  if (bucket >= intrinsic.longestSide) return source;
+  return intrinsic.width >= intrinsic.height
+      ? ResizeImage(source, width: bucket)
+      : ResizeImage(source, height: bucket);
+}
+
 /// Retains Flutter's image-cache/frame sharing, including the blurred fill.
 class LoopingBackgroundImage extends FileImage {
   const LoopingBackgroundImage(super.file, {required this.identity});

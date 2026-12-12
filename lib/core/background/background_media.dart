@@ -30,24 +30,26 @@ class BackgroundMedia extends StatefulWidget {
 
 class _BackgroundMediaState extends State<BackgroundMedia>
     with WidgetsBindingObserver, WindowListener {
-  late Future<File> _file;
-  late Future<File> _posterFile;
+  late final _file = widget.service.file(widget.asset);
+  late final _posterFile = widget.service.poster(widget.asset);
   Player? _player;
   VideoController? _video;
   StreamSubscription<String>? _errors;
   bool _failed = false,
+      _opening = false,
       _ready = false,
       _foreground = true,
       _windowVisible = true,
+      _tickers = true,
+      _requestedPlay = false,
       _motion = true;
-  int _generation = 0;
   String? _missingComponent;
   void _componentChanged() {
     if (_missingComponent != null &&
         widget.service.components.ready(_missingComponent!)) {
       _missingComponent = null;
       _failed = false;
-      unawaited(_open());
+      unawaited(_syncPlayback());
     }
   }
 
@@ -59,32 +61,34 @@ class _BackgroundMediaState extends State<BackgroundMedia>
       widget.animate &&
       _foreground &&
       _windowVisible &&
+      _tickers &&
       _motion;
   @override
   void initState() {
     super.initState();
-    widget.service.components.addListener(_componentChanged);
+    if (widget.asset.kind == BackgroundMediaKind.image) return;
+    if (widget.asset.kind == BackgroundMediaKind.video) {
+      widget.service.components.addListener(_componentChanged);
+    }
     _foreground =
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
     if (Platform.isWindows) windowManager.addListener(this);
-    _file = widget.service.file(widget.asset);
-    _posterFile = widget.service.poster(widget.asset);
-    if (widget.asset.kind == BackgroundMediaKind.video) unawaited(_open());
   }
 
   Future<void> _open() async {
-    final generation = ++_generation;
+    _opening = true;
     try {
       // Flutter disposes removed transition layers at the end of this frame.
       // Wait for their native decoders before allocating another one.
       await Future<void>.delayed(Duration.zero);
       await _releases;
-      if (!mounted || generation != _generation) return;
-      MediaKit.ensureInitialized(
-        libmpv: await widget.service.components.ensureVideo(),
-      );
+      if (!mounted || !_playing) return;
+      final libmpv = await widget.service.components.ensureVideo();
+      // The tab or editor can disappear while the component is verified.
+      if (!mounted || !_playing) return;
+      MediaKit.ensureInitialized(libmpv: libmpv);
       final player = Player(
         configuration: const PlayerConfiguration(
           muted: true,
@@ -94,16 +98,20 @@ class _BackgroundMediaState extends State<BackgroundMedia>
       _player = player;
       _video = VideoController(player);
       _errors = player.stream.error.listen((_) {
-        if (mounted) setState(() => _failed = true);
+        if (mounted && !_failed) {
+          setState(() => _failed = true);
+          unawaited(_syncPlayback());
+        }
       });
       await player.setVolume(0);
       await player.setAudioTrack(AudioTrack.no());
       await player.setSubtitleTrack(SubtitleTrack.no());
       await player.setPlaylistMode(PlaylistMode.single);
       final file = await _file;
+      if (!mounted) return;
       await player.open(Media(file.path), play: false);
       await player.setAudioTrack(AudioTrack.no());
-      if (!mounted || generation != _generation) return;
+      if (!mounted) return;
       final position = _positions[_identity];
       if (position != null) await player.seek(position);
       if (!mounted) return;
@@ -114,13 +122,23 @@ class _BackgroundMediaState extends State<BackgroundMedia>
       if (mounted) setState(() => _failed = true);
     } catch (_) {
       if (mounted) setState(() => _failed = true);
+    } finally {
+      _opening = false;
     }
   }
 
   Future<void> _syncPlayback() async {
-    if (!_ready) return;
+    if (widget.asset.kind != BackgroundMediaKind.video) return;
+    final play = _playing && !_failed;
+    if (!_ready) {
+      if (play && !_opening) await _open();
+      return;
+    }
+    // A framing change or shared tab switch should not issue a player command.
+    if (play == _requestedPlay) return;
+    _requestedPlay = play;
     try {
-      if (_playing && !_failed) {
+      if (play) {
         await _player?.play();
       } else {
         await _player?.pause();
@@ -133,22 +151,38 @@ class _BackgroundMediaState extends State<BackgroundMedia>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (widget.asset.kind == BackgroundMediaKind.image) return;
     _motion = !MediaQuery.disableAnimationsOf(context);
+    _tickers = TickerMode.valuesOf(context).enabled;
     unawaited(_syncPlayback());
   }
 
   @override
   void didUpdateWidget(BackgroundMedia old) {
     super.didUpdateWidget(old);
-    unawaited(_syncPlayback());
+    if (widget.asset.kind == BackgroundMediaKind.video &&
+        (old.active != widget.active || old.animate != widget.animate)) {
+      unawaited(_syncPlayback());
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (mounted) {
-      setState(() => _foreground = state == AppLifecycleState.resumed);
+    _visibility(foreground: state == AppLifecycleState.resumed);
+  }
+
+  void _visibility({bool? foreground, bool? visible}) {
+    final wasPlaying = _playing;
+    _foreground = foreground ?? _foreground;
+    _windowVisible = visible ?? _windowVisible;
+    if (!mounted || wasPlaying == _playing) return;
+    // A paused video keeps its current texture. Only GIFs need a new
+    // TickerMode to unsubscribe from the animated image stream.
+    if (widget.asset.kind == BackgroundMediaKind.gif) {
+      setState(() {});
+    } else {
+      unawaited(_syncPlayback());
     }
-    unawaited(_syncPlayback());
   }
 
   @override
@@ -160,22 +194,19 @@ class _BackgroundMediaState extends State<BackgroundMedia>
       'restore',
       'focus',
     ].contains(eventName)) {
-      if (mounted) {
-        setState(
-          () =>
-              _windowVisible = !const ['hide', 'minimize'].contains(eventName),
-        );
-      }
-      unawaited(_syncPlayback());
+      _visibility(visible: !const ['hide', 'minimize'].contains(eventName));
     }
   }
 
   @override
   void dispose() {
-    widget.service.components.removeListener(_componentChanged);
-    ++_generation;
-    WidgetsBinding.instance.removeObserver(this);
-    if (Platform.isWindows) windowManager.removeListener(this);
+    if (widget.asset.kind == BackgroundMediaKind.video) {
+      widget.service.components.removeListener(_componentChanged);
+    }
+    if (widget.asset.kind != BackgroundMediaKind.image) {
+      WidgetsBinding.instance.removeObserver(this);
+      if (Platform.isWindows) windowManager.removeListener(this);
+    }
     if (_player != null) _positions[_identity] = _player!.state.position;
     unawaited(_errors?.cancel());
     final player = _player;
@@ -187,19 +218,28 @@ class _BackgroundMediaState extends State<BackgroundMedia>
     super.dispose();
   }
 
-  Widget _poster() => FutureBuilder<File>(
-    future: _posterFile,
-    builder: (context, snapshot) => snapshot.hasData
-        ? Image.file(
-            snapshot.data!,
-            fit: BoxFit.fill,
-            errorBuilder: (_, _, _) => const SizedBox.expand(),
-          )
-        : const SizedBox.expand(),
-  );
-  Widget _image(File file) {
+  static final _edgeBlur = ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18);
+
+  Widget _image(File file, Size intrinsic, Size rendered, double pixelRatio) {
+    ImageProvider<Object> sized(FileImage provider) => backgroundImageProvider(
+      provider,
+      intrinsic: intrinsic,
+      rendered: rendered,
+      pixelRatio: pixelRatio,
+    );
+    Widget poster() => FutureBuilder<File>(
+      future: _posterFile,
+      builder: (context, snapshot) => snapshot.hasData
+          ? Image(
+              image: sized(FileImage(snapshot.data!)),
+              fit: BoxFit.fill,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const SizedBox.expand(),
+            )
+          : const SizedBox.expand(),
+    );
     if (widget.asset.kind == BackgroundMediaKind.video) {
-      if (_failed || !_ready || !_motion || !widget.animate) return _poster();
+      if (_failed || !_ready || !_motion || !widget.animate) return poster();
       return Video(
         controller: _video!,
         fit: BoxFit.fill,
@@ -210,21 +250,19 @@ class _BackgroundMediaState extends State<BackgroundMedia>
         fill: Colors.transparent,
       );
     }
-    if (widget.asset.kind == BackgroundMediaKind.gif &&
-        (!_motion || !widget.animate)) {
-      return _poster();
-    }
-    return TickerMode(
-      enabled: _playing,
-      child: Image(
-        image: widget.asset.kind == BackgroundMediaKind.gif
+    final gif = widget.asset.kind == BackgroundMediaKind.gif;
+    if (gif && (!_motion || !widget.animate)) return poster();
+    final image = Image(
+      image: sized(
+        gif
             ? LoopingBackgroundImage(file, identity: _identity)
             : FileImage(file),
-        fit: BoxFit.fill,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => _poster(),
       ),
+      fit: BoxFit.fill,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => poster(),
     );
+    return gif ? TickerMode(enabled: _playing, child: image) : image;
   }
 
   @override
@@ -241,46 +279,60 @@ class _BackgroundMediaState extends State<BackgroundMedia>
                   ? Colors.white
                   : Colors.black;
               final size = box.biggest;
-              final rect = backgroundRect(
-                size,
-                Size(
-                  widget.asset.width.toDouble(),
-                  widget.asset.height.toDouble(),
-                ),
-                widget.framing,
+              if (size.isEmpty) return const SizedBox.expand();
+              final intrinsic = Size(
+                widget.asset.width.toDouble(),
+                widget.asset.height.toDouble(),
+              );
+              final frame = widget.framing;
+              final rect = backgroundRect(size, intrinsic, frame);
+              final fill =
+                  frame.allowEdges && frame.fill == BackgroundEdgeFill.blur;
+              // The blurred fill and the crop must share one decoder, even
+              // when the foreground is zoomed out to less than cover size.
+              final media = _image(
+                snapshot.data!,
+                intrinsic,
+                fill && frame.zoom < 1
+                    ? backgroundRect(
+                        size,
+                        intrinsic,
+                        const BackgroundFraming(),
+                      ).size
+                    : rect.size,
+                MediaQuery.devicePixelRatioOf(context),
               );
               return Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (widget.framing.allowEdges &&
-                      widget.framing.fill == BackgroundEdgeFill.blur)
+                  if (fill)
                     ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                      imageFilter: _edgeBlur,
                       child: FittedBox(
                         fit: BoxFit.cover,
                         clipBehavior: Clip.hardEdge,
                         child: SizedBox(
-                          width: widget.asset.width.toDouble(),
-                          height: widget.asset.height.toDouble(),
-                          child: _image(snapshot.data!),
+                          width: intrinsic.width,
+                          height: intrinsic.height,
+                          child: media,
                         ),
                       ),
                     ),
                   Positioned.fromRect(
                     rect: rect,
                     child: ImageFiltered(
-                      enabled: widget.framing.blur > 0,
+                      enabled: frame.blur > 0,
                       imageFilter: ui.ImageFilter.blur(
-                        sigmaX: widget.framing.blur * 20,
-                        sigmaY: widget.framing.blur * 20,
+                        sigmaX: frame.blur * 20,
+                        sigmaY: frame.blur * 20,
                         tileMode: TileMode.clamp,
                       ),
-                      child: _image(snapshot.data!),
+                      child: media,
                     ),
                   ),
                   ColoredBox(
                     color: overlay.withValues(
-                      alpha: widget.framing.overlayOpacity(brightness),
+                      alpha: frame.overlayOpacity(brightness),
                     ),
                   ),
                 ],

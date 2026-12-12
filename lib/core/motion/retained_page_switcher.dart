@@ -39,11 +39,8 @@ class PageTransitionScope extends InheritedWidget {
 class _PageLayer {
   _PageLayer(this.fromOpacity, this.toOpacity, this.fromX, this.toX);
   final double fromOpacity, toOpacity, fromX, toX;
-  double opacity(double t) =>
-      fromOpacity +
-      (toOpacity - fromOpacity) * Curves.easeOutCubic.transform(t);
-  double x(double t) =>
-      fromX + (toX - fromX) * Curves.easeOutCubic.transform(t);
+  double opacity(double t) => fromOpacity + (toOpacity - fromOpacity) * t;
+  double x(double t) => fromX + (toX - fromX) * t;
 }
 
 /// Retargets every visible layer from its actual painted state. Page elements
@@ -122,7 +119,7 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
     _reduced = _shouldSnap;
     if (_reduced) _clock.value = 1;
     if (_active == widget.index) return;
-    final time = _clock.value;
+    final time = Curves.easeOutCubic.transform(_clock.value);
     final before = {
       for (final entry in _layers.entries)
         entry.key: (opacity: entry.value.opacity(time), x: entry.value.x(time)),
@@ -185,73 +182,81 @@ class _RetainedPageSwitcherState extends State<RetainedPageSwitcher>
 
   @override
   Widget build(BuildContext context) {
-    final transitions = <int, PageTransitionData>{
-      for (final index in _order)
-        index: PageTransitionData(
-          animation: _clock,
-          epoch: _epoch,
-          direction: _direction,
-          active: index == _active,
-          visible:
-              index == _active ||
-              (!_reduced && _layers[index]!.opacity(_clock.value) > 0),
-          continuing: index == _active && _continuing,
-          fluid: _fluid,
-          duration: _sessionDuration,
-        ),
-    };
-    final pages = <int, Widget>{
-      for (final index in _order)
-        index: PageTransitionScope(
-          data: transitions[index]!,
-          child: widget.builder(context, index, transitions[index]!),
-        ),
-    };
-    return AnimatedBuilder(
-      animation: _clock,
-      builder: (context, _) => Stack(
-        fit: StackFit.expand,
-        children: [
-          for (final index in _order)
-            KeyedSubtree(
-              key: ValueKey('${widget.keyPrefix}-$index'),
-              child: _layer(index, pages[index]!),
-            ),
-        ],
-      ),
+    final time = Curves.easeOutCubic.transform(_clock.value);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (final index in _order)
+          KeyedSubtree(
+            key: ValueKey('${widget.keyPrefix}-$index'),
+            child: _layer(context, index, time),
+          ),
+      ],
     );
   }
 
-  Widget _layer(int index, Widget child) {
+  Widget _layer(BuildContext context, int index, double time) {
     final active = index == _active;
-    final alpha = _reduced
-        ? (active ? 1.0 : 0.0)
-        : _layers[index]!.opacity(_clock.value);
-    final hidden = !active && alpha <= 0;
-    return Offstage(
-      offstage: hidden,
-      child: TickerMode(
-        enabled: !hidden && (active || widget.keepOutgoingTickers),
-        child: IgnorePointer(
-          ignoring: !active,
-          child: ExcludeSemantics(
-            excluding: !active,
-            child: Opacity(
-              opacity: alpha.clamp(0, 1),
-              child: Transform.translate(
-                offset: Offset(
-                  _reduced || widget.style != PageTransitionStyle.slideFade
-                      ? 0
-                      : _layers[index]!.x(_clock.value),
-                  0,
-                ),
-                child: _DeferredPageLayout(
-                  frozen: hidden,
-                  child: RepaintBoundary(child: child),
+    final layer = _layers[index]!;
+    final visible = active || (!_reduced && layer.opacity(time) > 0);
+    final transition = PageTransitionData(
+      animation: _clock,
+      epoch: _epoch,
+      direction: _direction,
+      active: active,
+      visible: visible,
+      continuing: active && _continuing,
+      fluid: _fluid,
+      duration: _sessionDuration,
+    );
+    final page = RepaintBoundary(
+      child: PageTransitionScope(
+        data: transition,
+        child: widget.builder(context, index, transition),
+      ),
+    );
+    final live = _DeferredPageLayout(frozen: false, child: page);
+    final animate =
+        visible &&
+        !_reduced &&
+        (layer.fromOpacity != layer.toOpacity || layer.fromX != layer.toX);
+
+    // Keep the stack, interaction policy, and all offstage destinations out
+    // of the frame loop. The outgoing page freezes on its last visible tick.
+    return IgnorePointer(
+      ignoring: !active,
+      child: ExcludeSemantics(
+        excluding: !active,
+        child: AnimatedBuilder(
+          animation: animate ? _clock : kAlwaysCompleteAnimation,
+          child: live,
+          builder: (_, child) {
+            final t = _reduced
+                ? 1.0
+                : Curves.easeOutCubic.transform(_clock.value);
+            final alpha = layer.opacity(t).clamp(0.0, 1.0);
+            final hidden = !active && alpha <= 0;
+            return Offstage(
+              offstage: hidden,
+              child: TickerMode(
+                enabled: !hidden && (active || widget.keepOutgoingTickers),
+                child: Opacity(
+                  opacity: alpha,
+                  child: Transform.translate(
+                    offset: Offset(
+                      _reduced || widget.style != PageTransitionStyle.slideFade
+                          ? 0
+                          : layer.x(t),
+                      0,
+                    ),
+                    child: hidden
+                        ? _DeferredPageLayout(frozen: true, child: page)
+                        : child,
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );

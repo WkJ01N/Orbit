@@ -244,10 +244,8 @@ class _UpcomingScrollToTopState extends State<UpcomingScrollToTop>
   }
 
   void _updateProgress() {
-    _progress.value = (_progressTarget + _extentCorrection.value).clamp(
-      0.0,
-      1.0,
-    );
+    final next = (_progressTarget + _extentCorrection.value).clamp(0.0, 1.0);
+    if (_progress.value != next) _progress.value = next;
   }
 
   void _refreshMetrics() {
@@ -376,6 +374,19 @@ class _UpcomingScrollToTopState extends State<UpcomingScrollToTop>
 
   @override
   Widget build(BuildContext context) {
+    // SliverLayoutBuilder runs during scrolling. Reuse the same subtree as
+    // long as the overflow decision is unchanged.
+    const footerKey = Key('upcoming-back-to-top-footer-space');
+    final footer = SliverToBoxAdapter(
+      child: SizedBox(
+        key: footerKey,
+        height: 88,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: _alignedButton(_ButtonLocation.footer),
+        ),
+      ),
+    );
     return SafeArea(
       top: false,
       child: Listener(
@@ -414,22 +425,11 @@ class _UpcomingScrollToTopState extends State<UpcomingScrollToTop>
                         _hasOverflow =
                             constraints.precedingScrollExtent + 16 >
                             constraints.viewportMainAxisExtent + 0.5;
-                        return SliverToBoxAdapter(
-                          child: SizedBox(
-                            key: const Key('upcoming-back-to-top-footer-space'),
-                            height: _hasOverflow ? 88 : 16,
-                            child: _hasOverflow
-                                ? Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                    ),
-                                    child: _alignedButton(
-                                      _ButtonLocation.footer,
-                                    ),
-                                  )
-                                : null,
-                          ),
-                        );
+                        return _hasOverflow
+                            ? footer
+                            : const SliverToBoxAdapter(
+                                child: SizedBox(key: footerKey, height: 16),
+                              );
                       },
                     ),
                   ],
@@ -551,12 +551,11 @@ class _ReturnToTopButton extends StatelessWidget {
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints.tightFor(width: 56, height: 56),
         style: IconButton.styleFrom(shape: const CircleBorder()),
-        icon: AnimatedBuilder(
-          animation: progress,
-          builder: (context, _) => CustomPaint(
+        icon: RepaintBoundary(
+          child: CustomPaint(
             size: const Size.square(56),
-            painter: _ReturnToTopPainter(
-              progress: progress.value,
+            painter: UpcomingReturnProgressPainter(
+              progress: progress,
               color: colors.primary,
             ),
           ),
@@ -566,14 +565,16 @@ class _ReturnToTopButton extends StatelessWidget {
   }
 }
 
-class _ReturnToTopPainter extends CustomPainter {
-  const _ReturnToTopPainter({required this.progress, required this.color});
+class UpcomingReturnProgressPainter extends CustomPainter {
+  UpcomingReturnProgressPainter({required this.progress, required this.color})
+    : super(repaint: progress);
 
-  final double progress;
+  final Animation<double> progress;
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final value = progress.value;
     final center = size.center(Offset.zero);
     final radius = size.shortestSide / 2 - 3;
     final paint = Paint()
@@ -584,13 +585,13 @@ class _ReturnToTopPainter extends CustomPainter {
       ..color = color.withValues(alpha: 0.14);
     canvas.drawCircle(center, radius, paint);
     paint.color = color;
-    if (progress >= 1) {
+    if (value >= 1) {
       canvas.drawCircle(center, radius, paint);
-    } else if (progress > 0) {
+    } else if (value > 0) {
       canvas.drawArc(
         Rect.fromCircle(center: center, radius: radius),
         -math.pi / 2,
-        2 * math.pi * progress,
+        2 * math.pi * value,
         false,
         paint,
       );
@@ -607,6 +608,6 @@ class _ReturnToTopPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ReturnToTopPainter oldDelegate) =>
+  bool shouldRepaint(UpcomingReturnProgressPainter oldDelegate) =>
       progress != oldDelegate.progress || color != oldDelegate.color;
 }

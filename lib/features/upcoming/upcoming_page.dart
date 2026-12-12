@@ -62,9 +62,10 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
   @override
   void initState() {
     super.initState();
-    // Resolve credentials ahead of the first pull so the local refresh does
-    // not need to wait on secure storage.
+    // The empty agenda also supports pull refresh. Start both asynchronous
+    // loads here, before a gesture can read the default refresh action.
     ref.read(wemustSyncProvider);
+    ref.read(scheduleDisplaySettingsProvider);
   }
 
   @override
@@ -73,11 +74,14 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     super.dispose();
   }
 
-  List<_SessionGroup> _cachedGroups(List<CourseSession> sessions) {
-    final now = DateTime.now();
-    final day = DateTime(now.year, now.month, now.day);
-    if (!identical(_groupSource, sessions) || _groupDay != day) {
-      _groups = _groupSessions(sessions);
+  List<_SessionGroup> _cachedGroups(
+    List<CourseSession> sessions,
+    DateTime now,
+  ) {
+    if (!identical(_groupSource, sessions) ||
+        !DateUtils.isSameDay(_groupDay, now)) {
+      final day = DateUtils.dateOnly(now);
+      _groups = _groupSessions(sessions, day);
       _groupSource = sessions;
       _groupDay = day;
     }
@@ -234,45 +238,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
       }
     });
     final l10n = AppLocalizations.of(context)!;
-    final upcomingAsync = ref.watch(upcomingSessionsProvider);
-    final ddlAsync = ref.watch(deadlinesProvider);
-    final backToTopPosition = ref.watch(
-      scheduleDisplaySettingsProvider.select(
-        (value) => value.backToTopPosition,
-      ),
-    );
     const actionWidth = 48.0;
-    if (ddlAsync.hasValue && !ddlAsync.hasError) {
-      _lastDeadlines = ddlAsync.value!;
-    }
-    final deadlines = _lastDeadlines;
-    if (upcomingAsync.hasValue && !upcomingAsync.hasError) {
-      _lastSessions = upcomingAsync.value!;
-    }
-    Widget list(List<CourseSession> sessions) {
-      if (sessions.isEmpty && deadlines.isEmpty) {
-        return RefreshIndicator(
-          onRefresh: _pullRefresh,
-          child: CustomScrollView(
-            physics: OrbitScrollBehavior.refreshPhysics(context),
-            slivers: const [
-              SliverFillRemaining(hasScrollBody: false, child: _EmptyState()),
-            ],
-          ),
-        );
-      }
-      return _UpcomingList(
-        position: backToTopPosition,
-        active:
-            widget.showBackButton ||
-            ref.watch(appNavIndexProvider) == AppTab.upcoming.index,
-        groups: _cachedGroups(sessions),
-        deadlines: deadlines,
-        clock: ref.watch(currentTimeClockProvider),
-        onRefresh: _refresh,
-        onPullRefresh: _pullRefresh,
-      );
-    }
 
     return Scaffold(
       appBar: BackgroundAppBar(
@@ -286,7 +252,11 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
               width: actionWidth,
               child: widget.showBackButton
                   ? const BackButton()
-                  : upcomingAsync.hasValue
+                  : ref.watch(
+                      upcomingSessionsProvider.select(
+                        (value) => value.hasValue,
+                      ),
+                    )
                   ? PageModule(
                       child: IconButton(
                         key: const Key('upcoming-add-session'),
@@ -318,28 +288,73 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
       ),
       body: BackgroundRegion(
         region: BackgroundRegionId.content,
-        child: _lastSessions != null
-            ? list(_lastSessions!)
-            : upcomingAsync.when(
-                data: (sessions) {
-                  return list(sessions);
-                },
-                loading: () => const _UpcomingSkeleton(),
-                error: (error, _) => PageModule(
-                  child: ErrorState(
-                    message: l10n.upcomingLoadFailed('$error'),
-                    retryLabel: l10n.actionRetry,
-                    onRetry: () => ref.invalidate(upcomingSessionsProvider),
-                  ),
-                ),
-              ),
+        child: Consumer(builder: _buildBody),
       ),
     );
   }
 
-  List<_SessionGroup> _groupSessions(List<CourseSession> sessions) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+  Widget _buildBody(BuildContext context, WidgetRef ref, Widget? child) {
+    final upcoming = ref.watch(upcomingSessionsProvider);
+    final deadlines = ref.watch(
+      deadlinesProvider.select(
+        (value) => value.hasError ? null : value.valueOrNull,
+      ),
+    );
+    if (deadlines != null) _lastDeadlines = deadlines;
+    if (upcoming.hasValue && !upcoming.hasError) {
+      _lastSessions = upcoming.value!;
+    }
+    final sessions = _lastSessions;
+    if (sessions == null) {
+      if (!upcoming.hasError || upcoming.isLoading) {
+        return const _UpcomingSkeleton();
+      }
+      final l10n = AppLocalizations.of(context)!;
+      return PageModule(
+        child: ErrorState(
+          message: l10n.upcomingLoadFailed('${upcoming.error}'),
+          retryLabel: l10n.actionRetry,
+          onRetry: () => ref.invalidate(upcomingSessionsProvider),
+        ),
+      );
+    }
+    if (sessions.isEmpty && _lastDeadlines.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _pullRefresh,
+        child: CustomScrollView(
+          physics: OrbitScrollBehavior.refreshPhysics(context),
+          slivers: const [
+            SliverFillRemaining(hasScrollBody: false, child: _EmptyState()),
+          ],
+        ),
+      );
+    }
+    final clock = ref.watch(currentTimeClockProvider);
+    return _UpcomingList(
+      position: ref.watch(
+        scheduleDisplaySettingsProvider.select(
+          (value) => value.backToTopPosition,
+        ),
+      ),
+      active:
+          widget.showBackButton ||
+          ref.watch(
+            appNavIndexProvider.select(
+              (index) => index == AppTab.upcoming.index,
+            ),
+          ),
+      groups: _cachedGroups(sessions, clock()),
+      deadlines: _lastDeadlines,
+      clock: clock,
+      onRefresh: _refresh,
+      onPullRefresh: _pullRefresh,
+    );
+  }
+
+  List<_SessionGroup> _groupSessions(
+    List<CourseSession> sessions,
+    DateTime today,
+  ) {
     final tomorrow = today.add(const Duration(days: 1));
     final weekEnd = today.add(Duration(days: 7 - today.weekday));
 
@@ -422,26 +437,9 @@ class _HeaderItem extends _FlatItem {
   final String label;
 }
 
-class _SessionItem extends _FlatItem {
-  _SessionItem(this.session) : key = ValueKey('upcoming-session-${session.id}');
-  final CourseSession session;
-
-  @override
-  final Key key;
-}
-
 class _WeekHeaderItem extends _FlatItem {
   _WeekHeaderItem(this.monday);
   final DateTime monday;
-}
-
-class _DeadlineItem extends _FlatItem {
-  _DeadlineItem(this.deadline)
-    : key = ValueKey('upcoming-deadline-${deadline.id}');
-  final Deadline deadline;
-
-  @override
-  final Key key;
 }
 
 class _CompletedDeadlineGroup extends _FlatItem {
@@ -460,6 +458,40 @@ const _deadlineCollapseDuration = Duration(milliseconds: 260);
 const _deadlineArrivalDuration = Duration(milliseconds: 180);
 
 enum _DeadlineMotionPhase { ticking, collapsing, restoring, arriving }
+
+typedef _SessionTimes = ({DateTime start, DateTime end});
+
+// The minute label changes more often than the session's visual state.
+// Cards subscribe to the latter, while countdowns consume every tick.
+class _AgendaClock extends InheritedModel<_SessionTimes> {
+  const _AgendaClock({required this.now, required super.child});
+
+  final DateTime now;
+
+  static DateTime of(BuildContext context, {_SessionTimes? times}) =>
+      InheritedModel.inheritFrom<_AgendaClock>(context, aspect: times)!.now;
+
+  static ({bool past, bool highlighted}) appearance(
+    _SessionTimes times,
+    DateTime now,
+  ) => (
+    past: isSessionPast(now, times.end),
+    highlighted:
+        isSessionOngoing(now, times.start, times.end) ||
+        isSessionStartingSoon(now, times.start),
+  );
+
+  @override
+  bool updateShouldNotify(_AgendaClock oldWidget) => oldWidget.now != now;
+
+  @override
+  bool updateShouldNotifyDependent(
+    _AgendaClock oldWidget,
+    Set<_SessionTimes> dependencies,
+  ) => dependencies.any(
+    (times) => appearance(times, oldWidget.now) != appearance(times, now),
+  );
+}
 
 class _DeadlineCompletionMotion {
   _DeadlineCompletionMotion(this.clock);
@@ -508,14 +540,16 @@ class _UpcomingListState extends State<_UpcomingList>
     with WidgetsBindingObserver, TickerProviderStateMixin {
   Timer? _timer;
   bool _foreground = true;
-  late DateTime _now;
+  late final ValueNotifier<DateTime> _now;
   List<_SessionGroup>? _flatGroups;
   List<Deadline>? _flatDeadlines;
   String? _flatLocale;
-  List<_FlatItem> _items = const [];
-  Map<Key, int> _itemIndexes = const {};
+  Map<Key, int> _courseIndexes = const {};
+  Map<Key, int> _deadlineIndexes = const {};
   List<_FlatItem> _courseItems = const [];
   List<_FlatItem> _deadlineItems = const [];
+  late DateFormat _weekDateFormat;
+  late DateFormat _courseDateFormat;
   bool _completedExpanded = false;
   final _completionMotions = <String, _DeadlineCompletionMotion>{};
   List<Deadline>? _lockedDeadlineOrder;
@@ -533,7 +567,6 @@ class _UpcomingListState extends State<_UpcomingList>
     setState(() {
       _lockedDeadlineOrder ??= List.of(widget.deadlines);
       _completionMotions[id] = motion;
-      _flatDeadlines = null;
     });
 
     try {
@@ -598,11 +631,9 @@ class _UpcomingListState extends State<_UpcomingList>
     _timer?.cancel();
     _timer = null;
     if (widget.active && _foreground) {
-      final previous = _now;
-      _now = widget.clock();
-      if (previous.year != _now.year ||
-          previous.month != _now.month ||
-          previous.day != _now.day) {
+      final previous = _now.value;
+      _now.value = widget.clock();
+      if (!DateUtils.isSameDay(previous, _now.value)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && widget.active && _foreground) {
             unawaited(widget.onRefresh());
@@ -611,11 +642,9 @@ class _UpcomingListState extends State<_UpcomingList>
       }
       _timer = Timer.periodic(const Duration(minutes: 1), (_) {
         if (!mounted) return;
-        final previous = _now;
-        setState(() => _now = widget.clock());
-        if (previous.year != _now.year ||
-            previous.month != _now.month ||
-            previous.day != _now.day) {
+        final previous = _now.value;
+        _now.value = widget.clock();
+        if (!DateUtils.isSameDay(previous, _now.value)) {
           unawaited(widget.onRefresh());
         }
       });
@@ -628,13 +657,12 @@ class _UpcomingListState extends State<_UpcomingList>
     if (_foreground == foreground) return;
     _foreground = foreground;
     _syncTimer();
-    if (foreground && widget.active && mounted) setState(() {});
   }
 
   @override
   void didUpdateWidget(_UpcomingList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.clock != widget.clock) _now = widget.clock();
+    if (oldWidget.clock != widget.clock) _now.value = widget.clock();
     if (oldWidget.active != widget.active) _syncTimer();
   }
 
@@ -653,13 +681,14 @@ class _UpcomingListState extends State<_UpcomingList>
     _foreground =
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-    _now = widget.clock();
+    _now = ValueNotifier(widget.clock());
     _syncTimer();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _now.dispose();
     _clearDeadlineCompletionMotions();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -684,11 +713,13 @@ class _UpcomingListState extends State<_UpcomingList>
     final l10n = AppLocalizations.of(context)!;
     final locale = Localizations.localeOf(context).toString();
 
-    final courseChanged =
-        !identical(_flatGroups, widget.groups) || _flatLocale != locale;
-    final deadlineChanged =
-        !listEquals(_flatDeadlines, widget.deadlines) || _flatLocale != locale;
-    if (courseChanged) {
+    final localeChanged = _flatLocale != locale;
+    if (localeChanged) {
+      _flatLocale = locale;
+      _weekDateFormat = DateFormat.yMd(locale);
+      _courseDateFormat = DateFormat.Md(locale);
+    }
+    if (!identical(_flatGroups, widget.groups) || localeChanged) {
       final items = <_FlatItem>[];
       final seenWeeks = <int>{};
       final weeksByDate = <int, ({int key, DateTime monday})>{};
@@ -708,17 +739,21 @@ class _UpcomingListState extends State<_UpcomingList>
             );
           });
           if (seenWeeks.add(week.key)) items.add(_WeekHeaderItem(week.monday));
-          items.add(_SessionItem(session));
+          items.add(_SessionCard(session, _courseDateFormat));
         }
       }
 
       _courseItems = items;
+      _courseIndexes = {
+        for (final (index, item) in items.indexed) ?item.key: index,
+      };
+      _flatGroups = widget.groups;
     }
-    if (deadlineChanged) {
+    // Refreshes may move a saved deadline elsewhere in the database's
+    // ordering. Keep the rows in their pre-tap positions until they settle.
+    final deadlines = _lockedDeadlineOrder ?? widget.deadlines;
+    if (!listEquals(_flatDeadlines, deadlines) || localeChanged) {
       final items = <_FlatItem>[];
-      // Refreshes may move a saved deadline elsewhere in the database's
-      // ordering. Keep the rows in their pre-tap positions until they settle.
-      final deadlines = _lockedDeadlineOrder ?? widget.deadlines;
       if (deadlines.isNotEmpty) {
         items.add(_HeaderItem(DeadlineText.of(context).ddl));
         final completed = <Deadline>[];
@@ -726,7 +761,12 @@ class _UpcomingListState extends State<_UpcomingList>
           if (deadline.completed) {
             completed.add(deadline);
           } else {
-            items.add(_DeadlineItem(deadline));
+            items.add(
+              _UpcomingDeadlineCard(
+                deadline: deadline,
+                onCompletionStarted: _animateDeadlineCompletion,
+              ),
+            );
           }
         }
         if (completed.isNotEmpty) {
@@ -738,63 +778,55 @@ class _UpcomingListState extends State<_UpcomingList>
         _completedExpanded = false;
       }
       _deadlineItems = items;
-    }
-    if (courseChanged || deadlineChanged) {
-      _items = [..._deadlineItems, ..._courseItems];
-      _itemIndexes = {
-        for (final (index, item) in _items.indexed) ?item.key: index,
+      _deadlineIndexes = {
+        for (final (index, item) in items.indexed) ?item.key: index,
       };
-      _flatGroups = widget.groups;
-      _flatDeadlines = widget.deadlines;
-      _flatLocale = locale;
+      _flatDeadlines = deadlines;
     }
-    final items = _items;
-
-    return UpcomingScrollToTop(
-      position: widget.position,
-      active: widget.active,
-      onRefresh: widget.onPullRefresh,
-      sliver: SliverList.builder(
-        itemCount: items.length,
-        findChildIndexCallback: (key) => _itemIndexes[key],
-        itemBuilder: (context, index) {
-          final item = items[index];
-          return switch (item) {
-            _HeaderItem(:final label) => PageModule(
-              child: SectionHeader(title: label),
-            ),
-            _WeekHeaderItem(:final monday) => _WeekMarker(
-              monday: monday,
-              label: l10n.upcomingWeekMonday(
-                DateFormat.yMd(locale).format(monday),
+    // Deadline completion changes only the prefix, never copy or re-index the
+    // entire course list to move its start by a few rows.
+    final prefix = _deadlineItems.length;
+    return ValueListenableBuilder<DateTime>(
+      valueListenable: _now,
+      builder: (context, now, child) => _AgendaClock(now: now, child: child!),
+      child: UpcomingScrollToTop(
+        position: widget.position,
+        active: widget.active,
+        onRefresh: widget.onPullRefresh,
+        sliver: SliverList.builder(
+          itemCount: prefix + _courseItems.length,
+          findChildIndexCallback: (key) {
+            final index = _courseIndexes[key];
+            return index == null ? _deadlineIndexes[key] : prefix + index;
+          },
+          itemBuilder: (context, index) {
+            final item = index < prefix
+                ? _deadlineItems[index]
+                : _courseItems[index - prefix];
+            return switch (item) {
+              _HeaderItem(:final label) => PageModule(
+                child: SectionHeader(title: label),
               ),
-            ),
-            _SessionItem(:final session) => _SessionCard(
-              key: item.key,
-              session: session,
-              now: _now,
-            ),
-            _DeadlineItem(:final deadline) => _UpcomingDeadlineCard(
-              key: item.key,
-              deadline: deadline,
-              now: _now,
-              motion: _completionMotions[deadline.id],
-              onCompletionStarted: (save) =>
-                  unawaited(_animateDeadlineCompletion(deadline, save)),
-            ),
-            _CompletedDeadlineGroup(:final deadlines) => _CompletedDeadlines(
-              key: item.key,
-              deadlines: deadlines,
-              now: _now,
-              expanded: _completedExpanded,
-              completionMotions: _completionMotions,
-              onCompletionStarted: (deadline, save) =>
-                  unawaited(_animateDeadlineCompletion(deadline, save)),
-              onToggle: () =>
-                  setState(() => _completedExpanded = !_completedExpanded),
-            ),
-          };
-        },
+              _WeekHeaderItem(:final monday) => _WeekMarker(
+                monday: monday,
+                label: l10n.upcomingWeekMonday(_weekDateFormat.format(monday)),
+              ),
+              _SessionCard() => item,
+              _UpcomingDeadlineCard(:final deadline) => item.withMotion(
+                _completionMotions[deadline.id],
+              ),
+              _CompletedDeadlineGroup(:final deadlines) => _CompletedDeadlines(
+                key: item.key,
+                deadlines: deadlines,
+                expanded: _completedExpanded,
+                completionMotions: _completionMotions,
+                onCompletionStarted: _animateDeadlineCompletion,
+                onToggle: () =>
+                    setState(() => _completedExpanded = !_completedExpanded),
+              ),
+            };
+          },
+        ),
       ),
     );
   }
@@ -804,7 +836,6 @@ class _CompletedDeadlines extends StatelessWidget {
   const _CompletedDeadlines({
     super.key,
     required this.deadlines,
-    required this.now,
     required this.expanded,
     required this.onToggle,
     required this.completionMotions,
@@ -812,11 +843,10 @@ class _CompletedDeadlines extends StatelessWidget {
   });
 
   final List<Deadline> deadlines;
-  final DateTime now;
   final bool expanded;
   final VoidCallback onToggle;
   final Map<String, _DeadlineCompletionMotion> completionMotions;
-  final void Function(Deadline deadline, Future<Deadline?> save)
+  final Future<void> Function(Deadline deadline, Future<Deadline?> save)
   onCompletionStarted;
 
   @override
@@ -843,12 +873,9 @@ class _CompletedDeadlines extends StatelessWidget {
               children: [
                 for (final deadline in deadlines)
                   _UpcomingDeadlineCard(
-                    key: ValueKey('upcoming-deadline-${deadline.id}'),
                     deadline: deadline,
-                    now: now,
                     motion: completionMotions[deadline.id],
-                    onCompletionStarted: (save) =>
-                        onCompletionStarted(deadline, save),
+                    onCompletionStarted: onCompletionStarted,
                   ),
               ],
             ),
@@ -907,39 +934,53 @@ Color _courseAccent(
   BuildContext context,
   WidgetRef ref,
   CourseSession session,
+  String key,
 ) {
-  final themeStyle = appThemeStyleOf(context);
-  final multi = ref.watch(multicolorSettingsProvider);
-  final key = courseColorKey(session);
-  return resolvedCourseColor(
-    palette: multi.enabled ? multi.palette : const [],
-    session: session,
-    automaticColorId: themeStyle == AppThemeStyle.colorful
-        ? ref.watch(
-            resolvedAutomaticCourseColorIdsProvider,
-          )[automaticCourseColorKey(session)]
-        : null,
-    colorScheme: Theme.of(context).colorScheme,
-    themeStyle: themeStyle,
-    override: ref.watch(
-      courseColorOverridesProvider.select((overrides) => overrides[key]),
+  final override = ref.watch(
+    courseColorOverridesProvider.select((overrides) => overrides[key]),
+  );
+  if (override != null) return override;
+  final colors = Theme.of(context).colorScheme;
+  if (appThemeStyleOf(context) != AppThemeStyle.colorful) {
+    return colors.secondary;
+  }
+  final idKey = automaticCourseColorKey(session);
+  return automaticCourseColor(
+    session,
+    brightness: colors.brightness,
+    colorId: ref.watch(
+      resolvedAutomaticCourseColorIdsProvider.select((ids) => ids[idKey]),
+    ),
+    palette: ref.watch(
+      multicolorSettingsProvider.select(
+        (value) => value.enabled ? value.palette : const <PaletteColor>[],
+      ),
     ),
   );
 }
 
-class _UpcomingDeadlineCard extends ConsumerWidget {
-  const _UpcomingDeadlineCard({
-    super.key,
+class _UpcomingDeadlineCard extends ConsumerWidget implements _FlatItem {
+  _UpcomingDeadlineCard({
     required this.deadline,
-    required this.now,
     this.motion,
     required this.onCompletionStarted,
-  });
+  }) : super(key: ValueKey('upcoming-deadline-${deadline.id}'));
 
   final Deadline deadline;
-  final DateTime now;
   final _DeadlineCompletionMotion? motion;
-  final ValueChanged<Future<Deadline?>> onCompletionStarted;
+  final Future<void> Function(Deadline deadline, Future<Deadline?> save)
+  onCompletionStarted;
+
+  // A phase change must update its transitions, but the other rows retain
+  // their widget identity throughout ticking and collapse.
+  _UpcomingDeadlineCard withMotion(_DeadlineCompletionMotion? motion) =>
+      motion == null
+      ? this
+      : _UpcomingDeadlineCard(
+          deadline: deadline,
+          motion: motion,
+          onCompletionStarted: onCompletionStarted,
+        );
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -947,17 +988,20 @@ class _UpcomingDeadlineCard extends ConsumerWidget {
     final course = key == null
         ? null
         : ref.watch(deadlineCoursesProvider.select((courses) => courses[key]));
-    final iconId = course == null
+    final colorKey = course == null ? null : courseColorKey(course);
+    final iconId = colorKey == null
         ? null
         : ref.watch(
-            courseIconOverridesProvider.select(
-              (icons) => icons[courseColorKey(course)],
-            ),
+            courseIconOverridesProvider.select((icons) => icons[colorKey]),
           );
     final card = DeadlineCard(
       deadline: deadline,
-      now: now,
-      courseAccent: course == null ? null : _courseAccent(context, ref, course),
+      now: deadline.completed
+          ? context.getInheritedWidgetOfExactType<_AgendaClock>()!.now
+          : _AgendaClock.of(context),
+      courseAccent: course == null
+          ? null
+          : _courseAccent(context, ref, course, colorKey!),
       courseIcon: isKnownCourseIconId(iconId)
           ? courseIconDataForId(iconId)
           : null,
@@ -965,7 +1009,8 @@ class _UpcomingDeadlineCard extends ConsumerWidget {
       completionPreview: motion?.showsCheckPreview == true
           ? !deadline.completed
           : null,
-      onCompletionStarted: onCompletionStarted,
+      onCompletionStarted: (save) =>
+          unawaited(onCompletionStarted(deadline, save)),
     );
     final visibility = motion?.visibility ?? kAlwaysCompleteAnimation;
     return SizeTransition(
@@ -1022,44 +1067,38 @@ class _WeekMarker extends StatelessWidget {
   }
 }
 
-class _SessionCard extends ConsumerWidget {
-  const _SessionCard({super.key, required this.session, required this.now});
+class _SessionCard extends ConsumerWidget implements _FlatItem {
+  _SessionCard(this.session, this.dateFormat)
+    : super(key: ValueKey('upcoming-session-${session.id}'));
 
   final CourseSession session;
-  final DateTime now;
+  final DateFormat dateFormat;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final l10n = AppLocalizations.of(context)!;
-    final displaySettings = ref.watch(scheduleDisplaySettingsProvider);
-    final accent = _courseAccent(context, ref, session);
-    final iconId = ref.watch(
-      courseIconOverridesProvider.select(
-        (overrides) => overrides[courseColorKey(session)],
+    final dateDisplay = ref.watch(
+      scheduleDisplaySettingsProvider.select(
+        (value) =>
+            value.showUpcomingCourseDate ? value.upcomingDateDisplay : null,
       ),
+    );
+    final colorKey = courseColorKey(session);
+    final accent = _courseAccent(context, ref, session, colorKey);
+    final iconId = ref.watch(
+      courseIconOverridesProvider.select((overrides) => overrides[colorKey]),
     );
     final icon = isKnownCourseIconId(iconId)
         ? courseIconDataForId(iconId)
         : session.isExam
         ? Icons.quiz_outlined
         : Icons.school_outlined;
-    final isPast = isSessionPast(now, session.endAt);
-    final isOngoing = isSessionOngoing(now, session.startAt, session.endAt);
-    final highlighted =
-        isOngoing || isSessionStartingSoon(now, session.startAt);
-    final String status;
-    if (isPast) {
-      status = l10n.upcomingSessionEnded;
-    } else if (isOngoing) {
-      status = l10n.inClass;
-    } else {
-      final parts = computeCountdownParts(now, session.startAt);
-      status = parts.days == 0 && parts.hours == 0
-          ? l10n.upcomingSessionStartsInMinutes(parts.minutes)
-          : l10n.countdownStartsIn(parts.days, parts.hours, parts.minutes);
-    }
+    final times = (start: session.startAt, end: session.endAt);
+    final (:past, :highlighted) = _AgendaClock.appearance(
+      times,
+      _AgendaClock.of(context, times: times),
+    );
 
     final secondary = theme.textTheme.bodySmall?.copyWith(
       color: colors.onSurfaceVariant,
@@ -1094,20 +1133,16 @@ class _SessionCard extends ConsumerWidget {
                 session.displayName,
                 style: theme.textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w700,
-                  color: isPast ? colors.onSurfaceVariant : null,
-                  decoration: isPast ? TextDecoration.lineThrough : null,
+                  color: past ? colors.onSurfaceVariant : null,
+                  decoration: past ? TextDecoration.lineThrough : null,
                 ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
               const SizedBox(height: 4),
-              if (displaySettings.showUpcomingCourseDate)
+              if (dateDisplay != null)
                 Text(
-                  _upcomingDateLabel(
-                    context,
-                    session,
-                    displaySettings.upcomingDateDisplay,
-                  ),
+                  _upcomingDateLabel(context, session, dateDisplay, dateFormat),
                   key: Key('upcoming-course-date-${session.id}'),
                   style: secondary,
                 ),
@@ -1176,12 +1211,16 @@ class _SessionCard extends ConsumerWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Text(
-              status,
-              textAlign: TextAlign.end,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: highlighted ? colors.onSurface : colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
+            child: Builder(
+              builder: (context) => Text(
+                _sessionStatus(context, times),
+                textAlign: TextAlign.end,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: highlighted
+                      ? colors.onSurface
+                      : colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),
@@ -1199,7 +1238,7 @@ class _SessionCard extends ConsumerWidget {
             colorScheme: colors,
             themeStyle: appThemeStyleOf(context),
             highlighted: highlighted,
-            isPast: isPast,
+            isPast: past,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -1241,19 +1280,29 @@ class _SessionCard extends ConsumerWidget {
   }
 }
 
+String _sessionStatus(BuildContext context, _SessionTimes times) {
+  final l10n = AppLocalizations.of(context)!;
+  final now = _AgendaClock.of(context);
+  if (isSessionPast(now, times.end)) return l10n.upcomingSessionEnded;
+  if (isSessionOngoing(now, times.start, times.end)) return l10n.inClass;
+  final parts = computeCountdownParts(now, times.start);
+  return parts.days == 0 && parts.hours == 0
+      ? l10n.upcomingSessionStartsInMinutes(parts.minutes)
+      : l10n.countdownStartsIn(parts.days, parts.hours, parts.minutes);
+}
+
 String _upcomingDateLabel(
   BuildContext context,
   CourseSession session,
   UpcomingDateDisplay display,
+  DateFormat dateFormat,
 ) {
   final l10n = AppLocalizations.of(context)!;
-  final locale = Localizations.localeOf(context).toString();
-  final date = DateFormat.Md(locale).format(session.date);
-  final weekday = weekdayLabel(l10n, session.date.weekday);
   return switch (display) {
-    UpcomingDateDisplay.dateAndWeekday => '$date $weekday',
-    UpcomingDateDisplay.dateOnly => date,
-    UpcomingDateDisplay.weekdayOnly => weekday,
+    UpcomingDateDisplay.dateAndWeekday =>
+      '${dateFormat.format(session.date)} ${weekdayLabel(l10n, session.date.weekday)}',
+    UpcomingDateDisplay.dateOnly => dateFormat.format(session.date),
+    UpcomingDateDisplay.weekdayOnly => weekdayLabel(l10n, session.date.weekday),
   };
 }
 

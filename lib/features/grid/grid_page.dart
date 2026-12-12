@@ -27,21 +27,26 @@ class GridPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final sessionsAsync = ref.watch(sessionsProvider);
-    final ddlAsync = ref.watch(deadlinesProvider);
-    final snapshot = ref.watch(schedulePresentationProvider);
-    final AsyncValue<List<CourseSession>> displayAsync = snapshot != null
-        ? AsyncData(snapshot.sessions)
-        : sessionsAsync.hasError
-        ? sessionsAsync
-        : ddlAsync.hasError
-        ? AsyncError(ddlAsync.error!, ddlAsync.stackTrace!)
-        : const AsyncLoading();
+    final index = ref.watch(scheduleSessionIndexProvider);
+    final sessions = index?.sessions;
+    final sessionsReady = ref.watch(sessionsProvider.select((s) => s.hasValue));
+    final AsyncValue<List<CourseSession>> displayAsync;
+    if (sessions != null) {
+      displayAsync = AsyncData(sessions);
+    } else {
+      final sessionsAsync = ref.watch(sessionsProvider);
+      final ddlAsync = ref.watch(deadlinesProvider);
+      displayAsync = sessionsAsync.hasError
+          ? sessionsAsync
+          : ddlAsync.hasError
+          ? AsyncError(ddlAsync.error!, ddlAsync.stackTrace!)
+          : const AsyncLoading();
+    }
     void reportRefreshError(
       AsyncValue<dynamic>? previous,
       AsyncValue<dynamic> next,
     ) {
-      if (snapshot != null && next.hasError && previous?.error != next.error) {
+      if (sessions != null && next.hasError && previous?.error != next.error) {
         ScaffoldMessenger.of(context).showAppSnackBar(
           SnackBar(content: Text(l10n.gridLoadFailed('${next.error}'))),
         );
@@ -51,12 +56,15 @@ class GridPage extends ConsumerWidget {
     ref.listen(sessionsProvider, reportRefreshError);
     ref.listen(deadlinesProvider, reportRefreshError);
     final grid = ref.watch(weekGridProvider);
-    final selection = ref.watch(gridSelectionProvider);
+    final selectionActive = ref.watch(
+      gridSelectionProvider.select((s) => s.active),
+    );
     final interceptBack =
-        selection.active && ref.watch(appNavIndexProvider) == AppTab.grid.index;
+        selectionActive &&
+        ref.watch(appNavIndexProvider.select((i) => i == AppTab.grid.index));
 
     // Only enable batch-delete when data is loaded and a grid is displayed.
-    final canBatchDelete = sessionsAsync.hasValue && grid != null;
+    final canBatchDelete = sessionsReady && grid != null;
 
     final page = PopScope(
       canPop: !interceptBack,
@@ -65,7 +73,7 @@ class GridPage extends ConsumerWidget {
       },
       child: Focus(
         onKeyEvent: (_, event) {
-          if (selection.active &&
+          if (selectionActive &&
               event is KeyDownEvent &&
               event.logicalKey == LogicalKeyboardKey.escape) {
             cancelGridSelection(context, ref);
@@ -76,12 +84,9 @@ class GridPage extends ConsumerWidget {
         child: Scaffold(
           appBar: BackgroundAppBar(
             child: _GridAppBar(
-              selection: selection,
               onCancel: () => cancelGridSelection(context, ref),
               onSubmit: () => _submitManual(context, ref),
-              onAdd: sessionsAsync.hasValue
-                  ? () => showSessionAddAction(context)
-                  : null,
+              onAdd: sessionsReady ? () => showSessionAddAction(context) : null,
               onBatchDelete: canBatchDelete
                   ? () async {
                       final manual = await showGridBatchDeleteDialog(
@@ -120,7 +125,11 @@ class GridPage extends ConsumerWidget {
                       ),
                     );
                   }
-                  return WeekGridView(grid: grid, sessions: sessions);
+                  return WeekGridView(
+                    grid: grid,
+                    sessions: sessions,
+                    sessionIndex: index,
+                  );
                 },
                 loading: () =>
                     const _GridFallbackEntrance(child: _GridSkeleton()),
@@ -190,16 +199,14 @@ class GridPage extends ConsumerWidget {
 
 enum _GridMenuAction { search, batchDelete }
 
-class _GridAppBar extends StatelessWidget implements PreferredSizeWidget {
+class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
   const _GridAppBar({
     required this.onSearch,
     this.onAdd,
     this.onBatchDelete,
-    this.selection = const GridSelection(),
     this.onCancel,
     this.onSubmit,
   });
-  final GridSelection selection;
   final VoidCallback? onCancel;
   final VoidCallback? onSubmit;
 
@@ -211,7 +218,12 @@ class _GridAppBar extends StatelessWidget implements PreferredSizeWidget {
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final selection = ref.watch(
+      gridSelectionProvider.select(
+        (s) => (active: s.active, busy: s.busy, count: s.ids.length),
+      ),
+    );
     final l10n = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
     final surface = BackgroundPageScope.color(
@@ -236,7 +248,7 @@ class _GridAppBar extends StatelessWidget implements PreferredSizeWidget {
           children: [
             Text(text.chooseCourses),
             Text(
-              text.selected(selection.ids.length),
+              text.selected(selection.count),
               style: Theme.of(context).textTheme.labelSmall,
             ),
           ],
@@ -252,7 +264,7 @@ class _GridAppBar extends StatelessWidget implements PreferredSizeWidget {
               ),
               tooltip: text.preview,
               icon: const Icon(Icons.check),
-              onPressed: selection.busy || selection.ids.isEmpty
+              onPressed: selection.busy || selection.count == 0
                   ? null
                   : onSubmit,
             ),

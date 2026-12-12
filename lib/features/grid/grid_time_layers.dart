@@ -22,13 +22,10 @@ class _DateHeader extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final now = ref.watch(currentTimeProvider);
+    final now = ref.watch(currentTimeProvider.select(dateOnly));
     final l10n = AppLocalizations.of(context)!;
-    final deadlines =
-        ref.watch(schedulePresentationProvider)?.deadlines ??
-        const <Deadline>[];
     final colors = Theme.of(context).colorScheme;
-    final locale = Localizations.localeOf(context).toString();
+    final monthDay = DateFormat.Md(Localizations.localeOf(context).toString());
     final compact = layout.mode == ScheduleViewportMode.compactWeek;
     return Container(
       key: const Key('schedule-date-header'),
@@ -68,21 +65,16 @@ class _DateHeader extends ConsumerWidget {
                   Expanded(
                     child: LaunchReveal(
                       startMs: 430 + dayIndex * 20,
-                      child: Builder(
-                        builder: (context) {
+                      child: Consumer(
+                        builder: (context, ref, _) {
                           final day = layout.days[dayIndex];
-                          final entries = deadlines
-                              .where(
-                                (d) => isSameScheduleDate(d.dueAt, day.date),
-                              )
-                              .toList();
-                          final counted = entries
-                              .where((d) => !d.completed || d.archived)
-                              .toList();
-                          final today = isSameScheduleDate(day.date, now);
-                          final strong = counted.any(
-                            (d) => d.hasStrongReminder,
+                          final badge = ref.watch(
+                            _deadlineCalendarProvider.select(
+                              (calendar) => calendar.badges[day.date],
+                            ),
                           );
+                          final today = isSameScheduleDate(day.date, now);
+                          final strong = badge?.strong ?? false;
                           return Container(
                             key: Key(
                               'schedule-day-${day.date.year}-${day.date.month}-${day.date.day}',
@@ -98,15 +90,21 @@ class _DateHeader extends ConsumerWidget {
                             child: Material(
                               type: MaterialType.transparency,
                               child: InkWell(
-                                key: counted.isEmpty
+                                key: badge == null
                                     ? null
                                     : Key(
                                         'deadline-day-${day.date.year}-${day.date.month}-${day.date.day}',
                                       ),
-                                onTap: counted.isEmpty
+                                onTap: badge == null
                                     ? null
-                                    : () =>
-                                          showDeadlinesForDay(context, entries),
+                                    : () {
+                                        final entries = ref
+                                            .read(_deadlineCalendarProvider)
+                                            .byDay[day.date];
+                                        if (entries != null) {
+                                          showDeadlinesForDay(context, entries);
+                                        }
+                                      },
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 3,
@@ -130,7 +128,7 @@ class _DateHeader extends ConsumerWidget {
                                                   l10n,
                                                   day.date.weekday,
                                                 )
-                                              : '${weekdayLabel(l10n, day.date.weekday)} ${DateFormat.Md(locale).format(day.date)}',
+                                              : '${weekdayLabel(l10n, day.date.weekday)} ${monthDay.format(day.date)}',
                                           textAlign: TextAlign.center,
                                           maxLines: compact ? 1 : null,
                                           overflow: compact
@@ -150,9 +148,7 @@ class _DateHeader extends ConsumerWidget {
                                         ),
                                         if (compact)
                                           Text(
-                                            DateFormat.Md(
-                                              locale,
-                                            ).format(day.date),
+                                            monthDay.format(day.date),
                                             maxLines: 1,
                                             style: Theme.of(context)
                                                 .textTheme
@@ -186,12 +182,12 @@ class _DateHeader extends ConsumerWidget {
                                               : const Duration(
                                                   milliseconds: 220,
                                                 ),
-                                          child: counted.isEmpty
+                                          child: badge == null
                                               ? const SizedBox.shrink()
                                               : Text(
-                                                  'DDL ${counted.length}',
+                                                  'DDL ${badge.count}',
                                                   key: ValueKey(
-                                                    '${day.date}|${counted.length}|$strong',
+                                                    '${day.date}|${badge.count}|$strong',
                                                   ),
                                                   style: Theme.of(context)
                                                       .textTheme
@@ -379,13 +375,19 @@ class _CurrentTimeLine extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final now = ref.watch(currentTimeProvider);
-    final index = layout.days.indexWhere(
-      (day) => isSameScheduleDate(day.date, now),
+    final position = ref.watch(
+      currentTimeProvider.select((now) {
+        final index = layout.days.indexWhere(
+          (day) => isSameScheduleDate(day.date, now),
+        );
+        return index < 0 ? null : (index: index, now: now);
+      }),
     );
+    if (position == null) return const SizedBox.shrink();
+    final (:index, :now) = position;
     final minute =
         now.hour * 60 + now.minute + now.second / 60 + now.millisecond / 60000;
-    if (index < 0 || minute < layout.startMinute || minute > layout.endMinute) {
+    if (minute < layout.startMinute || minute > layout.endMinute) {
       return const SizedBox.shrink();
     }
     final theme = Theme.of(context);
@@ -484,20 +486,32 @@ Color _gridCourseAccent(
   CourseSession session,
 ) {
   final colorScheme = Theme.of(context).colorScheme;
-  final overrides = ref.watch(courseColorOverridesProvider);
+  final key = courseColorKey(session);
+  final override = ref.watch(
+    courseColorOverridesProvider.select((colors) => colors[key]),
+  );
+  if (override != null) return override;
   final themeStyle = appThemeStyleOf(context);
-  final multi = ref.watch(multicolorSettingsProvider);
+  final colorful = themeStyle == AppThemeStyle.colorful;
+  final automaticKey = colorful ? automaticCourseColorKey(session) : null;
   return resolvedCourseColor(
-    palette: multi.enabled ? multi.palette : const [],
-    session: session,
-    automaticColorId: themeStyle == AppThemeStyle.colorful
+    palette: colorful
         ? ref.watch(
-            resolvedAutomaticCourseColorIdsProvider,
-          )[automaticCourseColorKey(session)]
+            multicolorSettingsProvider.select(
+              (s) => s.enabled ? s.palette : const <PaletteColor>[],
+            ),
+          )
+        : const [],
+    session: session,
+    automaticColorId: automaticKey != null
+        ? ref.watch(
+            resolvedAutomaticCourseColorIdsProvider.select(
+              (colors) => colors[automaticKey],
+            ),
+          )
         : null,
     colorScheme: colorScheme,
     themeStyle: themeStyle,
-    override: overrides[courseColorKey(session)],
   );
 }
 

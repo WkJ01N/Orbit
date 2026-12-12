@@ -377,12 +377,12 @@ class _PageEntranceHostState extends ConsumerState<PageEntranceHost>
       );
     }
     return AnimatedBuilder(
-      animation: _modules,
+      animation: _modules.pageHidden,
       child: child,
       builder: (_, child) => IgnorePointer(
-        ignoring: _modules.pending && _modules.gatePage,
+        ignoring: _modules.pageHidden.value,
         child: Opacity(
-          opacity: _modules.pending && _modules.gatePage ? 0 : 1,
+          opacity: _modules.pageHidden.value ? 0 : 1,
           child: child,
         ),
       ),

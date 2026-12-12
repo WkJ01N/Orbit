@@ -9,6 +9,7 @@ import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/services/grid_builder.dart';
+import 'package:orbit/services/schedule_layout_engine.dart' show dateOnly;
 import 'package:orbit/services/xlsx_parser.dart';
 import 'package:orbit/providers/launch_providers.dart';
 
@@ -288,42 +289,104 @@ final gridDensityMetricsProvider = Provider<GridDensityMetrics>((ref) {
   return GridDensityMetrics.forDensity(ref.watch(gridDensityProvider));
 });
 
-final weekGridProvider = Provider<WeekGrid?>((ref) {
-  final sessions = ref
-      .watch(schedulePresentationProvider.select((value) => value?.sessions))
-      ?.where((s) => s.visible)
-      .toList();
-  if (sessions == null) {
-    return null;
-  }
-  // Deadlines only choose the initial anchor when there are no courses.
-  // Refreshing unchanged DDL data must not regenerate every course grid.
-  final firstDeadline = sessions.isEmpty
-      ? ref.watch(
-          schedulePresentationProvider.select(
-            (value) => value?.deadlines
-                .where((d) => !d.completed || d.archived)
-                .firstOrNull
-                ?.dueAt,
-          ),
-        )
-      : null;
-  if (sessions.isEmpty && firstDeadline == null) return null;
-
-  final mode = ref.watch(gridDefaultWeekModeProvider);
-  final startWeekday = ref.watch(weekStartDayProvider);
-  var weekStart = ref.watch(selectedWeekStartProvider);
-  weekStart ??= sessions.isEmpty
-      ? weekStartFor(firstDeadline!, startWeekday: startWeekday)
-      : resolveDefaultWeekStart(sessions, mode, startWeekday: startWeekday);
-  if (weekStart == null) {
-    return null;
+/// Shared by week selection and the adjacent day/week previews. Query results
+/// are snapshots: a deadline-only commit keeps the same course list and index.
+class ScheduleSessionIndex {
+  ScheduleSessionIndex(this.sessions) {
+    for (final session in sessions) {
+      if (!session.visible) continue;
+      visibleSessions.add(session);
+      final day = dateOnly(session.date);
+      (byDate[day] ??= []).add(session);
+    }
   }
 
-  return ref
-      .read(gridBuilderProvider)
-      .buildWeekGrid(
-        weekStart: weekStartFor(weekStart, startWeekday: startWeekday),
-        sessions: sessions,
-      );
-});
+  final List<CourseSession> sessions;
+  final visibleSessions = <CourseSession>[];
+  final byDate = <DateTime, List<CourseSession>>{};
+  late final courseDates = byDate.keys.toList()..sort();
+}
+
+final scheduleSessionIndexProvider = Provider<ScheduleSessionIndex?>((ref) {
+  final sessions = ref.watch(
+    schedulePresentationProvider.select((snapshot) => snapshot?.sessions),
+  );
+  return sessions == null ? null : ScheduleSessionIndex(sessions);
+}, dependencies: [schedulePresentationProvider]);
+
+/// Keep only the most recent three weeks. Both the index and its grids are
+/// discarded together when a new course snapshot becomes visible.
+class _WeekGrids {
+  _WeekGrids(this.index, this.builder);
+  final ScheduleSessionIndex index;
+  final GridBuilder builder;
+  final _recent = <DateTime, WeekGrid>{};
+
+  WeekGrid at(DateTime start) {
+    final grid =
+        _recent.remove(start) ??
+        builder.buildWeekGrid(
+          weekStart: start,
+          // Match GridBuilder's local calendar days, including month/year changes.
+          sessions: [
+            for (var i = 0; i < 7; i++)
+              ...?index.byDate[DateTime(
+                start.year,
+                start.month,
+                start.day + i,
+              )],
+          ],
+        );
+    _recent[start] = grid;
+    if (_recent.length > 3) _recent.remove(_recent.keys.first);
+    return grid;
+  }
+}
+
+final _weekGridsProvider = Provider<_WeekGrids?>((ref) {
+  final index = ref.watch(scheduleSessionIndexProvider);
+  return index == null
+      ? null
+      : _WeekGrids(index, ref.watch(gridBuilderProvider));
+}, dependencies: [scheduleSessionIndexProvider, gridBuilderProvider]);
+
+final weekGridProvider = Provider<WeekGrid?>(
+  (ref) {
+    final grids = ref.watch(_weekGridsProvider);
+    if (grids == null) return null;
+    final sessions = grids.index.visibleSessions;
+    // Deadlines only choose the initial anchor when there are no courses.
+    // Refreshing unchanged DDL data must not regenerate every course grid.
+    final firstDeadline = sessions.isEmpty
+        ? ref.watch(
+            schedulePresentationProvider.select(
+              (value) => value?.deadlines
+                  .where((d) => !d.completed || d.archived)
+                  .firstOrNull
+                  ?.dueAt,
+            ),
+          )
+        : null;
+    if (sessions.isEmpty && firstDeadline == null) return null;
+
+    final startWeekday = ref.watch(weekStartDayProvider);
+    var weekStart = ref.watch(selectedWeekStartProvider);
+    weekStart ??= sessions.isEmpty
+        ? weekStartFor(firstDeadline!, startWeekday: startWeekday)
+        : resolveDefaultWeekStart(
+            sessions,
+            ref.watch(gridDefaultWeekModeProvider),
+            startWeekday: startWeekday,
+          );
+    if (weekStart == null) return null;
+
+    return grids.at(weekStartFor(weekStart, startWeekday: startWeekday));
+  },
+  dependencies: [
+    _weekGridsProvider,
+    schedulePresentationProvider,
+    selectedWeekStartProvider,
+    gridDefaultWeekModeProvider,
+    weekStartDayProvider,
+  ],
+);

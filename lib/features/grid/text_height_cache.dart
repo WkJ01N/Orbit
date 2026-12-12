@@ -2,11 +2,8 @@ import 'package:flutter/widgets.dart';
 
 /// Memoises text heights for the schedule grid.
 ///
-/// Measuring text is the grid's hottest layout path: every course chip asks for
-/// the height of its name, time, room and teacher, and the grid rebuilds once a
-/// minute for the "now" indicator. A measurement only depends on the string,
-/// the style, the available width and the text scaler, so caching it turns
-/// thousands of [TextPainter] layouts per minute into hash lookups.
+/// Each course chip measures its name, time, room and teacher. Adjacent weeks
+/// often contain the same labels and can reuse their measured heights.
 class TextHeightCache {
   TextHeightCache({this.capacity = 512});
 
@@ -49,12 +46,17 @@ class TextHeightCache {
       textScaler: scaler,
       textDirection: direction,
       maxLines: maxLines,
-    )..layout(maxWidth: width);
-    _layoutCount++;
-    if (_heights.length >= capacity) {
-      _heights.clear();
+    );
+    try {
+      painter.layout(maxWidth: width);
+      _layoutCount++;
+      if (_heights.length >= capacity) {
+        _heights.clear();
+      }
+      return _heights[key] = painter.height;
+    } finally {
+      painter.dispose();
     }
-    return _heights[key] = painter.height;
   }
 
   void clear() {

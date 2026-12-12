@@ -56,11 +56,46 @@ class _DeadlineDates {
   int get hashCode => Object.hashAll(values);
 }
 
+// All three pages share the index. Only the visible counts affect the header,
+// but the tapped day still opens every entry, including completed deadlines.
+class _DeadlineCalendar {
+  _DeadlineCalendar(List<Deadline> deadlines) {
+    for (final deadline in deadlines) {
+      final day = dateOnly(deadline.dueAt);
+      byDay.putIfAbsent(day, () => []).add(deadline);
+      if (deadline.completed && !deadline.archived) continue;
+      final previous = badges[day];
+      badges[day] = (
+        count: (previous?.count ?? 0) + 1,
+        strong: (previous?.strong ?? false) || deadline.hasStrongReminder,
+      );
+    }
+  }
+
+  final byDay = <DateTime, List<Deadline>>{};
+  final badges = <DateTime, ({int count, bool strong})>{};
+  late final dates = _DeadlineDates(badges.keys.toList()..sort());
+}
+
+final _deadlineCalendarProvider = Provider(
+  (ref) => _DeadlineCalendar(
+    ref.watch(schedulePresentationProvider.select((s) => s?.deadlines)) ??
+        const [],
+  ),
+  dependencies: [schedulePresentationProvider],
+);
+
 class WeekGridView extends ConsumerStatefulWidget {
-  const WeekGridView({super.key, required this.grid, this.sessions});
+  const WeekGridView({
+    super.key,
+    required this.grid,
+    this.sessions,
+    this.sessionIndex,
+  });
 
   final WeekGrid grid;
   final List<CourseSession>? sessions;
+  final ScheduleSessionIndex? sessionIndex;
 
   @override
   ConsumerState<WeekGridView> createState() => WeekGridViewState();
@@ -76,43 +111,28 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
   Object? _previewRequest;
   bool _committingAnchor = false;
   bool _initialScrollHandled = false;
-  String? _selectedSessionId;
+  final _selectedSessionId = ValueNotifier<String?>(null);
   DateTime? _defaultAnchor;
   Object? _sessionSource;
   Object? _lastViewportIdentity;
-  List<CourseSession> _visibleSessions = const [];
+  late ScheduleSessionIndex _index;
   Object? _layoutConfiguration;
   final Map<DateTime, _SchedulePageData> _pageLayouts = {};
 
-  final Map<DateTime, List<CourseSession>> _sessionsByDate = {};
-  List<DateTime> _courseDates = const [];
-  List<CourseSession> get _sessions {
-    final source = widget.sessions ?? widget.grid;
-    if (identical(source, _sessionSource)) return _visibleSessions;
+  ScheduleSessionIndex get _sessionIndex {
+    final source = widget.sessionIndex ?? widget.sessions ?? widget.grid;
+    if (identical(source, _sessionSource)) return _index;
     _sessionSource = source;
-    if (widget.sessions != null) {
-      _visibleSessions = widget.sessions!.where((s) => s.visible).toList();
-    } else {
-      final byId = <String, CourseSession>{};
-      for (final cell in widget.grid.cells.values) {
-        for (final session in cell) {
-          byId[session.id] = session;
-        }
-      }
-      _visibleSessions = byId.values.where((s) => s.visible).toList();
+    if (source is ScheduleSessionIndex) return _index = source;
+    if (source is List<CourseSession>) {
+      return _index = ScheduleSessionIndex(source);
     }
-    _sessionsByDate.clear();
-    final normalized = <(int, bool), DateTime>{};
-    for (final session in _visibleSessions) {
-      final date = session.date;
-      final day = normalized.putIfAbsent((
-        date.millisecondsSinceEpoch,
-        date.isUtc,
-      ), () => dateOnly(date));
-      _sessionsByDate.putIfAbsent(day, () => []).add(session);
-    }
-    _courseDates = _sessionsByDate.keys.toList()..sort();
-    return _visibleSessions;
+    // Standalone grids may supply only the week, with multi-period duplicates.
+    final byId = {
+      for (final cell in widget.grid.cells.values)
+        for (final session in cell) session.id: session,
+    };
+    return _index = ScheduleSessionIndex(byId.values.toList());
   }
 
   @override
@@ -121,6 +141,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
     _previousScrollController.dispose();
     _nextScrollController.dispose();
     _previewAnchor.dispose();
+    _selectedSessionId.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -183,9 +204,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
   }
 
   void _clearSelection() {
-    if (mounted && _selectedSessionId != null) {
-      setState(() => _selectedSessionId = null);
-    }
+    if (mounted) _selectedSessionId.value = null;
   }
 
   Future<void> _openSession(CourseSession session) async {
@@ -193,11 +212,11 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
       ref.read(gridSelectionProvider.notifier).toggle(session.id);
       return;
     }
-    setState(() => _selectedSessionId = session.id);
+    _selectedSessionId.value = session.id;
     try {
       await SessionDetailSheet.show(context, session);
     } finally {
-      if (mounted && _selectedSessionId == session.id) _clearSelection();
+      if (mounted && _selectedSessionId.value == session.id) _clearSelection();
     }
   }
 
@@ -284,19 +303,23 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
     ref.listen(appNavIndexProvider, (_, next) {
       if (next != AppTab.grid.index) _clearSelection();
     });
-    final selection = ref.watch(gridSelectionProvider);
-    final dateSet = ref.watch(
-      schedulePresentationProvider.select(
-        (value) => _DeadlineDates(
-          (value?.deadlines ?? [])
-              .where((d) => !d.completed || d.archived)
-              .map((d) => d.dueAt)
-              .toList(),
+    final selectionActive = ref.watch(
+      gridSelectionProvider.select((s) => s.active),
+    );
+    final settings = ref.watch(
+      scheduleDisplaySettingsProvider.select(
+        (s) => (
+          narrowLayout: s.narrowLayout,
+          fitToPage: s.fitToPage,
+          showEmptyDays: s.showEmptyDays,
+          preferredMultiDayCount: s.preferredMultiDayCount,
         ),
       ),
     );
+    final dateSet = settings.showEmptyDays
+        ? const _DeadlineDates([])
+        : ref.watch(_deadlineCalendarProvider.select((c) => c.dates));
     final deadlineDates = dateSet.values;
-    final settings = ref.watch(scheduleDisplaySettingsProvider);
     final today = ref.watch(currentTimeProvider.select(dateOnly));
     final density = ref.watch(gridDensityProvider);
     final weekStartDay = ref.watch(weekStartDayProvider);
@@ -310,7 +333,8 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
           narrowLayout: settings.narrowLayout,
         );
         final previousSource = _sessionSource;
-        final sessions = _sessions;
+        final index = _sessionIndex;
+        final sessions = index.visibleSessions;
         final sourceChanged =
             previousSource != null &&
             !identical(previousSource, _sessionSource);
@@ -327,8 +351,8 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
           _layoutConfiguration = configuration;
         }
         _SchedulePageData pageData(DateTime pageAnchor) {
-          final cached = _pageLayouts[pageAnchor];
-          if (cached != null) return cached;
+          final cached = _pageLayouts.remove(pageAnchor);
+          if (cached != null) return _pageLayouts[pageAnchor] = cached;
           final dates = visibleScheduleDates(
             anchor: pageAnchor,
             mode: mode,
@@ -336,7 +360,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
             maxMultiDayCount: maxMultiDayCountForWidth(constraints.maxWidth),
             showEmptyDays: settings.showEmptyDays,
             sessions: sessions,
-            availableCourseDates: _courseDates,
+            availableCourseDates: index.courseDates,
             eventDates: deadlineDates,
             weekStartDay: weekStartDay,
           );
@@ -345,7 +369,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
             visibleDates: dates,
             layout: const ScheduleLayoutEngine().build(
               dates: dates,
-              sessions: [for (final date in dates) ...?_sessionsByDate[date]],
+              sessions: [for (final date in dates) ...?index.byDate[date]],
               mode: mode,
               fitToPage: settings.fitToPage,
             ),
@@ -363,21 +387,22 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
         final animateAddition =
             sourceChanged && _lastViewportIdentity == viewportIdentity;
         _lastViewportIdentity = viewportIdentity;
-        DateTime adjacentAnchor(DateTime origin, int direction) =>
-            navigateScheduleAnchor(
-              anchor: origin,
-              direction: direction,
-              mode: mode,
-              visibleDayCount: math.max(
-                1,
-                pageData(origin).visibleDates.length,
-              ),
-              showEmptyDays: settings.showEmptyDays,
-              sessions: sessions,
-              availableCourseDates: _courseDates,
-              eventDates: deadlineDates,
-              weekStartDay: weekStartDay,
-            );
+        DateTime adjacentAnchor(DateTime origin, int direction) {
+          final page = pageData(origin);
+          DateTime calculate() => navigateScheduleAnchor(
+            anchor: origin,
+            direction: direction,
+            mode: mode,
+            visibleDayCount: math.max(1, page.visibleDates.length),
+            showEmptyDays: settings.showEmptyDays,
+            sessions: sessions,
+            availableCourseDates: index.courseDates,
+            eventDates: deadlineDates,
+            weekStartDay: weekStartDay,
+          );
+          if (direction < 0) return page.previous ??= calculate();
+          return page.next ??= calculate();
+        }
 
         final previousAnchor = adjacentAnchor(anchor, -1);
         final nextAnchor = adjacentAnchor(anchor, 1);
@@ -499,7 +524,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
             nearestCourseDate(
               anchor,
               sessions,
-              availableCourseDates: _courseDates,
+              availableCourseDates: index.courseDates,
             ),
           ),
           onSelectSession: _openSession,
@@ -509,9 +534,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
             session: session,
             position: position,
             onDeleted: () {
-              if (_selectedSessionId == session.id) {
-                setState(() => _selectedSessionId = null);
-              }
+              if (_selectedSessionId.value == session.id) _clearSelection();
             },
           ),
         );
@@ -565,7 +588,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
                           data: previousPage,
                           density: density,
                           scrollController: _previousScrollController,
-                          onSelectSession: selection.active
+                          onSelectSession: selectionActive
                               ? _openSession
                               : null,
                         ),
@@ -575,7 +598,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
                           data: nextPage,
                           density: density,
                           scrollController: _nextScrollController,
-                          onSelectSession: selection.active
+                          onSelectSession: selectionActive
                               ? _openSession
                               : null,
                         ),
@@ -586,6 +609,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
           ],
         );
 
+        late final order = _keyboardOrder(sessions, visibleDates);
         return Focus(
           focusNode: _focusNode,
           autofocus: true,
@@ -607,21 +631,20 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
             // opens.
             if (key == LogicalKeyboardKey.arrowDown ||
                 key == LogicalKeyboardKey.arrowUp) {
-              final order = _keyboardOrder(sessions, visibleDates);
               if (order.isEmpty) return KeyEventResult.ignored;
               final step = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
               final current = order.indexWhere(
-                (session) => session.id == _selectedSessionId,
+                (session) => session.id == _selectedSessionId.value,
               );
               final next = current < 0
                   ? (step > 0 ? 0 : order.length - 1)
                   : (current + step + order.length) % order.length;
-              setState(() => _selectedSessionId = order[next].id);
+              _selectedSessionId.value = order[next].id;
               return KeyEventResult.handled;
             }
             if (key == LogicalKeyboardKey.enter ||
                 key == LogicalKeyboardKey.numpadEnter) {
-              final id = _selectedSessionId;
+              final id = _selectedSessionId.value;
               if (id == null) return KeyEventResult.ignored;
               final match = sessions.where((session) => session.id == id);
               if (match.isEmpty) return KeyEventResult.ignored;
@@ -629,7 +652,9 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
               return KeyEventResult.handled;
             }
             if (key == LogicalKeyboardKey.escape) {
-              if (_selectedSessionId == null) return KeyEventResult.ignored;
+              if (_selectedSessionId.value == null) {
+                return KeyEventResult.ignored;
+              }
               _clearSelection();
               return KeyEventResult.handled;
             }
@@ -647,7 +672,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
 }
 
 class _SchedulePageData {
-  const _SchedulePageData({
+  _SchedulePageData({
     required this.anchor,
     required this.visibleDates,
     required this.layout,
@@ -656,6 +681,7 @@ class _SchedulePageData {
   final DateTime anchor;
   final List<DateTime> visibleDates;
   final ScheduleTimelineLayout layout;
+  DateTime? previous, next;
 }
 
 class _SchedulePage extends ConsumerStatefulWidget {
@@ -679,7 +705,7 @@ class _SchedulePage extends ConsumerStatefulWidget {
   final ScrollController scrollController;
   final bool shouldAutoScroll;
   final VoidCallback? onAutoScrolled;
-  final String? selectedSessionId;
+  final ValueListenable<String?>? selectedSessionId;
   final VoidCallback? onJump;
   final ValueChanged<CourseSession>? onSelectSession;
   final void Function(CourseSession, Offset?)? onMenu;
@@ -707,15 +733,14 @@ class _SchedulePageState extends ConsumerState<_SchedulePage>
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
-    final hasDeadlines =
-        (ref.watch(schedulePresentationProvider)?.deadlines ?? []).any(
-          (d) =>
-              (!d.completed || d.archived) &&
-              data.visibleDates.contains(dateOnly(d.dueAt)),
-        );
     final empty =
         data.visibleDates.isEmpty ||
-        (data.layout.days.every((day) => day.events.isEmpty) && !hasDeadlines);
+        (data.layout.days.every((day) => day.events.isEmpty) &&
+            !ref.watch(
+              _deadlineCalendarProvider.select(
+                (c) => data.visibleDates.any(c.badges.containsKey),
+              ),
+            ));
     final changedPage = _viewport != data.anchor;
     final animate =
         widget.animateEntrance && !MediaQuery.disableAnimationsOf(context);
@@ -879,7 +904,7 @@ class _ScheduleTimeline extends ConsumerStatefulWidget {
   final ScrollController scrollController;
   final bool shouldAutoScroll;
   final VoidCallback onAutoScrolled;
-  final String? selectedSessionId;
+  final ValueListenable<String?>? selectedSessionId;
   final ValueChanged<CourseSession> onSelectSession;
   final void Function(CourseSession, Offset?) onMenu;
 
@@ -1028,9 +1053,21 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
     // _CurrentTimeLine watch it themselves), so reading it here keeps the
     // whole timetable from rebuilding every minute.
     final now = ref.read(currentTimeProvider);
-    final settings = ref.watch(scheduleDisplaySettingsProvider);
-    final strongIds =
-        ref.watch(strongCourseIdsProvider).valueOrNull ?? <String>{};
+    final settings = ref.watch(
+      scheduleDisplaySettingsProvider.select(
+        (s) => (
+          fitToPage: s.fitToPage,
+          verticalScalePercent: s.verticalScalePercent,
+        ),
+      ),
+    );
+    final selectionActive =
+        settings.fitToPage &&
+        ref.watch(gridSelectionProvider.select((s) => s.active));
+    final entranceMode = ref.watch(
+      launchSettingsProvider.select((s) => s.cardEntrance),
+    );
+    final identityChanges = ref.watch(scheduleIdentityChangesProvider);
     const headerHeight = 58.0;
     final scalePercent = ScheduleDisplaySettings.normalizeVerticalScalePercent(
       settings.verticalScalePercent,
@@ -1077,10 +1114,6 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
                 ),
               ),
         ];
-        final strongIndices = {
-          for (var i = 0; i < placements.length; i++)
-            if (strongIds.contains(placements[i].event.session.id)) i,
-        };
         _preserveScrollTime(pixelsPerMinute, inset, settings.fitToPage);
         if (!settings.fitToPage) {
           _scheduleInitialScroll(now, pixelsPerMinute, constraints.maxHeight);
@@ -1093,6 +1126,55 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
           pixelsPerMinute,
           inset,
           now,
+        );
+        // Retain one layer for the grid and cards. The scrolling viewport,
+        // clipped badges and animated minute marker change independently.
+        final timetable = RepaintBoundary(
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              _TimeGrid(
+                layout: layout,
+                dayWidth: dayWidth,
+                pixelsPerMinute: pixelsPerMinute,
+                topInset: inset,
+                colorScheme: colorScheme,
+              ),
+              Positioned.fill(
+                child: GridEventMotion(
+                  viewportIdentity: Object.hashAll(
+                    layout.days.map((day) => day.date),
+                  ),
+                  animateInitial:
+                      widget.animateEntrance && widget.animateAddition,
+                  viewport: Rect.fromLTWH(
+                    kScheduleTimeRailWidth,
+                    scrollController.hasClients ? scrollController.offset : 0,
+                    constraints.maxWidth - kScheduleTimeRailWidth,
+                    constraints.maxHeight - headerHeight,
+                  ),
+                  mode: entranceMode,
+                  identityChanges: identityChanges,
+                  events: [
+                    for (final placement in placements)
+                      GridMotionEvent(
+                        id: placement.event.session.id,
+                        signature: _motionSignature(placement.event.session),
+                        rect: placement.rect,
+                        child: _eventWidget(
+                          placement.event,
+                          placement.dayIndex,
+                          placement.rect,
+                          pixelsPerMinute,
+                          colorScheme,
+                          l10n,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         );
         return Column(
           children: [
@@ -1125,55 +1207,7 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
                             : colorScheme.surface,
                         child: Stack(
                           children: [
-                            _TimeGrid(
-                              layout: layout,
-                              dayWidth: dayWidth,
-                              pixelsPerMinute: pixelsPerMinute,
-                              topInset: inset,
-                              colorScheme: colorScheme,
-                            ),
-                            Positioned.fill(
-                              child: GridEventMotion(
-                                viewportIdentity: Object.hashAll(
-                                  layout.days.map((day) => day.date),
-                                ),
-                                animateInitial:
-                                    widget.animateEntrance &&
-                                    widget.animateAddition,
-                                viewport: Rect.fromLTWH(
-                                  kScheduleTimeRailWidth,
-                                  scrollController.hasClients
-                                      ? scrollController.offset
-                                      : 0,
-                                  constraints.maxWidth - kScheduleTimeRailWidth,
-                                  constraints.maxHeight - headerHeight,
-                                ),
-                                mode: ref
-                                    .watch(launchSettingsProvider)
-                                    .cardEntrance,
-                                identityChanges: ref.watch(
-                                  scheduleIdentityChangesProvider,
-                                ),
-                                events: [
-                                  for (final placement in placements)
-                                    GridMotionEvent(
-                                      id: placement.event.session.id,
-                                      signature: _motionSignature(
-                                        placement.event.session,
-                                      ),
-                                      rect: placement.rect,
-                                      child: _eventWidget(
-                                        placement.event,
-                                        placement.dayIndex,
-                                        placement.rect,
-                                        pixelsPerMinute,
-                                        colorScheme,
-                                        l10n,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
+                            timetable,
                             if (settings.fitToPage)
                               for (
                                 var dayIndex = 0;
@@ -1211,9 +1245,7 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
                                               '${event.session.displayName}, ${_time(event.session.startAt)}, ${event.session.room}',
                                           child: CourseQuickActionGesture(
                                             session: event.session,
-                                            enabled: !ref
-                                                .watch(gridSelectionProvider)
-                                                .active,
+                                            enabled: !selectionActive,
                                             onFallback: () => widget.onMenu(
                                               event.session,
                                               null,
@@ -1269,59 +1301,23 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
                                         ),
                                       ),
                                     ),
-                            if (strongIndices.isNotEmpty)
-                              Positioned.fill(
-                                child: AnimatedBuilder(
-                                  animation: scrollController,
-                                  builder: (context, child) {
-                                    final offset = scrollController.hasClients
-                                        ? scrollController.offset
-                                        : 0.0;
-                                    final visible = visibleStrongGridBells(
-                                      cards: [
-                                        for (final p in placements) p.rect,
-                                      ],
-                                      strongIndices: strongIndices,
-                                      bounds: Rect.fromLTRB(
-                                        kScheduleTimeRailWidth,
-                                        math.max(0, offset),
-                                        constraints.maxWidth,
-                                        math.min(
-                                          bodyHeight,
-                                          offset +
-                                              constraints.maxHeight -
-                                              headerHeight,
-                                        ),
-                                      ),
-                                    );
-                                    return Stack(
-                                      clipBehavior: Clip.none,
-                                      children: [
-                                        for (final index in visible)
-                                          Positioned.fromRect(
-                                            rect: strongGridBellRect(
-                                              placements[index].rect,
-                                            ),
-                                            child: _entrance(
-                                              placements[index]
-                                                  .event
-                                                  .session
-                                                  .id,
-                                              _GridStrongBell(
-                                                key: ValueKey(
-                                                  'grid-strong-bell-${placements[index].event.session.id}',
-                                                ),
-                                                session: placements[index]
-                                                    .event
-                                                    .session,
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    );
-                                  },
+                            Positioned.fill(
+                              child: Consumer(
+                                builder: (_, ref, _) => _strongBells(
+                                  ref
+                                      .watch(strongCourseIdsProvider)
+                                      .valueOrNull,
+                                  placements,
+                                  Rect.fromLTRB(
+                                    kScheduleTimeRailWidth,
+                                    0,
+                                    constraints.maxWidth,
+                                    bodyHeight,
+                                  ),
+                                  constraints.maxHeight - headerHeight,
                                 ),
                               ),
+                            ),
                             _CurrentTimeLine(
                               entranceSpec: _entrances['@current-time'],
                               entranceOffset:
@@ -1350,6 +1346,58 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
     );
   }
 
+  Widget _strongBells(
+    Set<String>? ids,
+    List<({ScheduleEventLayout event, int dayIndex, Rect rect})> placements,
+    Rect bounds,
+    double viewportHeight,
+  ) {
+    if (ids == null || ids.isEmpty) return const SizedBox.shrink();
+    // Clipping changes while scrolling, card/bell collisions do not. Include
+    // offscreen neighbours in collision tests as they can block a visible bell.
+    final indices = visibleStrongGridBells(
+      cards: [for (final p in placements) p.rect],
+      strongIndices: {
+        for (var i = 0; i < placements.length; i++)
+          if (ids.contains(placements[i].event.session.id)) i,
+      },
+      bounds: bounds,
+    );
+    if (indices.isEmpty) return const SizedBox.shrink();
+    final bells = <Rect, Widget>{};
+    for (final i in indices) {
+      final session = placements[i].event.session;
+      final rect = strongGridBellRect(placements[i].rect);
+      bells[rect] = Positioned.fromRect(
+        rect: rect,
+        child: _entrance(
+          session.id,
+          _GridStrongBell(
+            key: ValueKey('grid-strong-bell-${session.id}'),
+            session: session,
+          ),
+        ),
+      );
+    }
+    return AnimatedBuilder(
+      animation: scrollController,
+      builder: (context, _) {
+        final offset = scrollController.hasClients
+            ? scrollController.offset
+            : 0.0;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            for (final bell in bells.entries)
+              if (bell.key.top >= offset &&
+                  bell.key.bottom <= offset + viewportHeight)
+                bell.value,
+          ],
+        );
+      },
+    );
+  }
+
   void _preserveScrollTime(double pixelsPerMinute, double inset, bool fit) {
     final rangeKey =
         '${layout.mode.name}|${layout.days.first.date}|${layout.days.last.date}';
@@ -1364,7 +1412,9 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
         (previous != pixelsPerMinute ||
             _lastInset != inset ||
             _lastStartMinute != layout.startMinute) &&
-        !widget.shouldAutoScroll) {
+        // A scale-only change rebuilds this timeline independently of the
+        // pager. Its initial request may already have been fulfilled.
+        (!widget.shouldAutoScroll || _initialScrollDone)) {
       final minute =
           _lastStartMinute! +
           (scrollController.offset - _lastInset!) / previous;
@@ -1489,18 +1539,26 @@ class _ScheduleTimelineState extends ConsumerState<_ScheduleTimeline> {
     ColorScheme colorScheme,
     AppLocalizations l10n,
   ) {
-    return _entrance(
+    Widget card(bool selected) => _entrance(
       event.session.id,
       GridSessionChip(
         key: ValueKey(event.session.id),
         session: event.session,
         colorScheme: colorScheme,
         l10n: l10n,
-        isSelected: widget.selectedSessionId == event.session.id,
+        isSelected: selected,
         compact: layout.mode == ScheduleViewportMode.compactWeek,
         onTap: () => _selectAtEvent(event, dayIndex, pixelsPerMinute),
         onMenu: (position) => widget.onMenu(event.session, position),
       ),
+    );
+    final selection = widget.selectedSessionId;
+    if (selection == null) return card(false);
+    return ValueListenableBuilder<String?>(
+      valueListenable: selection,
+      child: card(false),
+      builder: (_, value, child) =>
+          value == event.session.id ? card(true) : child!,
     );
   }
 }
@@ -1521,23 +1579,22 @@ double _resolvePixelsPerMinute(
   final scaler = MediaQuery.textScalerOf(context);
   final direction = Directionality.of(context);
   final theme = Theme.of(context);
+  final padding = compact ? _compactSessionChipPadding : _sessionChipPadding;
+  late final narrowName = _compactCourseNameStyle(null, true);
+  late final compactName = _compactCourseNameStyle(null, false);
+  late final regularName = theme.textTheme.labelMedium?.copyWith(
+    fontWeight: FontWeight.w700,
+    height: 1.15,
+  );
   var readableMinimum = 0.0;
   for (final day in layout.days) {
     for (final event in day.events) {
       final laneWidth = dayWidth / event.laneCount;
-      final padding = compact
-          ? _compactSessionChipPadding
-          : _sessionChipPadding;
       final contentWidth = laneWidth - (compact ? 6 : 8);
       final width = math.max(1.0, contentWidth - padding.horizontal);
       final nameHeight = _textHeight(
         event.session.displayName,
-        compact
-            ? _compactCourseNameStyle(null, contentWidth < 32)
-            : theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                height: 1.15,
-              ),
+        compact ? (contentWidth < 32 ? narrowName : compactName) : regularName,
         width,
         scaler,
         direction,

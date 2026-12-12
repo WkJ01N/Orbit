@@ -46,7 +46,11 @@ class AppShell extends ConsumerWidget {
 
   static const _settingsIndex = 3;
 
-  List<_NavItem> _navItems(AppLocalizations l10n) {
+  List<_NavItem> _navItems(
+    AppLocalizations l10n, {
+    required bool hideUpcoming,
+    required bool hideImport,
+  }) {
     return [
       _NavItem(
         tab: AppTab.grid,
@@ -54,18 +58,20 @@ class AppShell extends ConsumerWidget {
         selectedIcon: Icons.grid_view,
         label: l10n.navGrid,
       ),
-      _NavItem(
-        tab: AppTab.upcoming,
-        icon: Icons.schedule_outlined,
-        selectedIcon: Icons.schedule,
-        label: l10n.navUpcoming,
-      ),
-      _NavItem(
-        tab: AppTab.import,
-        icon: Icons.upload_file_outlined,
-        selectedIcon: Icons.upload_file,
-        label: l10n.navImport,
-      ),
+      if (!hideUpcoming)
+        _NavItem(
+          tab: AppTab.upcoming,
+          icon: Icons.schedule_outlined,
+          selectedIcon: Icons.schedule,
+          label: l10n.navUpcoming,
+        ),
+      if (!hideImport)
+        _NavItem(
+          tab: AppTab.import,
+          icon: Icons.upload_file_outlined,
+          selectedIcon: Icons.upload_file,
+          label: l10n.navImport,
+        ),
       _NavItem(
         tab: AppTab.settings,
         icon: Icons.settings_outlined,
@@ -78,21 +84,23 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final display = ref.watch(scheduleDisplaySettingsProvider);
-    final items = _navItems(l10n)
-        .where(
-          (item) =>
-              !(item.tab == AppTab.upcoming && display.hideUpcomingPage) &&
-              !(item.tab == AppTab.import && display.hideImportPage),
-        )
-        .toList();
-    final requestedIndex = ref.watch(appNavIndexProvider);
-    final selectedIndex = items.any((item) => item.tab.index == requestedIndex)
-        ? requestedIndex
-        : AppTab.grid.index;
-    final navigationIndex = items.indexWhere(
-      (item) => item.tab.index == selectedIndex,
+    final (hideUpcoming, hideImport) = ref.watch(
+      scheduleDisplaySettingsProvider.select(
+        (s) => (s.hideUpcomingPage, s.hideImportPage),
+      ),
     );
+    final items = _navItems(
+      l10n,
+      hideUpcoming: hideUpcoming,
+      hideImport: hideImport,
+    );
+    final requestedIndex = ref.watch(appNavIndexProvider);
+    // The grid is always the first visible destination.
+    final position = items.indexWhere(
+      (item) => item.tab.index == requestedIndex,
+    );
+    final navigationIndex = position < 0 ? 0 : position;
+    final selectedIndex = items[navigationIndex].tab.index;
     if (requestedIndex != selectedIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (context.mounted &&
@@ -102,29 +110,29 @@ class AppShell extends ConsumerWidget {
       });
     }
     final colorScheme = Theme.of(context).colorScheme;
-    final motion = ref.watch(launchSettingsProvider);
     final animateNavigation =
         !MediaQuery.disableAnimationsOf(context) &&
         !ref.watch(pageTransitionSuppressedProvider) &&
-        motion.pageTransitionStyle != PageTransitionStyle.none;
-    final backgrounds =
-        ref.watch(backgroundSettingsProvider).valueOrNull ??
-        const BackgroundSettings();
-    final backgroundPage = BackgroundPage.values[selectedIndex];
-    final revealNavigation =
-        backgrounds.asset(backgroundPage) != null &&
-        backgrounds
-            .resolved(backgroundPage)
-            .regions
-            .contains(BackgroundRegionId.navigation);
-    Widget wrapNavigation(Widget child) => BackgroundPageTheme(
-      settings: backgrounds,
-      owner: backgroundPage,
-      child: BackgroundRegion(
-        region: BackgroundRegionId.navigation,
-        child: child,
-      ),
-    );
+        ref.watch(
+          launchSettingsProvider.select(
+            (s) => s.pageTransitionStyle != PageTransitionStyle.none,
+          ),
+        );
+    Widget wrapNavigation(Widget Function(bool revealNavigation) build) =>
+        _DestinationTheme(
+          owner: BackgroundPage.values[selectedIndex],
+          child: BackgroundRegion(
+            region: BackgroundRegionId.navigation,
+            child: Builder(
+              builder: (context) => build(
+                BackgroundPageScope.enabled(
+                  context,
+                  BackgroundRegionId.navigation,
+                ),
+              ),
+            ),
+          ),
+        );
 
     Future<void> onDestinationSelected(int index) async {
       LaunchMotionScope.maybeOf(context)?.finish();
@@ -134,23 +142,11 @@ class AppShell extends ConsumerWidget {
       ref.read(appNavIndexProvider.notifier).state = target;
     }
 
-    // The settings page renders its own banner inside the reminders section, so
-    // suppress the global one there to avoid showing it twice.
-    final rescheduleError = ref.watch(lastRescheduleErrorProvider);
-    final showReminderBanner =
-        rescheduleError != null && selectedIndex != AppShell._settingsIndex;
-
     Widget wrapWithBanner(Widget content) => Column(
       children: [
         const DeadlineStrongBanner(),
-        if (showReminderBanner)
-          ReminderResyncBanner(
-            error: rescheduleError,
-            onDismiss: () =>
-                ref.read(lastRescheduleErrorProvider.notifier).state = null,
-            onResync: () =>
-                ref.read(reminderSettingsProvider.notifier).resyncReminders(),
-          ),
+        // Settings owns its banner. All other tabs share this independent slot.
+        if (selectedIndex != _settingsIndex) const _RescheduleBanner(),
         Expanded(child: content),
       ],
     );
@@ -165,7 +161,7 @@ class AppShell extends ConsumerWidget {
             body: Row(
               children: [
                 wrapNavigation(
-                  NavigationRail(
+                  (revealNavigation) => NavigationRail(
                     // The rail has no duration override for its selected label.
                     key: animateNavigation ? null : ValueKey(navigationIndex),
                     useIndicator: false,
@@ -241,7 +237,7 @@ class AppShell extends ConsumerWidget {
             _AnimatedIndexedStack(index: selectedIndex, children: _pages),
           ),
           bottomNavigationBar: wrapNavigation(
-            NavigationBar(
+            (revealNavigation) => NavigationBar(
               animationDuration: Duration.zero,
               indicatorColor: Colors.transparent,
               backgroundColor: revealNavigation ? Colors.transparent : null,
@@ -272,6 +268,40 @@ class AppShell extends ConsumerWidget {
       },
     );
   }
+}
+
+class _RescheduleBanner extends ConsumerWidget {
+  const _RescheduleBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final error = ref.watch(lastRescheduleErrorProvider);
+    if (error == null) return const SizedBox.shrink();
+    return ReminderResyncBanner(
+      error: error,
+      onDismiss: () =>
+          ref.read(lastRescheduleErrorProvider.notifier).state = null,
+      onResync: () =>
+          ref.read(reminderSettingsProvider.notifier).resyncReminders(),
+    );
+  }
+}
+
+/// Keep asynchronous wallpaper updates local to their themed regions.
+class _DestinationTheme extends ConsumerWidget {
+  const _DestinationTheme({required this.owner, required this.child});
+
+  final BackgroundPage owner;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => BackgroundPageTheme(
+    settings:
+        ref.watch(backgroundSettingsProvider.select((s) => s.valueOrNull)) ??
+        const BackgroundSettings(),
+    owner: owner,
+    child: child,
+  );
 }
 
 /// Shares an animation for the indicator and both icons while the Material
@@ -309,6 +339,17 @@ class _AnimatedNavigationIcon extends StatelessWidget {
         ? railTheme.selectedIconTheme
         : barTheme.iconTheme?.resolve(const {WidgetState.selected});
 
+    late final normalIcon = Icon(
+      item.icon,
+      size: normalTheme?.size ?? 24,
+      color: normalTheme?.color ?? colors.onSurfaceVariant,
+    );
+    late final selectedIcon = Icon(
+      item.selectedIcon,
+      size: selectedTheme?.size ?? 24,
+      color: selectedTheme?.color ?? colors.onSecondaryContainer,
+    );
+
     Widget buildFrame(double progress) {
       return SizedBox(
         width: width,
@@ -334,11 +375,7 @@ class _AnimatedNavigationIcon extends StatelessWidget {
                 opacity: 1 - progress,
                 child: Transform.scale(
                   scale: 1 - .08 * progress,
-                  child: Icon(
-                    item.icon,
-                    size: normalTheme?.size ?? 24,
-                    color: normalTheme?.color ?? colors.onSurfaceVariant,
-                  ),
+                  child: normalIcon,
                 ),
               ),
             if (progress > 0)
@@ -346,11 +383,7 @@ class _AnimatedNavigationIcon extends StatelessWidget {
                 opacity: progress,
                 child: Transform.scale(
                   scale: .92 + .08 * progress,
-                  child: Icon(
-                    item.selectedIcon,
-                    size: selectedTheme?.size ?? 24,
-                    color: selectedTheme?.color ?? colors.onSecondaryContainer,
-                  ),
+                  child: selectedIcon,
                 ),
               ),
           ],
@@ -386,34 +419,33 @@ class _AnimatedIndexedStackState extends ConsumerState<_AnimatedIndexedStack> {
   final _destinations = <int, Widget>{};
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(launchSettingsProvider);
+    final (style, duration) = ref.watch(
+      launchSettingsProvider.select(
+        (s) => (s.pageTransitionStyle, s.transitionDurationFor(widget.index)),
+      ),
+    );
     return RetainedPageSwitcher(
       immediate: ref.watch(pageTransitionSuppressedProvider),
       index: widget.index,
       itemCount: widget.children.length,
       keyPrefix: 'app-destination',
-      style: settings.pageTransitionStyle,
-      duration: settings.transitionDurationFor(widget.index),
+      style: style,
+      duration: duration,
       builder: (context, index, _) => _destinations.putIfAbsent(
         index,
-        () => Consumer(
-          builder: (context, ref, _) => BackgroundPageTheme(
-            settings:
-                ref.watch(backgroundSettingsProvider).valueOrNull ??
-                const BackgroundSettings(),
-            owner: BackgroundPage.values[index],
-            child: Builder(
-              builder: (context) {
-                final transition = PageTransitionScope.of(context);
-                return PageEntranceHost(
-                  index: index,
-                  active: transition.active,
-                  startup: transition.epoch == 0,
-                  animateNavigationModules: false,
-                  child: widget.children[index],
-                );
-              },
-            ),
+        () => _DestinationTheme(
+          owner: BackgroundPage.values[index],
+          child: Builder(
+            builder: (context) {
+              final transition = PageTransitionScope.of(context);
+              return PageEntranceHost(
+                index: index,
+                active: transition.active,
+                startup: transition.epoch == 0,
+                animateNavigationModules: false,
+                child: widget.children[index],
+              );
+            },
           ),
         ),
       ),

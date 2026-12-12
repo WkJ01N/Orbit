@@ -40,17 +40,22 @@ class ModuleEntrance extends ChangeNotifier {
     bool continuing = false,
     double visibility = 1,
   }) {
-    final before = {for (final module in _modules) module: _progress(module)};
-    final offsets = {
-      for (final module in _modules) module: _translation(module).dx,
-    };
-    reset(fromDirection: fromDirection);
-    gatePage = !continuing;
+    // Only a reversal needs a snapshot of the existing wave.
+    final before = continuing
+        ? {for (final module in _modules) module: _progress(module)}
+        : null;
+    final offsets = continuing
+        ? {
+            for (final module in _modules)
+              module: _translation(module, before![module]).dx,
+          }
+        : null;
+    reset(fromDirection: fromDirection, continuing: continuing);
     if (continuing) {
-      _fromProgress.addAll(
-        before.map((module, value) => MapEntry(module, value * visibility)),
-      );
-      _fromOffsets.addAll(offsets);
+      before!.forEach((module, value) {
+        _fromProgress[module] = value * visibility;
+      });
+      _fromOffsets.addAll(offsets!);
     }
     _navigationScale = duration.inMilliseconds.toDouble();
     final position = reverse ? 1 - navigation.value : navigation.value;
@@ -100,6 +105,7 @@ class ModuleEntrance extends ChangeNotifier {
       _localWave = false;
       clock.stop();
       pending = false;
+      pageHidden.value = false;
       prepared = false;
       _late.clear();
       _lateQueued = false;
@@ -119,14 +125,16 @@ class ModuleEntrance extends ChangeNotifier {
   final _delays = <_RenderPageModule, double>{};
   bool pending = false;
   bool prepared = false;
-  bool gatePage = true;
+  // Page-wide input/visibility changes only at the edges of preparation.
+  // Render objects still listen to this entrance for every animation tick.
+  final pageHidden = ValueNotifier(false);
   int generation = 0;
   Rect? _region;
   bool _acceptLate = false, _lateQueued = false;
   final _late = <_RenderPageModule>{};
   Rect viewport = Rect.zero;
 
-  void reset({Rect? region, int? fromDirection}) {
+  void reset({Rect? region, int? fromDirection, bool continuing = false}) {
     _detachNavigation();
     _elementMs = 420;
     _staggerMs = 180;
@@ -140,7 +148,7 @@ class ModuleEntrance extends ChangeNotifier {
     suspended = false;
     if (fromDirection != null) direction = fromDirection;
     _region = region;
-    gatePage = region == null;
+    pageHidden.value = region == null && !continuing;
     _acceptLate = true;
     _late.clear();
     _lateQueued = false;
@@ -219,6 +227,7 @@ class ModuleEntrance extends ChangeNotifier {
           : (_navigationMs - _delays[module]!).clamp(1, _elementMs);
     }
     pending = false;
+    pageHidden.value = false;
     prepared = true;
     final duration = _delays.values
         .fold<double>(
@@ -262,13 +271,17 @@ class ModuleEntrance extends ChangeNotifier {
     );
   }
 
-  Offset _translation(_RenderPageModule module) {
-    if (!_localWave && _parent != null) return _parent!._translation(module);
+  Offset _translation(_RenderPageModule module, [double? progress]) {
+    if (!_localWave && _parent != null) {
+      return _parent!._translation(module, progress);
+    }
     if (suspended) return Offset(_frozenOffsets[module] ?? 0, 0);
     final from = _fromOffsets[module];
     return Offset(
       from == null
-          ? effectiveDirection * module.distance * (1 - _progress(module))
+          ? effectiveDirection *
+                module.distance *
+                (1 - (progress ?? _progress(module)))
           : from * (1 - _waveProgress(module)),
       0,
     );
@@ -283,6 +296,7 @@ class ModuleEntrance extends ChangeNotifier {
     _late.clear();
     _lateQueued = false;
     pending = false;
+    pageHidden.value = false;
     prepared = false;
     _delays.clear();
     _fromOffsets.clear();
@@ -293,13 +307,12 @@ class ModuleEntrance extends ChangeNotifier {
   void pause() {
     if (suspended) return;
     _frozenOffsets.clear();
-    _frozenOffsets.addAll({
-      for (final module in _modules) module: _translation(module).dx,
-    });
     _frozenProgress.clear();
-    _frozenProgress.addAll({
-      for (final module in _modules) module: _progress(module),
-    });
+    for (final module in _modules) {
+      final progress = _progress(module);
+      _frozenProgress[module] = progress;
+      _frozenOffsets[module] = _translation(module, progress).dx;
+    }
     _localWave = true;
     clock.stop();
     _acceptLate = false;
@@ -367,6 +380,7 @@ class ModuleEntrance extends ChangeNotifier {
       _parent?._unregisterModule(module);
     }
     clock.removeListener(notifyListeners);
+    pageHidden.dispose();
     _modules.clear();
     _late.clear();
     super.dispose();
@@ -421,6 +435,9 @@ class _RenderPageModule extends RenderProxyBox {
   double distance = 12;
   double _lastProgress = -1;
   Offset? _lastTranslation;
+  // The framework owns the repaint boundary's offset. Move its recorded
+  // contents on an inner layer only while the module is in flight.
+  final _movement = LayerHandle<OffsetLayer>();
   @override
   bool get isRepaintBoundary => _motion != null;
   @override
@@ -454,12 +471,18 @@ class _RenderPageModule extends RenderProxyBox {
 
   void _tick() {
     final progress = _motion?._progress(this) ?? 1;
-    final translation = _translation;
+    final translation = _motion!._translation(this, progress);
     if (_lastProgress == progress && _lastTranslation == translation) return;
     _lastProgress = progress;
     _lastTranslation = translation;
-    markNeedsCompositedLayerUpdate();
-    markNeedsPaint();
+    final movement = _movement.layer;
+    if (movement != null && progress > 0 && progress < 1) {
+      movement.offset = translation;
+      markNeedsCompositedLayerUpdate();
+    } else {
+      // Record once on entry and drop the temporary layer when settled.
+      markNeedsPaint();
+    }
     markNeedsSemanticsUpdate();
   }
 
@@ -514,7 +537,19 @@ class _RenderPageModule extends RenderProxyBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     final progress = _motion?._progress(this) ?? 1;
-    if (progress <= 0) return;
-    super.paint(context, offset + _translation);
+    if (progress <= 0 || progress >= 1) {
+      _movement.layer = null;
+      if (progress > 0) super.paint(context, offset + _translation);
+      return;
+    }
+    final movement = _movement.layer ??= OffsetLayer();
+    movement.offset = _motion!._translation(this, progress);
+    context.pushLayer(movement, super.paint, offset);
+  }
+
+  @override
+  void dispose() {
+    _movement.layer = null;
+    super.dispose();
   }
 }

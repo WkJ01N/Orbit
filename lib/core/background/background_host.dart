@@ -10,19 +10,29 @@ import 'package:orbit/core/background/background_routes.dart';
 
 export 'package:orbit/core/background/background_routes.dart';
 
-class BackgroundHost extends ConsumerWidget {
+class BackgroundHost extends ConsumerStatefulWidget {
   const BackgroundHost({required this.routes, required this.child, super.key});
   final BackgroundRouteObserver routes;
   final Widget child;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BackgroundHost> createState() => _BackgroundHostState();
+}
+
+class _BackgroundHostState extends ConsumerState<BackgroundHost> {
+  BackgroundMedia? _media;
+
+  @override
+  Widget build(BuildContext context) {
+    final routes = widget.routes;
     final savedSettings =
-        ref.watch(backgroundSettingsProvider).valueOrNull ??
+        ref.watch(backgroundSettingsProvider.select((s) => s.valueOrNull)) ??
         const BackgroundSettings();
     final index = ref.watch(appNavIndexProvider);
     final style = ref.watch(pageTransitionSuppressedProvider)
         ? PageTransitionStyle.none
-        : ref.watch(launchSettingsProvider).pageTransitionStyle;
+        : ref.watch(
+            launchSettingsProvider.select((s) => s.pageTransitionStyle),
+          );
     return BackgroundRouteBinding(
       routes: routes,
       child: ListenableBuilder(
@@ -33,31 +43,51 @@ class BackgroundHost extends ConsumerWidget {
           final owner = snapshot != null
               ? snapshot.owner
               : BackgroundPage.values[index.clamp(0, 3)];
-          final asset = settings.asset(owner);
-          final plane = asset == null
-              ? const SizedBox.expand(key: ValueKey('background-none'))
-              : BackgroundMedia(
-                  key: ValueKey(settings.continuityKey(owner)),
-                  asset: asset,
-                  framing: settings.resolved(owner).framing,
-                  service: ref.read(backgroundAssetServiceProvider),
-                  animate: settings.animate,
-                  active: !routes.editing,
-                );
+          final page = settings.enabled ? settings.resolved(owner) : null;
+          final asset = page == null ? null : settings.assets[page.assetId];
+          final identity = asset == null
+              ? 'none'
+              : settings.continuityKey(owner);
+          // Shared tabs and captured routes can reuse the exact media subtree.
+          // Its own dependencies still handle size, brightness and lifecycle.
+          if (asset == null || page == null) {
+            _media = null;
+          } else {
+            final key = ValueKey(identity);
+            final service = ref.read(backgroundAssetServiceProvider);
+            final active = !routes.editing;
+            final old = _media;
+            if (old == null ||
+                old.key != key ||
+                old.asset != asset ||
+                old.framing != page.framing ||
+                old.service != service ||
+                old.animate != settings.animate ||
+                old.active != active) {
+              _media = BackgroundMedia(
+                key: key,
+                asset: asset,
+                framing: page.framing,
+                service: service,
+                animate: settings.animate,
+                active: active,
+              );
+            }
+          }
           return ColoredBox(
             color: Theme.of(context).colorScheme.surface,
             child: Stack(
               fit: StackFit.expand,
               children: [
                 BackgroundTransition(
-                  identity: asset == null
-                      ? 'none'
-                      : settings.continuityKey(owner),
+                  identity: identity,
                   page: owner.index,
                   style: style,
-                  child: plane,
+                  child:
+                      _media ??
+                      const SizedBox.expand(key: ValueKey('background-none')),
                 ),
-                child,
+                widget.child,
               ],
             ),
           );
@@ -101,7 +131,8 @@ class _BackgroundTransitionState extends State<BackgroundTransition>
   @override
   void didUpdateWidget(BackgroundTransition old) {
     super.didUpdateWidget(old);
-    if (widget.style == PageTransitionStyle.none) {
+    if (widget.style == PageTransitionStyle.none ||
+        MediaQuery.disableAnimationsOf(context)) {
       if (_previous != null || _controller.isAnimating) {
         _previous = null;
         _controller.value = 1;
@@ -127,10 +158,11 @@ class _BackgroundTransitionState extends State<BackgroundTransition>
   Widget build(BuildContext context) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final slides = widget.style == PageTransitionStyle.slideFade;
-    final incomingPlane = RepaintBoundary(child: widget.child);
-    final outgoingPlane = _previous == null
-        ? null
-        : RepaintBoundary(child: _previous!);
+    // BackgroundMedia already isolates the whole cropped texture and overlay.
+    Widget plane(Widget child) =>
+        child is BackgroundMedia ? child : RepaintBoundary(child: child);
+    final incomingPlane = plane(widget.child);
+    final outgoingPlane = _previous == null ? null : plane(_previous!);
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {

@@ -330,6 +330,36 @@ void main() {
     expect(routes.snapshotFor(first), same(snapshot));
   });
 
+  testWidgets('shared tabs reuse the entire wallpaper subtree', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        routes: BackgroundRouteObserver(),
+        navigator: GlobalKey<NavigatorState>(),
+        image: wallpaper,
+      ),
+    );
+    await _loadImage(tester, wallpaper);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(BackgroundHost)),
+    );
+    final media = tester.widget<BackgroundMedia>(find.byType(BackgroundMedia));
+    for (final page in [3, 0, 3, 0]) {
+      container.read(appNavIndexProvider.notifier).state = page;
+      await tester.pump();
+      expect(
+        tester
+            .widget<BackgroundTransition>(find.byType(BackgroundTransition))
+            .page,
+        page,
+      );
+      expect(
+        tester.widget<BackgroundMedia>(find.byType(BackgroundMedia)),
+        same(media),
+      );
+      expect(tester.binding.transientCallbackCount, 0);
+    }
+  });
+
   testWidgets('empty backgrounds do not start media transitions between tabs', (
     tester,
   ) async {

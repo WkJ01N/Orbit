@@ -78,15 +78,27 @@ class BackgroundPageScope extends InheritedWidget {
     required super.child,
     this.registry,
     super.key,
+  }) : _resolved = null;
+  const BackgroundPageScope._themed(
+    this._resolved, {
+    required this.settings,
+    required this.owner,
+    required super.child,
+    required this.registry,
   });
   final BackgroundSettings settings;
   final BackgroundPage owner;
   final BackgroundRegionRegistry? registry;
+  // Following the grid merges region sets. Do that once per page theme,
+  // not once per visible region and course card.
+  final PageBackgroundSettings? _resolved;
+  PageBackgroundSettings get _page => _resolved ?? settings.resolved(owner);
+  bool get _configured =>
+      settings.enabled && settings.assets[_page.assetId] != null;
   static BackgroundPageScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<BackgroundPageScope>();
   bool visible(BackgroundRegionId region) =>
-      settings.asset(owner) != null &&
-      settings.resolved(owner).regions.contains(region);
+      _configured && _page.regions.contains(region);
   static bool enabled(BuildContext context, BackgroundRegionId region) =>
       maybeOf(context)?.visible(region) ?? false;
   static Color color(
@@ -97,10 +109,7 @@ class BackgroundPageScope extends InheritedWidget {
   static Color surface(BuildContext context, Color original) {
     final scope = maybeOf(context);
     return scope?.visible(BackgroundRegionId.content) == true
-        ? original.withValues(
-            alpha:
-                original.a * scope!.settings.page(scope.owner).surfaceOpacity,
-          )
+        ? original.withValues(alpha: original.a * scope!._page.surfaceOpacity)
         : original;
   }
 
@@ -126,8 +135,10 @@ class BackgroundPageTheme extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final configured = settings.asset(owner) != null;
-    final regions = settings.resolved(owner).regions;
+    final page = settings.resolved(owner);
+    final configured =
+        settings.enabled && settings.assets[page.assetId] != null;
+    final regions = page.regions;
     final header = configured && regions.contains(BackgroundRegionId.header);
     final body = configured && regions.contains(BackgroundRegionId.content);
     final themed = configured
@@ -146,15 +157,14 @@ class BackgroundPageTheme extends StatelessWidget {
                     color:
                         (theme.cardTheme.color ??
                                 theme.colorScheme.surfaceContainerLow)
-                            .withValues(
-                              alpha: settings.page(owner).surfaceOpacity,
-                            ),
+                            .withValues(alpha: page.surfaceOpacity),
                     surfaceTintColor: Colors.transparent,
                   )
                 : theme.cardTheme,
           )
         : theme;
-    return BackgroundPageScope(
+    return BackgroundPageScope._themed(
+      page,
       settings: settings,
       owner: owner,
       registry: registry,
@@ -209,25 +219,18 @@ class _BackgroundRegionState extends State<BackgroundRegion> {
   @override
   Widget build(BuildContext context) {
     final scope = BackgroundPageScope.maybeOf(context);
-    if (scope == null || scope.settings.asset(scope.owner) == null) {
+    if (scope == null || !scope._configured) {
       return widget.child;
     }
     final theme = Theme.of(context);
+    final page = scope._page;
+    final visible = page.regions.contains(widget.region);
     return Material(
-      color: BackgroundPageScope.color(
-        context,
-        widget.region,
-        theme.colorScheme.surface,
-      ),
+      color: visible ? Colors.transparent : theme.colorScheme.surface,
       surfaceTintColor: Colors.transparent,
       child: BackgroundTextProtection(
-        enabled:
-            scope.visible(widget.region) &&
-            scope.settings.page(scope.owner).autoTextProtection,
-        dim: scope.settings
-            .resolved(scope.owner)
-            .framing
-            .overlayOpacity(theme.brightness),
+        enabled: visible && page.autoTextProtection,
+        dim: page.framing.overlayOpacity(theme.brightness),
         child: widget.child,
       ),
     );
@@ -235,7 +238,7 @@ class _BackgroundRegionState extends State<BackgroundRegion> {
 }
 
 /// Region-local styles; captured themes restore normal typography on dialogs.
-class BackgroundTextProtection extends StatelessWidget {
+class BackgroundTextProtection extends StatefulWidget {
   const BackgroundTextProtection({
     required this.enabled,
     required this.dim,
@@ -248,8 +251,18 @@ class BackgroundTextProtection extends StatelessWidget {
   final double dim;
   final Widget child;
   @override
+  State<BackgroundTextProtection> createState() =>
+      _BackgroundTextProtectionState();
+}
+
+class _BackgroundTextProtectionState extends State<BackgroundTextProtection> {
+  ThemeData? _base, _protected;
+  double? _opacity;
+
+  @override
   Widget build(BuildContext context) {
-    if (!enabled || dim >= .3) return child;
+    final dim = widget.dim;
+    if (!widget.enabled || dim >= .3) return widget.child;
     final theme = Theme.of(context);
     final amount = (1 - dim / .3).clamp(0.0, 1.0);
     TextStyle? protect(TextStyle? style) {
@@ -284,8 +297,12 @@ class BackgroundTextProtection extends StatelessWidget {
       labelMedium: protect(t.labelMedium),
       labelSmall: protect(t.labelSmall),
     );
-    return Theme(
-      data: theme.copyWith(
+    // Recreating the navigation label resolver would invalidate all Theme
+    // dependents even when the wallpaper and typography have not changed.
+    if (_base != theme || _opacity != dim) {
+      _base = theme;
+      _opacity = dim;
+      _protected = theme.copyWith(
         textTheme: protectTheme(theme.textTheme),
         primaryTextTheme: protectTheme(theme.primaryTextTheme),
         appBarTheme: theme.appBarTheme.copyWith(
@@ -311,12 +328,15 @@ class BackgroundTextProtection extends StatelessWidget {
                 theme.textTheme.labelMedium,
           ),
         ),
-      ),
+      );
+    }
+    return Theme(
+      data: _protected!,
       child: _RestoreBackgroundPopupTheme(
         original: theme,
         child: DefaultTextStyle.merge(
           style: protect(DefaultTextStyle.of(context).style),
-          child: child,
+          child: widget.child,
         ),
       ),
     );
