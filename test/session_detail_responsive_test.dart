@@ -96,17 +96,12 @@ void main() {
     String value, {
     bool? wraps,
   }) {
-    final text = find.text(value);
+    final text = find.textContaining(value);
     final paragraph = tester.renderObject<RenderParagraph>(text);
-    final painter = TextPainter(
-      text: paragraph.text,
-      textDirection: paragraph.textDirection,
-      textScaler: paragraph.textScaler,
-      textHeightBehavior: paragraph.textHeightBehavior,
-    )..layout(maxWidth: paragraph.constraints.maxWidth);
-    final lines = painter.computeLineMetrics();
-    painter.dispose();
-    final baseline = lines.first.baseline;
+    final baseline = paragraph.getDryBaseline(
+      paragraph.constraints,
+      TextBaseline.alphabetic,
+    )!;
     final fontSize = paragraph.textScaler.scale(
       paragraph.text.style!.fontSize!,
     );
@@ -115,7 +110,16 @@ void main() {
       closeTo(tester.getTopLeft(text).dy + baseline - fontSize * .35, .65),
     );
 
-    if (wraps != null) expect(lines.length > 1, wraps);
+    if (wraps != null) {
+      final painter = TextPainter(
+        text: paragraph.text,
+        textDirection: paragraph.textDirection,
+        textScaler: paragraph.textScaler,
+        textHeightBehavior: paragraph.textHeightBehavior,
+      )..layout(maxWidth: paragraph.constraints.maxWidth);
+      expect(painter.computeLineMetrics().length > 1, wraps);
+      painter.dispose();
+    }
   }
 
   testWidgets('English detail actions show complete short labels at 320px', (
@@ -220,8 +224,17 @@ void main() {
         expect(find.text('Mathematics'), findsOneWidget);
         expect(find.text('MATH101'), findsOneWidget);
         expect(find.text('2026-10-01'), findsOneWidget);
-        expect(find.text('09:00 – 10:00'), findsOneWidget);
-        expect(find.text('60 min'), findsOneWidget);
+        final time = find.textContaining('09:00 – 10:00');
+        final duration = find.text('60 min');
+        expect(time, findsOneWidget);
+        expect(duration, findsOneWidget);
+        if (width == 320) {
+          expect(tester.getTopLeft(duration).dx, tester.getTopLeft(time).dx);
+          expect(
+            tester.getTopLeft(duration).dy,
+            greaterThan(tester.getTopLeft(time).dy),
+          );
+        }
         expect(find.text('Room 1'), findsOneWidget);
         expect(find.textContaining('Ada Lovelace'), findsOneWidget);
         expect(find.text(session.faculty), findsOneWidget);

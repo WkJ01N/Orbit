@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/widgets/orbit_detail_card.dart';
 import 'package:orbit/features/grid/grid_page.dart';
 import 'package:orbit/features/grid/grid_week_view.dart';
 import 'package:orbit/features/import/wemust_import_card.dart';
@@ -16,6 +20,7 @@ import 'package:orbit/features/session/wemust_attendance_widgets.dart';
 import 'package:orbit/features/session/wemust_session_attendance_card.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/models/wemust_attendance.dart';
@@ -176,14 +181,39 @@ class _Client extends Fake implements WemustTimetableClient {
 }
 
 final _banner = find.byKey(const Key('wemust-active-checkin'));
+final _bannerTiming = find.descendant(
+  of: _banner,
+  matching: find.textContaining('R302  09:05 – 09:20'),
+);
 final _open = find.byKey(const Key('wemust-banner-open'));
 final _detail = find.byType(WemustSessionAttendanceCard);
 final _refresh = find.byKey(const Key('wemust-session-refresh'));
 final _detailOpen = find.byKey(const Key('wemust-open-timetable'));
+final _cards = find.descendant(
+  of: find.byType(SessionDetailSheet),
+  matching: find.byType(OrbitDetailCard),
+);
+final _edit = find.ancestor(
+  of: find.byIcon(Icons.edit_outlined),
+  matching: find.byType(OutlinedButton),
+);
 final _toggle = find.byKey(const Key('wemust-attendance-toggle'));
 
 Finder _in(Finder root, String text) =>
     find.descendant(of: root, matching: find.text(text));
+
+double _baseline(WidgetTester tester, Finder finder) {
+  final box = tester.renderObject<RenderParagraph>(finder);
+  final offset = box.getDryBaseline(box.constraints, TextBaseline.alphabetic)!;
+  return box.localToGlobal(Offset(0, offset)).dy;
+}
+
+void _expectActionGap(WidgetTester tester, Finder action) {
+  expect(
+    tester.getTopLeft(action).dy - tester.getBottomLeft(_cards.last).dy,
+    closeTo(14, .01),
+  );
+}
 
 class _Fixture {
   final client = _Client();
@@ -289,6 +319,164 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  group('attendance card layout', () {
+    const background = BackgroundSettings(
+      enabled: true,
+      assets: {
+        'photo': BackgroundAsset(
+          id: 'photo',
+          name: 'fixture',
+          kind: BackgroundMediaKind.image,
+          width: 640,
+          height: 960,
+        ),
+      },
+      pages: {
+        BackgroundPage.grid: PageBackgroundSettings(
+          assetId: 'photo',
+          surfaceOpacity: .2,
+        ),
+      },
+    );
+    for (final dark in [false, true]) {
+      for (final wide in [false, true]) {
+        testWidgets(
+          'consistent card surfaces and gaps, dark=$dark wide=$wide',
+          (tester) async {
+            final f = _Fixture();
+            f.client
+              ..active = false
+              ..history([_signed]);
+            await f.show(
+              tester,
+              BackgroundPageTheme(
+                settings: wide || dark
+                    ? background
+                    : const BackgroundSettings(),
+                owner: BackgroundPage.grid,
+                child: Scaffold(
+                  body: Builder(
+                    builder: (context) => TextButton(
+                      onPressed: () =>
+                          SessionDetailSheet.show(context, _course),
+                      child: const Text('Open'),
+                    ),
+                  ),
+                ),
+              ),
+              dark: dark,
+              reduceMotion: wide,
+              size: Size(wide ? 900 : 390, 850),
+            );
+            await _tap(tester, find.text('Open'));
+            expect(_cards, findsNWidgets(3));
+            final theme = Theme.of(tester.element(_detail));
+            final scheme = theme.colorScheme;
+            if (wide || dark) {
+              expect(theme.cardTheme.color!.a, closeTo(.2, .01));
+            }
+            final sheetColor = wide
+                ? tester.widget<Dialog>(find.byType(Dialog)).backgroundColor
+                : theme.bottomSheetTheme.backgroundColor;
+            expect(sheetColor, scheme.surfaceContainerLow);
+            final ink = scheme.onSurfaceVariant.computeLuminance() + .05;
+            final fill = scheme.surfaceContainerHigh.computeLuminance() + .05;
+            expect(dark ? ink / fill : fill / ink, greaterThanOrEqualTo(4.5));
+            for (final card in tester.widgetList<OrbitDetailCard>(_cards)) {
+              expect(card.color, scheme.surfaceContainerHigh);
+              expect(card.color.a, 1);
+              expect(card.color, isNot(sheetColor));
+            }
+            for (var i = 1; i < 3; i++) {
+              final before = tester.getRect(_cards.at(i - 1));
+              final after = tester.getRect(_cards.at(i));
+              expect(after.top - before.bottom, closeTo(8, .01));
+              expect(after.left, before.left);
+              expect(after.width, before.width);
+            }
+            final refresh = tester.getRect(_refresh);
+            expect(refresh.height, 36);
+            expect(refresh.width, greaterThanOrEqualTo(36));
+            expect(refresh.top - tester.getTopLeft(_cards.last).dy, 10);
+            expect(
+              refresh.center.dy,
+              tester.getCenter(_in(_detail, '课堂考勤')).dy,
+            );
+            expect(_refresh.hitTestable(), findsOneWidget);
+            expect(_detailOpen, findsNothing);
+            _expectActionGap(tester, _edit);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
+    testWidgets('roll calls share one alphabetic line across fallback fonts', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final latin = FontLoader('AttendanceLatin')
+          ..addFont(rootBundle.load('assets/fonts/Nunito.ttf'));
+        await latin.load();
+        final bytes = await File(
+          'resources/fonts/ResourceHanRoundedCN-Regular.ttf',
+        ).readAsBytes();
+        final cjk = FontLoader('AttendanceCjk')
+          ..addFont(Future.value(ByteData.sublistView(bytes)));
+        await cjk.load();
+      });
+      final f = _Fixture();
+      f.client
+        ..active = false
+        ..history([
+          WemustSignHistoryEntry(status: 'SIGNED', signTime: _time(15, 22)),
+          WemustSignHistoryEntry(status: 'SIGNED', signTime: _time(18, 18)),
+        ]);
+      final theme = AppTheme.dark(
+        fontFamily: 'AttendanceLatin',
+        fontFallback: const ['AttendanceCjk'],
+      );
+      await f.show(
+        tester,
+        Theme(
+          data: theme,
+          child: _sheet(_course.copyWith(endAt: _time(11, 20))),
+        ),
+        size: const Size(390, 850),
+      );
+      expect(
+        _baseline(tester, find.text('170 分钟')),
+        closeTo(_baseline(tester, find.textContaining('08:30 – 11:20')), .5),
+      );
+      for (final (index, time) in ['15:22', '18:18'].indexed) {
+        final row = _in(_detail, '第 ${index + 1} 次点名  已签到  $time');
+        final text = tester.widget<Text>(row);
+        expect(text.style?.textBaseline, TextBaseline.alphabetic);
+        final spans = (text.textSpan! as TextSpan).children!;
+        expect(spans, everyElement(isA<TextSpan>()));
+        final status = spans.singleWhere((span) => span.toPlainText() == '已签到');
+        expect(status.style?.fontWeight, FontWeight.w600);
+        expect(spans.last.toPlainText().trim(), time);
+        expect(spans.last.style?.color, theme.colorScheme.onSurfaceVariant);
+        final paragraph = tester.renderObject<RenderParagraph>(row);
+        final painter = TextPainter(
+          text: paragraph.text,
+          textDirection: paragraph.textDirection,
+          textScaler: paragraph.textScaler,
+          textHeightBehavior: paragraph.textHeightBehavior,
+        )..layout(maxWidth: paragraph.constraints.maxWidth);
+        final lines = painter.computeLineMetrics();
+        painter.dispose();
+        expect(lines, hasLength(1));
+        expect(
+          _baseline(tester, row) - tester.getTopLeft(row).dy,
+          closeTo(lines.single.baseline, .5),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  });
 
   group('historical attendance', () {
     final later = _course.copyWith(
@@ -653,8 +841,12 @@ void main() {
       await f.show(tester, const GridPage());
       expect(_banner, findsOneWidget);
       expect(_in(_banner, _course.courseName), findsOneWidget);
-      expect(_in(_banner, 'R302'), findsOneWidget);
-      expect(_in(_banner, '09:05 – 09:20'), findsOneWidget);
+      expect(_bannerTiming, findsOneWidget);
+      final countdown = _in(_banner, '剩余 04:32');
+      expect(
+        _baseline(tester, countdown),
+        closeTo(_baseline(tester, _bannerTiming), .5),
+      );
       expect(_in(_banner, '已签 1 次'), findsOneWidget);
       expect(_in(_banner, '新签到进行中'), findsOneWidget);
       expect(_in(_banner, '剩余 04:32'), findsOneWidget);
@@ -688,11 +880,18 @@ void main() {
       expect(_in(_detail, '新签到进行中'), findsOneWidget);
       expect(_in(_detail, '已签 1 次'), findsOneWidget);
       expect(_in(_detail, '剩余 04:32'), findsOneWidget);
-      expect(_in(_detail, '09:05 – 09:20'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _detail,
+          matching: find.textContaining('09:05 – 09:20'),
+        ),
+        findsOneWidget,
+      );
       expect(f.client.historyReads, 1);
       expect(f.client.lessonReads, 0);
       expect(f.calls, isEmpty);
       expect(_in(_detailOpen, '去 WeMust 签到'), findsOneWidget);
+      _expectActionGap(tester, _detailOpen);
       await _tap(tester, _detailOpen);
       f.expectLaunch();
     },
@@ -704,7 +903,7 @@ void main() {
       final f = _Fixture()..launchResult = 'failed';
       await f.show(tester, const GridPage(), sessions: []);
       expect(_in(_banner, '签到进行中'), findsOneWidget);
-      await _tap(tester, _in(_banner, 'R302'));
+      await _tap(tester, _bannerTiming);
       expect(find.byType(SessionDetailSheet), findsNothing);
       await _tap(tester, _open);
       f.expectLaunch();
@@ -933,8 +1132,7 @@ void main() {
       expect(_open, findsNothing);
       await _tap(tester, _in(_banner, _course.courseName));
       expect(_in(find.byType(SessionDetailSheet), hint), findsOneWidget);
-      expect(_in(_detail, 'Roll call 1'), findsOneWidget);
-      expect(_in(_detail, 'Checked in'), findsOneWidget);
+      expect(_in(_detail, 'Roll call 1  Checked in  08:42'), findsOneWidget);
       expect(_in(_detail, '04:32 left'), findsOneWidget);
       expect(_detailOpen, findsNothing);
       expect(f.calls, isEmpty);
@@ -974,14 +1172,9 @@ void main() {
         '课堂考勤',
         '已签 2/3 次',
         '最近签到 09:03',
-        '第 1 次点名',
-        '已签到',
-        '08:42',
-        '第 2 次点名',
-        '未签到',
-        '第 3 次点名',
-        '已补签',
-        '09:03',
+        '第 1 次点名  已签到  08:42',
+        '第 2 次点名  未签到',
+        '第 3 次点名  已补签  09:03',
         '补签说明',
         '教师已补签',
         'Zoom 登录 08:32',
@@ -1007,8 +1200,10 @@ void main() {
       expect(_detailOpen, findsNothing);
       f.client.history([_unsigned, _unsigned]);
       final gate = f.client.gate = Completer<void>();
+      final refreshSize = tester.getSize(_refresh);
       await tester.tap(_refresh);
       await tester.pump();
+      expect(tester.getSize(_refresh), refreshSize);
       expect(
         find.descendant(
           of: _refresh,
@@ -1135,6 +1330,7 @@ void main() {
       await f.show(tester, _sheet(session), signedIn: mode != 'signed out');
       expect(_detail, findsNothing);
       expect(_detailOpen, findsNothing);
+      _expectActionGap(tester, _edit);
       expect(f.client.lessonReads, 0);
       expect(f.client.historyReads, 0);
     });

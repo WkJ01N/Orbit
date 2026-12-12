@@ -43,6 +43,7 @@ class SessionDetailSheet extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       maxDialogWidth: 760,
+      dialogBackgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
       builder: (context) => SessionDetailSheet(
         session: session,
         fromCheckInReminder: fromCheckInReminder,
@@ -59,6 +60,16 @@ class SessionDetailSheet extends ConsumerWidget {
     final faculty = session.faculty.trim();
     final note = session.note;
     final minutes = session.endAt.difference(session.startAt).inMinutes;
+    final (monitoring, active) = session.isExam
+        ? (false, false)
+        : ref.watch(
+            wemustAttendanceProvider.select(
+              (s) => (
+                s.isMonitoring,
+                s.bySession[session.id]?.kind == WemustAttendanceKind.active,
+              ),
+            ),
+          );
     final strong = ref.watch(
       strongCourseIdsProvider.select(
         (ids) => ids.valueOrNull?.contains(session.id) ?? false,
@@ -87,22 +98,31 @@ class SessionDetailSheet extends ConsumerWidget {
                 ),
                 OrbitDetailRow(
                   icon: Icons.schedule_outlined,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '${formatTimeHm(session.startAt)} – ${formatTimeHm(session.endAt)}',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      if (minutes > 0)
-                        Text(
-                          l10n.sessionDurationMinutes(minutes),
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text:
+                              '${formatTimeHm(session.startAt)} – ${formatTimeHm(session.endAt)}',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
-                    ],
+                        if (minutes > 0) ...[
+                          const TextSpan(text: '  '),
+                          // Wrap the duration as a unit. WidgetSpan scales it
+                          // with the surrounding text.
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.baseline,
+                            baseline: TextBaseline.alphabetic,
+                            child: Text(
+                              l10n.sessionDurationMinutes(minutes),
+                              textScaler: TextScaler.noScaling,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
                 if (session.room.trim().isNotEmpty)
@@ -128,7 +148,7 @@ class SessionDetailSheet extends ConsumerWidget {
             if (showTeachers || faculty.isNotEmpty) ...[
               const SizedBox(height: 8),
               OrbitDetailCard(
-                color: scheme.surfaceContainerLow,
+                color: scheme.surfaceContainerHigh,
                 children: [
                   if (showTeachers)
                     OrbitDetailRow(
@@ -161,51 +181,24 @@ class SessionDetailSheet extends ConsumerWidget {
                 ],
               ),
             ],
+            if (monitoring) ...[
+              const SizedBox(height: 8),
+              WemustSessionAttendanceCard(
+                key: ValueKey(session.id),
+                session: session,
+              ),
+            ],
             const SizedBox(height: 14),
             if (!session.isExam)
-              _SessionCheckIn(
-                session: session,
+              WemustCheckInAction(
+                startAt: session.startAt,
                 openOnShow: fromCheckInReminder,
+                active: monitoring && active,
               ),
             _SessionActionButtons(session: session),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _SessionCheckIn extends ConsumerWidget {
-  const _SessionCheckIn({required this.session, required this.openOnShow});
-
-  final CourseSession session;
-  final bool openOnShow;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // Monitoring is enabled only for a signed-in account in the foreground.
-    final (monitoring, active) = ref.watch(
-      wemustAttendanceProvider.select(
-        (s) => (
-          s.isMonitoring,
-          s.bySession[session.id]?.kind == WemustAttendanceKind.active,
-        ),
-      ),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (monitoring)
-          WemustSessionAttendanceCard(
-            key: ValueKey(session.id),
-            session: session,
-          ),
-        WemustCheckInAction(
-          startAt: session.startAt,
-          openOnShow: openOnShow,
-          active: monitoring && active,
-        ),
-      ],
     );
   }
 }
@@ -286,6 +279,7 @@ class _SessionHeading extends ConsumerWidget {
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (code.isNotEmpty)
                       _SessionTag(text: code, label: l10n.fieldCourseCode),

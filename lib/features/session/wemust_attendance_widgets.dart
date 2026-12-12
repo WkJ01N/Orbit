@@ -162,24 +162,35 @@ class WemustCheckInTiming extends StatelessWidget {
     final end = record.signEndTimestamp;
     String time(int ms) =>
         formatTimeHm(DateTime.fromMillisecondsSinceEpoch(ms));
+    final details = [
+      if (room != null && room!.isNotEmpty) room!,
+      if (start > 0 && end > 0) '${time(start)} – ${time(end)}',
+    ].join('  ');
     final theme = Theme.of(context);
     return DefaultTextStyle(
       style: theme.textTheme.bodySmall!.copyWith(
         color: theme.colorScheme.onSurfaceVariant,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 3,
-        children: [
-          if (room != null && room!.isNotEmpty) Text(room!),
-          if (start > 0 && end > 0) Text('${time(start)} – ${time(end)}'),
-          if (end > 0)
-            RepaintBoundary(
-              child: WemustAttendanceCountdown(attendance: attendance),
-            ),
-        ],
+      child: Text.rich(
+        TextSpan(
+          text: details,
+          children: [
+            if (end > 0) ...[
+              if (details.isNotEmpty) const TextSpan(text: '  '),
+              // WidgetSpan already scales the countdown with the time range.
+              WidgetSpan(
+                alignment: PlaceholderAlignment.baseline,
+                baseline: TextBaseline.alphabetic,
+                child: MediaQuery.withNoTextScaling(
+                  child: RepaintBoundary(
+                    child: WemustAttendanceCountdown(attendance: attendance),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

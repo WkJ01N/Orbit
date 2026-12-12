@@ -49,7 +49,7 @@ class _WemustSessionAttendanceCardState
     final theme = Theme.of(context);
     final text = AppLocalizations.of(context)!;
     final card = OrbitDetailCard(
-      color: theme.colorScheme.surfaceContainerLow,
+      color: theme.colorScheme.surfaceContainerHigh,
       children: [
         Row(
           children: [
@@ -77,10 +77,13 @@ class _WemustSessionAttendanceCardState
                 ],
               ),
             ),
-            AttendanceRefreshButton(
-              key: const Key('wemust-session-refresh'),
-              busy: busy || (attendance == null && !failed),
-              onRefresh: () => _refresh(force: true),
+            SizedBox(
+              height: 36,
+              child: AttendanceRefreshButton(
+                key: const Key('wemust-session-refresh'),
+                busy: busy || (attendance == null && !failed),
+                onRefresh: () => _refresh(force: true),
+              ),
             ),
           ],
         ),
@@ -97,16 +100,12 @@ class _WemustSessionAttendanceCardState
         if (attendance != null) ..._details(context, attendance),
       ],
     );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: MediaQuery.disableAnimationsOf(context)
-          ? card
-          : AnimatedSize(
-              alignment: Alignment.topCenter,
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
-              child: card,
-            ),
+    if (MediaQuery.disableAnimationsOf(context)) return card;
+    return AnimatedSize(
+      alignment: Alignment.topCenter,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      child: card,
     );
   }
 
@@ -172,21 +171,30 @@ class _WemustSessionAttendanceCardState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 2,
-                children: [
-                  Text(text.attendanceRollCall(index + 1)),
-                  Text(
-                    entry.completion != null
-                        ? _completion(text, entry.completion!)
-                        : entry.isUnsigned
-                        ? text.attendanceMissed
-                        : text.attendanceUnknown,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  if (entry.effectiveTime case final time?) Text(_time(time)),
-                ],
+              Text.rich(
+                TextSpan(
+                  text: text.attendanceRollCall(index + 1),
+                  children: [
+                    const TextSpan(text: '  '),
+                    TextSpan(
+                      text: entry.completion != null
+                          ? _completion(text, entry.completion!)
+                          : entry.isUnsigned
+                          ? text.attendanceMissed
+                          : text.attendanceUnknown,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    if (entry.effectiveTime case final time?)
+                      TextSpan(
+                        text: '  ${_time(time)}',
+                        style: TextStyle(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
+                ),
+                style: const TextStyle(textBaseline: TextBaseline.alphabetic),
               ),
               if (entry.remark?.trim() case final remark?
                   when remark.isNotEmpty)

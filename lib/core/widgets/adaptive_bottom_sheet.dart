@@ -45,6 +45,7 @@ Future<T?> showAdaptiveBottomSheet<T>({
   bool guardDragDismissal = false,
   double maxHeightFactor = 0.88,
   double maxDialogWidth = 480,
+  Color? dialogBackgroundColor,
 }) {
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
   final size = MediaQuery.sizeOf(context);
@@ -66,6 +67,7 @@ Future<T?> showAdaptiveBottomSheet<T>({
             hitTestBehavior: SemanticsHitTestBehavior.opaque,
             child: themes.wrap(
               Dialog(
+                backgroundColor: dialogBackgroundColor,
                 shape: const RoundedRectangleBorder(
                   borderRadius: BorderRadius.all(_sheetRadius),
                 ),
