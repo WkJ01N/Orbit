@@ -24,13 +24,36 @@ final wemustAttendanceServiceProvider = Provider<WemustAttendanceService>((
 final wemustAttendanceProvider =
     NotifierProvider<WemustAttendanceNotifier, WemustAttendanceState>(
       WemustAttendanceNotifier.new,
+      dependencies: [
+        sessionsProvider,
+        wemustSyncProvider,
+        wemustAttendanceServiceProvider,
+      ],
     );
+
+/// Both overview pages share one read of today's started meetings. The global
+/// endpoint alone cannot report a check-in completed before Orbit opened.
+final wemustAttendanceOverviewProvider = Provider<void>((ref) {
+  final day = ref.watch(
+    wemustAttendanceProvider.select((state) {
+      final sample = state.global?.attendance.updatedAt;
+      if (!state.isMonitoring || sample == null) return null;
+      return (sample.year, sample.month, sample.day);
+    }),
+  );
+  if (day != null) {
+    unawaited(
+      ref.read(wemustAttendanceProvider.notifier).refreshTodayAttendances(),
+    );
+  }
+}, dependencies: [wemustAttendanceProvider]);
 
 class WemustAttendanceState {
   const WemustAttendanceState({
     this.global,
     this.bySession = const {},
     this.refreshingSessionIds = const {},
+    this.failedSessionIds = const {},
     this.isMonitoring = false,
     this.isRefreshingGlobal = false,
     this.lastRefreshedAt,
@@ -41,6 +64,7 @@ class WemustAttendanceState {
   final WemustActiveSignCheck? global;
   final Map<String, WemustSessionAttendance> bySession;
   final Set<String> refreshingSessionIds;
+  final Set<String> failedSessionIds;
   final bool isMonitoring;
   final bool isRefreshingGlobal;
   final DateTime? lastRefreshedAt;
@@ -59,6 +83,7 @@ class WemustAttendanceState {
     WemustActiveSignCheck? global,
     Map<String, WemustSessionAttendance>? bySession,
     Set<String>? refreshingSessionIds,
+    Set<String>? failedSessionIds,
     bool? isMonitoring,
     bool? isRefreshingGlobal,
     DateTime? lastRefreshedAt,
@@ -70,6 +95,9 @@ class WemustAttendanceState {
     refreshingSessionIds: refreshingSessionIds == null
         ? this.refreshingSessionIds
         : Set.unmodifiable(refreshingSessionIds),
+    failedSessionIds: failedSessionIds == null
+        ? this.failedSessionIds
+        : Set.unmodifiable(failedSessionIds),
     isMonitoring: isMonitoring ?? this.isMonitoring,
     isRefreshingGlobal: isRefreshingGlobal ?? this.isRefreshingGlobal,
     lastRefreshedAt: lastRefreshedAt ?? this.lastRefreshedAt,
@@ -83,6 +111,7 @@ class WemustAttendanceState {
 class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     with WidgetsBindingObserver {
   Timer? _timer;
+  Timer? _expiry;
   int _generation = 0;
   bool _enabled = false;
   bool _resumed = false;
@@ -154,6 +183,7 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
   void _stop() {
     _generation++;
     _timer?.cancel();
+    _expiry?.cancel();
     _timer = null;
     _lastCheck = null;
     _globalRefresh = null;
@@ -169,10 +199,41 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
   void _start() {
     _service = ref.read(wemustAttendanceServiceProvider);
     state = state._copyWith(isMonitoring: true);
+    _scheduleExpiry();
     unawaited(refreshGlobal());
   }
 
   DateTime _now() => ref.read(wemustClockProvider)();
+
+  WemustSessionAttendance _historyOnly(WemustSessionAttendance live) =>
+      resolveWemustAttendance(
+        nowMillis: _now().millisecondsSinceEpoch,
+        summary: live.summary,
+      );
+
+  // The next poll may arrive after the deadline or fail offline. Retire the
+  // live action at the server boundary, retaining any earlier completions.
+  void _scheduleExpiry() {
+    _expiry?.cancel();
+    final check = state.global;
+    if (check == null || (state.activeSign?.signEndTimestamp ?? 0) <= 0) return;
+    _expiry = Timer(check.attendance.remainingDuration(_now()), () {
+      final now = _now();
+      if (check.attendance.remainingDuration(now) > Duration.zero) {
+        _scheduleExpiry();
+        return;
+      }
+      final session = check.matchedSession;
+      final closed = _historyOnly(check.attendance);
+      state = state._copyWith(
+        global: (attendance: closed, matchedSession: null),
+        bySession: session == null
+            ? null
+            : {...state.bySession, session.id: closed},
+      );
+      if (session != null) unawaited(refreshSession(session));
+    });
+  }
 
   void _schedule() {
     _timer?.cancel();
@@ -246,16 +307,26 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
       if (_generation != generation) return;
       final previous = state.matchedSession;
       final match = check.matchedSession;
+      final closed = previous != null && previous.id != match?.id;
       state = state._copyWith(
         global: check,
-        bySession: match == null
+        // Retire the old action even if the follow-up history read fails.
+        bySession: match == null && !closed
             ? null
-            : {...state.bySession, match.id: check.attendance},
+            : {
+                ...state.bySession,
+                if (closed) previous.id: _historyOnly(state.global!.attendance),
+                if (match != null) match.id: check.attendance,
+              },
+        failedSessionIds: match == null
+            ? null
+            : state.failedSessionIds.difference({match.id}),
         lastRefreshedAt: _now(),
       );
+      _scheduleExpiry();
       // The global endpoint stops reporting a roll call once it is closed.
       // Reconcile the last matched meeting once to pick up the final result.
-      if (previous != null && previous.id != match?.id) {
+      if (closed) {
         await _refresh([previous], true, manual: _manual);
       }
     } catch (error) {
@@ -267,6 +338,8 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     if (!state.isMonitoring) return;
     final generation = _generation;
     try {
+      if (_globalRefresh != null) await _globalRefresh;
+      if (generation != _generation) return;
       final sessions = await ref.read(sessionsProvider.future);
       if (generation != _generation) return;
       final now = _now();
@@ -324,13 +397,15 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
       final current = results[match?.id];
       state = state._copyWith(
         bySession: {...state.bySession, ...results},
+        failedSessionIds: state.failedSessionIds.difference(ids),
         global: current == null
             ? null
             : (attendance: current, matchedSession: match),
         lastRefreshedAt: _now(),
       );
+      if (current != null) _scheduleExpiry();
     } catch (error) {
-      if (generation == _generation) _failed(error, manual ?? force);
+      if (generation == _generation) _failed(error, manual ?? force, ids);
     } finally {
       if (generation == _generation) {
         state = state._copyWith(
@@ -341,8 +416,11 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     }
   }
 
-  void _failed(Object error, bool manual) {
+  void _failed(Object error, bool manual, [Set<String>? ids]) {
     state = state._copyWith(
+      failedSessionIds: ids == null
+          ? null
+          : {...state.failedSessionIds, ...ids},
       error: error is WemustClientException
           ? error
           : const WemustClientException(

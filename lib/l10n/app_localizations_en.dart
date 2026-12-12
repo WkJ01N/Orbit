@@ -761,6 +761,117 @@ class AppLocalizationsEn extends AppLocalizations {
   String get wemustWifiOnly => 'Auto-update on Wi-Fi only';
 
   @override
+  String get attendanceMonitoring => 'Class attendance monitoring';
+
+  @override
+  String get attendanceMonitoringHint =>
+      'Orbit checks for roll calls only in the foreground and shows attendance in your timetable and class details. No automatic check-ins or Bluetooth access.';
+
+  @override
+  String get attendanceTitle => 'Class attendance';
+
+  @override
+  String get attendanceRefresh => 'Refresh attendance';
+
+  @override
+  String get attendanceRefreshFailed =>
+      'Couldn’t refresh attendance. Try again.';
+
+  @override
+  String get attendanceOpen => 'Check in with WeMust';
+
+  @override
+  String get attendancePhone => 'Check in using WeMUST on your phone.';
+
+  @override
+  String get attendanceActive => 'Check-in open';
+
+  @override
+  String get attendanceNewActive => 'New check-in open';
+
+  @override
+  String attendanceRemaining(String time) {
+    return '$time left';
+  }
+
+  @override
+  String attendancePrevious(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count check-ins',
+      one: '1 check-in',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get attendanceActiveShort => 'Check-in open';
+
+  @override
+  String get attendanceSignedShort => 'Checked in';
+
+  @override
+  String get attendanceMissedShort => 'Missed';
+
+  @override
+  String get attendanceSigned => 'Checked in';
+
+  @override
+  String get attendanceResigned => 'Late check-in';
+
+  @override
+  String get attendanceTeacher => 'Marked present by teacher';
+
+  @override
+  String get attendanceZoom => 'Checked in via Zoom';
+
+  @override
+  String attendanceCount(int count, int total) {
+    return '$count of $total check-ins';
+  }
+
+  @override
+  String attendanceLatest(String time) {
+    return 'Last check-in at $time';
+  }
+
+  @override
+  String get attendanceMissed => 'Not checked in';
+
+  @override
+  String attendanceMissedCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count roll calls',
+      one: '1 roll call',
+    );
+    return '$_temp0, no check-ins recorded';
+  }
+
+  @override
+  String get attendanceNone => 'No roll calls';
+
+  @override
+  String attendanceRollCall(int number) {
+    return 'Roll call $number';
+  }
+
+  @override
+  String get attendanceUnknown => 'Status unknown';
+
+  @override
+  String attendanceZoomLogin(String time) {
+    return 'Joined Zoom at $time';
+  }
+
+  @override
+  String attendanceZoomLogout(String time) {
+    return 'Left Zoom at $time';
+  }
+
+  @override
   String get moodleSyncTitle => 'Sync Moodle deadlines';
 
   @override

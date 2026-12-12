@@ -25,6 +25,7 @@ import 'package:orbit/models/launch_text.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/launch_providers.dart';
 import 'package:orbit/providers/course_color_providers.dart';
+import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/services/grid_builder.dart';
 import 'package:orbit/services/launch_icon_service.dart';
 
@@ -459,6 +460,7 @@ class _LaunchPreviewState extends ConsumerState<_LaunchPreview> {
           () => _PreviewTime(_monday.add(const Duration(hours: 10))),
         ),
         sessionsProvider.overrideWith((ref) async => _samples),
+        wemustAttendanceProvider.overrideWith(_PreviewAttendance.new),
         weekGridProvider.overrideWithValue(
           GridBuilder().buildWeekGrid(weekStart: _monday, sessions: _samples),
         ),
@@ -469,6 +471,12 @@ class _LaunchPreviewState extends ConsumerState<_LaunchPreview> {
       child: const OrbitLaunchHost(child: IgnorePointer(child: AppShell())),
     ),
   );
+}
+
+// The sample timetable must not poll the signed-in account or show its data.
+class _PreviewAttendance extends WemustAttendanceNotifier {
+  @override
+  WemustAttendanceState build() => const WemustAttendanceState();
 }
 
 class _PreviewTime extends CurrentTimeNotifier {

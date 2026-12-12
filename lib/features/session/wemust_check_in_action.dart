@@ -12,10 +12,12 @@ class WemustCheckInAction extends ConsumerStatefulWidget {
     super.key,
     required this.startAt,
     this.openOnShow = false,
+    this.active = false,
   });
 
   final DateTime startAt;
   final bool openOnShow;
+  final bool active;
 
   @override
   ConsumerState<WemustCheckInAction> createState() =>
@@ -75,7 +77,7 @@ class _WemustCheckInActionState extends ConsumerState<WemustCheckInAction>
     setState(() => _opening = true);
     final result = await ref
         .read(wemustLauncherProvider)
-        .open(timetable: timetable);
+        .open(timetable: timetable, fallbackToApp: timetable && widget.active);
     if (!mounted) return;
     setState(() {
       _opening = false;
@@ -86,16 +88,26 @@ class _WemustCheckInActionState extends ConsumerState<WemustCheckInAction>
   @override
   Widget build(BuildContext context) {
     if (!ref.watch(wemustLauncherProvider).supported) {
-      return const SizedBox.shrink();
+      return widget.active
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                AppLocalizations.of(context)!.attendancePhone,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            )
+          : const SizedBox.shrink();
     }
     const margin = Duration(minutes: 30);
     final opensAt = widget.startAt.subtract(margin);
     final closesAt = widget.startAt.add(margin);
-    final checkInOpen = ref.watch(
-      currentTimeProvider.select(
-        (now) => !now.isBefore(opensAt) && now.isBefore(closesAt),
-      ),
-    );
+    final checkInOpen =
+        widget.active ||
+        ref.watch(
+          currentTimeProvider.select(
+            (now) => !now.isBefore(opensAt) && now.isBefore(closesAt),
+          ),
+        );
     final text = NavigationAssistText.of(context);
     final message = switch (_result) {
       WemustLaunchResult.timetableUnavailable => text.timetableUnavailable,
@@ -117,7 +129,11 @@ class _WemustCheckInActionState extends ConsumerState<WemustCheckInAction>
               key: const Key('wemust-open-timetable'),
               onPressed: _opening ? null : () => _open(timetable: true),
               icon: const Icon(Icons.open_in_new),
-              label: Text(text.openTimetable),
+              label: Text(
+                widget.active
+                    ? AppLocalizations.of(context)!.attendanceOpen
+                    : text.openTimetable,
+              ),
             ),
           if (message != null)
             Semantics(liveRegion: true, child: Text(message)),

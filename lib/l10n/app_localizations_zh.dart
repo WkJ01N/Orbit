@@ -693,6 +693,104 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wemustWifiOnly => '仅在 Wi-Fi 下自动更新';
 
   @override
+  String get attendanceMonitoring => '课堂考勤监测';
+
+  @override
+  String get attendanceMonitoringHint =>
+      '仅在前台自动检测点名，在课表和课程详情中展示签到记录。不会自动代签，无需蓝牙权限。';
+
+  @override
+  String get attendanceTitle => '课堂考勤';
+
+  @override
+  String get attendanceRefresh => '刷新考勤';
+
+  @override
+  String get attendanceRefreshFailed => '无法刷新考勤，请重试。';
+
+  @override
+  String get attendanceOpen => '去 WeMust 签到';
+
+  @override
+  String get attendancePhone => '请在手机端 WeMUST 完成签到。';
+
+  @override
+  String get attendanceActive => '签到进行中';
+
+  @override
+  String get attendanceNewActive => '新签到进行中';
+
+  @override
+  String attendanceRemaining(String time) {
+    return '剩余 $time';
+  }
+
+  @override
+  String attendancePrevious(int count) {
+    return '已签 $count 次';
+  }
+
+  @override
+  String get attendanceActiveShort => '签到中';
+
+  @override
+  String get attendanceSignedShort => '已签';
+
+  @override
+  String get attendanceMissedShort => '未签';
+
+  @override
+  String get attendanceSigned => '已签到';
+
+  @override
+  String get attendanceResigned => '已补签';
+
+  @override
+  String get attendanceTeacher => '教师已补签';
+
+  @override
+  String get attendanceZoom => 'Zoom 已签';
+
+  @override
+  String attendanceCount(int count, int total) {
+    return '已签 $count/$total 次';
+  }
+
+  @override
+  String attendanceLatest(String time) {
+    return '最近签到 $time';
+  }
+
+  @override
+  String get attendanceMissed => '未签到';
+
+  @override
+  String attendanceMissedCount(int count) {
+    return '已点名 $count 次，暂无签到记录';
+  }
+
+  @override
+  String get attendanceNone => '无考勤';
+
+  @override
+  String attendanceRollCall(int number) {
+    return '第 $number 次点名';
+  }
+
+  @override
+  String get attendanceUnknown => '状态未知';
+
+  @override
+  String attendanceZoomLogin(String time) {
+    return 'Zoom 登录 $time';
+  }
+
+  @override
+  String attendanceZoomLogout(String time) {
+    return 'Zoom 登出 $time';
+  }
+
+  @override
   String get moodleSyncTitle => '同步 Moodle DDL';
 
   @override
@@ -3676,6 +3774,104 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get wemustWifiOnly => '仅在 Wi-Fi 下自动更新';
 
   @override
+  String get attendanceMonitoring => '课堂考勤监测';
+
+  @override
+  String get attendanceMonitoringHint =>
+      '仅在前台自动检测点名，在课表和课程详情中展示签到记录。不会自动代签，无需蓝牙权限。';
+
+  @override
+  String get attendanceTitle => '课堂考勤';
+
+  @override
+  String get attendanceRefresh => '刷新考勤';
+
+  @override
+  String get attendanceRefreshFailed => '无法刷新考勤，请重试。';
+
+  @override
+  String get attendanceOpen => '去 WeMust 签到';
+
+  @override
+  String get attendancePhone => '请在手机端 WeMUST 完成签到。';
+
+  @override
+  String get attendanceActive => '签到进行中';
+
+  @override
+  String get attendanceNewActive => '新签到进行中';
+
+  @override
+  String attendanceRemaining(String time) {
+    return '剩余 $time';
+  }
+
+  @override
+  String attendancePrevious(int count) {
+    return '已签 $count 次';
+  }
+
+  @override
+  String get attendanceActiveShort => '签到中';
+
+  @override
+  String get attendanceSignedShort => '已签';
+
+  @override
+  String get attendanceMissedShort => '未签';
+
+  @override
+  String get attendanceSigned => '已签到';
+
+  @override
+  String get attendanceResigned => '已补签';
+
+  @override
+  String get attendanceTeacher => '教师已补签';
+
+  @override
+  String get attendanceZoom => 'Zoom 已签';
+
+  @override
+  String attendanceCount(int count, int total) {
+    return '已签 $count/$total 次';
+  }
+
+  @override
+  String attendanceLatest(String time) {
+    return '最近签到 $time';
+  }
+
+  @override
+  String get attendanceMissed => '未签到';
+
+  @override
+  String attendanceMissedCount(int count) {
+    return '已点名 $count 次，暂无签到记录';
+  }
+
+  @override
+  String get attendanceNone => '无考勤';
+
+  @override
+  String attendanceRollCall(int number) {
+    return '第 $number 次点名';
+  }
+
+  @override
+  String get attendanceUnknown => '状态未知';
+
+  @override
+  String attendanceZoomLogin(String time) {
+    return 'Zoom 登录 $time';
+  }
+
+  @override
+  String attendanceZoomLogout(String time) {
+    return 'Zoom 登出 $time';
+  }
+
+  @override
   String get moodleSyncTitle => '同步 Moodle DDL';
 
   @override
@@ -6657,6 +6853,104 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get wemustWifiOnly => '僅在 Wi-Fi 下自動更新';
+
+  @override
+  String get attendanceMonitoring => '課堂考勤監測';
+
+  @override
+  String get attendanceMonitoringHint =>
+      '僅在前景自動偵測點名，在課表和課程詳情中顯示簽到紀錄。不會自動代簽，無需藍牙權限。';
+
+  @override
+  String get attendanceTitle => '課堂考勤';
+
+  @override
+  String get attendanceRefresh => '重新整理考勤';
+
+  @override
+  String get attendanceRefreshFailed => '無法重新整理考勤，請重試。';
+
+  @override
+  String get attendanceOpen => '去 WeMust 簽到';
+
+  @override
+  String get attendancePhone => '請在手機端 WeMUST 完成簽到。';
+
+  @override
+  String get attendanceActive => '簽到進行中';
+
+  @override
+  String get attendanceNewActive => '新簽到進行中';
+
+  @override
+  String attendanceRemaining(String time) {
+    return '剩餘 $time';
+  }
+
+  @override
+  String attendancePrevious(int count) {
+    return '已簽 $count 次';
+  }
+
+  @override
+  String get attendanceActiveShort => '簽到中';
+
+  @override
+  String get attendanceSignedShort => '已簽';
+
+  @override
+  String get attendanceMissedShort => '未簽';
+
+  @override
+  String get attendanceSigned => '已簽到';
+
+  @override
+  String get attendanceResigned => '已補簽';
+
+  @override
+  String get attendanceTeacher => '教師已補簽';
+
+  @override
+  String get attendanceZoom => 'Zoom 已簽';
+
+  @override
+  String attendanceCount(int count, int total) {
+    return '已簽 $count/$total 次';
+  }
+
+  @override
+  String attendanceLatest(String time) {
+    return '最近簽到 $time';
+  }
+
+  @override
+  String get attendanceMissed => '未簽到';
+
+  @override
+  String attendanceMissedCount(int count) {
+    return '已點名 $count 次，暫無簽到紀錄';
+  }
+
+  @override
+  String get attendanceNone => '無考勤';
+
+  @override
+  String attendanceRollCall(int number) {
+    return '第 $number 次點名';
+  }
+
+  @override
+  String get attendanceUnknown => '狀態未知';
+
+  @override
+  String attendanceZoomLogin(String time) {
+    return 'Zoom 登入 $time';
+  }
+
+  @override
+  String attendanceZoomLogout(String time) {
+    return 'Zoom 登出 $time';
+  }
 
   @override
   String get moodleSyncTitle => '同步 Moodle DDL';

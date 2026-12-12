@@ -28,6 +28,8 @@ import 'package:orbit/features/session/session_action_menu.dart';
 import 'package:orbit/features/session/session_add_action.dart';
 import 'package:orbit/features/session/session_countdown.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
+import 'package:orbit/features/session/wemust_active_checkin_banner.dart';
+import 'package:orbit/features/session/wemust_attendance_widgets.dart';
 import 'package:orbit/features/upcoming/upcoming_scroll_to_top.dart';
 import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -37,6 +39,7 @@ import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/deadline_text.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/course_color_utils.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
@@ -96,6 +99,18 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
       .whenComplete(() => _pullRefreshing = null);
 
   Future<void> _refreshFromGesture() async {
+    await Future.wait([_refreshAgenda(), _refreshAttendance()]);
+  }
+
+  Future<void> _refreshAttendance() async {
+    if (!ref.read(wemustAttendanceProvider).isMonitoring) return;
+    final monitor = ref.read(wemustAttendanceProvider.notifier);
+    await monitor.refreshGlobal();
+    // Reuse the live read and the TTL for classes that already ended.
+    if (mounted) await monitor.refreshTodayAttendances();
+  }
+
+  Future<void> _refreshAgenda() async {
     await _refresh();
     if (!mounted) return;
     var action = ref
@@ -306,26 +321,31 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
       _lastSessions = upcoming.value!;
     }
     final sessions = _lastSessions;
-    if (sessions == null) {
-      if (!upcoming.hasError || upcoming.isLoading) {
-        return const _UpcomingSkeleton();
-      }
-      final l10n = AppLocalizations.of(context)!;
-      return PageModule(
-        child: ErrorState(
-          message: l10n.upcomingLoadFailed(l10n.errorDetail(upcoming.error)),
-          retryLabel: l10n.actionRetry,
-          onRetry: () => ref.invalidate(upcomingSessionsProvider),
-        ),
-      );
+    if (sessions == null && (!upcoming.hasError || upcoming.isLoading)) {
+      return const _UpcomingSkeleton();
     }
-    if (sessions.isEmpty && _lastDeadlines.isEmpty) {
+    if (sessions == null || (sessions.isEmpty && _lastDeadlines.isEmpty)) {
+      final l10n = AppLocalizations.of(context)!;
       return RefreshIndicator(
         onRefresh: _pullRefresh,
         child: CustomScrollView(
           physics: OrbitScrollBehavior.refreshPhysics(context),
-          slivers: const [
-            SliverFillRemaining(hasScrollBody: false, child: _EmptyState()),
+          slivers: [
+            const SliverToBoxAdapter(child: WemustActiveCheckInBanner()),
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: sessions != null
+                  ? const _EmptyState()
+                  : PageModule(
+                      child: ErrorState(
+                        message: l10n.upcomingLoadFailed(
+                          l10n.errorDetail(upcoming.error),
+                        ),
+                        retryLabel: l10n.actionRetry,
+                        onRetry: () => ref.invalidate(upcomingSessionsProvider),
+                      ),
+                    ),
+            ),
           ],
         ),
       );
@@ -795,12 +815,15 @@ class _UpcomingListState extends State<_UpcomingList>
         active: widget.active,
         onRefresh: widget.onPullRefresh,
         sliver: SliverList.builder(
-          itemCount: prefix + _courseItems.length,
+          itemCount: 1 + prefix + _courseItems.length,
           findChildIndexCallback: (key) {
             final index = _courseIndexes[key];
-            return index == null ? _deadlineIndexes[key] : prefix + index;
+            final row = index == null ? _deadlineIndexes[key] : prefix + index;
+            return row == null ? null : row + 1;
           },
-          itemBuilder: (context, index) {
+          itemBuilder: (context, row) {
+            if (row == 0) return const WemustActiveCheckInBanner();
+            final index = row - 1;
             final item = index < prefix
                 ? _deadlineItems[index]
                 : _courseItems[index - prefix];
@@ -1079,6 +1102,13 @@ class _SessionCard extends ConsumerWidget implements _FlatItem {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final badge = session.isExam
+        ? null
+        : ref.watch(
+            wemustAttendanceProvider.select(
+              (state) => attendanceBadgeFor(state.bySession[session.id]),
+            ),
+          );
     final dateDisplay = ref.watch(
       scheduleDisplaySettingsProvider.select(
         (value) =>
@@ -1141,6 +1171,14 @@ class _SessionCard extends ConsumerWidget implements _FlatItem {
                 overflow: TextOverflow.ellipsis,
               ),
               const SizedBox(height: 4),
+              if (badge != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: AttendancePill.badge(
+                    AppLocalizations.of(context)!,
+                    badge,
+                  ),
+                ),
               if (dateDisplay != null)
                 Text(
                   _upcomingDateLabel(context, session, dateDisplay, dateFormat),

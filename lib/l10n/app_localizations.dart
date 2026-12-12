@@ -1420,6 +1420,168 @@ abstract class AppLocalizations {
   /// **'Auto-update on Wi-Fi only'**
   String get wemustWifiOnly;
 
+  /// No description provided for @attendanceMonitoring.
+  ///
+  /// In en, this message translates to:
+  /// **'Class attendance monitoring'**
+  String get attendanceMonitoring;
+
+  /// No description provided for @attendanceMonitoringHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Orbit checks for roll calls only in the foreground and shows attendance in your timetable and class details. No automatic check-ins or Bluetooth access.'**
+  String get attendanceMonitoringHint;
+
+  /// No description provided for @attendanceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Class attendance'**
+  String get attendanceTitle;
+
+  /// No description provided for @attendanceRefresh.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh attendance'**
+  String get attendanceRefresh;
+
+  /// No description provided for @attendanceRefreshFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t refresh attendance. Try again.'**
+  String get attendanceRefreshFailed;
+
+  /// No description provided for @attendanceOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Check in with WeMust'**
+  String get attendanceOpen;
+
+  /// No description provided for @attendancePhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Check in using WeMUST on your phone.'**
+  String get attendancePhone;
+
+  /// No description provided for @attendanceActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Check-in open'**
+  String get attendanceActive;
+
+  /// No description provided for @attendanceNewActive.
+  ///
+  /// In en, this message translates to:
+  /// **'New check-in open'**
+  String get attendanceNewActive;
+
+  /// No description provided for @attendanceRemaining.
+  ///
+  /// In en, this message translates to:
+  /// **'{time} left'**
+  String attendanceRemaining(String time);
+
+  /// No description provided for @attendancePrevious.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 check-in} other{{count} check-ins}}'**
+  String attendancePrevious(int count);
+
+  /// No description provided for @attendanceActiveShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Check-in open'**
+  String get attendanceActiveShort;
+
+  /// No description provided for @attendanceSignedShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Checked in'**
+  String get attendanceSignedShort;
+
+  /// No description provided for @attendanceMissedShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Missed'**
+  String get attendanceMissedShort;
+
+  /// No description provided for @attendanceSigned.
+  ///
+  /// In en, this message translates to:
+  /// **'Checked in'**
+  String get attendanceSigned;
+
+  /// No description provided for @attendanceResigned.
+  ///
+  /// In en, this message translates to:
+  /// **'Late check-in'**
+  String get attendanceResigned;
+
+  /// No description provided for @attendanceTeacher.
+  ///
+  /// In en, this message translates to:
+  /// **'Marked present by teacher'**
+  String get attendanceTeacher;
+
+  /// No description provided for @attendanceZoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Checked in via Zoom'**
+  String get attendanceZoom;
+
+  /// No description provided for @attendanceCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} of {total} check-ins'**
+  String attendanceCount(int count, int total);
+
+  /// No description provided for @attendanceLatest.
+  ///
+  /// In en, this message translates to:
+  /// **'Last check-in at {time}'**
+  String attendanceLatest(String time);
+
+  /// No description provided for @attendanceMissed.
+  ///
+  /// In en, this message translates to:
+  /// **'Not checked in'**
+  String get attendanceMissed;
+
+  /// No description provided for @attendanceMissedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 roll call} other{{count} roll calls}}, no check-ins recorded'**
+  String attendanceMissedCount(int count);
+
+  /// No description provided for @attendanceNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No roll calls'**
+  String get attendanceNone;
+
+  /// No description provided for @attendanceRollCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Roll call {number}'**
+  String attendanceRollCall(int number);
+
+  /// No description provided for @attendanceUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Status unknown'**
+  String get attendanceUnknown;
+
+  /// No description provided for @attendanceZoomLogin.
+  ///
+  /// In en, this message translates to:
+  /// **'Joined Zoom at {time}'**
+  String attendanceZoomLogin(String time);
+
+  /// No description provided for @attendanceZoomLogout.
+  ///
+  /// In en, this message translates to:
+  /// **'Left Zoom at {time}'**
+  String attendanceZoomLogout(String time);
+
   /// No description provided for @moodleSyncTitle.
   ///
   /// In en, this message translates to:

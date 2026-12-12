@@ -1,0 +1,835 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/routing/app_tab.dart';
+import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/features/grid/grid_page.dart';
+import 'package:orbit/features/grid/grid_week_view.dart';
+import 'package:orbit/features/import/wemust_import_card.dart';
+import 'package:orbit/features/reminder/strong_badge.dart';
+import 'package:orbit/features/session/session_detail_sheet.dart';
+import 'package:orbit/features/session/wemust_active_checkin_banner.dart';
+import 'package:orbit/features/session/wemust_attendance_widgets.dart';
+import 'package:orbit/features/session/wemust_session_attendance_card.dart';
+import 'package:orbit/features/upcoming/upcoming_page.dart';
+import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/course_session.dart';
+import 'package:orbit/models/schedule_display_settings.dart';
+import 'package:orbit/models/wemust_attendance.dart';
+import 'package:orbit/models/wemust_sync.dart';
+import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/providers/wemust_attendance_providers.dart';
+import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/settings_service.dart';
+import 'package:orbit/services/wemust_credential_store.dart';
+import 'package:orbit/services/wemust_launcher.dart';
+import 'package:orbit/services/wemust_timetable_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const _hans = Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans');
+const _hant = Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant');
+final _day = DateTime(2026, 12, 7);
+DateTime _time(int hour, int minute, [int second = 0]) =>
+    DateTime(2026, 12, 7, hour, minute, second);
+
+final _course = CourseSession(
+  id: 'math',
+  courseName: 'Discrete Mathematics',
+  courseCode: 'MATH101',
+  classType: 'Lecture',
+  section: 'A',
+  date: _day,
+  weekday: _day.weekday,
+  startAt: _time(8, 30),
+  endAt: _time(10, 0),
+  room: 'R301',
+  teachers: const ['Lee'],
+  faculty: '',
+  semester: '2609',
+);
+
+final _signed = WemustSignHistoryEntry(
+  status: 'SIGNED',
+  signTime: _time(8, 42),
+);
+const _unsigned = WemustSignHistoryEntry(status: 'NOT');
+
+class _Store extends Fake implements WemustCredentialStore {
+  _Store(this.signedIn);
+  final bool signedIn;
+
+  @override
+  Future<({String username, String password})?> readCredentials() async =>
+      signedIn ? (username: 'fixture', password: 'unused') : null;
+
+  @override
+  Future<({String? studentName, String? studentNo})?>
+  readStudentIdentity() async => null;
+
+  @override
+  Future<String?> readCachedToken({
+    Duration ttl = const Duration(minutes: 25),
+  }) async => 'fixture';
+}
+
+class _Sync extends WemustSyncNotifier {
+  int moodleCalls = 0;
+  @override
+  Future<void> syncMoodleOnly({bool manual = true}) async => moodleCalls++;
+}
+
+class _Launcher extends WemustLauncher {
+  _Launcher(this.supported);
+  @override
+  final bool supported;
+}
+
+// Keep the real service, TTL, Riverpod notifier and platform channel in the
+// widget tests. Only the remote reads and the receiving app are simulated.
+class _Client extends Fake implements WemustTimetableClient {
+  DateTime now = _time(9, 12, 28);
+  DateTime end = _time(9, 20);
+  bool active = true;
+  bool failLesson = false;
+  bool failGlobal = false;
+  int globalReads = 0;
+  int lessonReads = 0;
+  int mappingReads = 0;
+  int historyReads = 0;
+  Completer<void>? gate;
+  WemustLessonAttendanceSummary summary = const WemustLessonAttendanceSummary(
+    lessonId: 7,
+  );
+
+  void history(List<WemustSignHistoryEntry> entries) {
+    summary = WemustLessonAttendanceSummary(lessonId: 7, entries: entries);
+  }
+
+  WemustSignRecord get record => active
+      ? WemustSignRecord(
+          lessonId: 7,
+          id: 'roll-call',
+          status: 'NOT',
+          currTimestamp: now
+              .add(const Duration(minutes: 3))
+              .millisecondsSinceEpoch,
+          signStartTimestamp: _time(9, 5).millisecondsSinceEpoch,
+          signEndTimestamp: end.millisecondsSinceEpoch,
+          room: 'R302',
+        )
+      : const WemustSignRecord();
+
+  @override
+  Future<WemustSignRecord> fetchActiveSignRecord(String token) async {
+    globalReads++;
+    if (failGlobal) throw StateError('offline');
+    return record;
+  }
+
+  @override
+  Future<List<WemustLesson>> fetchLessonsInRange(
+    String token, {
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    mappingReads++;
+    return [WemustLesson(id: 7, session: _course)];
+  }
+
+  @override
+  Future<WemustSignRecord> fetchLessonSignRecord(
+    String token,
+    int lessonId,
+  ) async {
+    lessonReads++;
+    await gate?.future;
+    if (failLesson) throw StateError('offline');
+    return record;
+  }
+
+  @override
+  Future<WemustLessonAttendanceSummary> fetchLessonAttendance(
+    String token,
+    int lessonId,
+  ) async {
+    historyReads++;
+    return summary;
+  }
+}
+
+final _banner = find.byKey(const Key('wemust-active-checkin'));
+final _open = find.byKey(const Key('wemust-banner-open'));
+final _detail = find.byType(WemustSessionAttendanceCard);
+final _refresh = find.byKey(const Key('wemust-session-refresh'));
+final _detailOpen = find.byKey(const Key('wemust-open-timetable'));
+final _toggle = find.byKey(const Key('wemust-attendance-toggle'));
+
+Finder _in(Finder root, String text) =>
+    find.descendant(of: root, matching: find.text(text));
+
+class _Fixture {
+  final client = _Client();
+  final sync = _Sync();
+  final calls = <MethodCall>[];
+  String launchResult = 'linkLaunched';
+  late ProviderContainer container;
+  WemustAttendanceState get state => container.read(wemustAttendanceProvider);
+  WemustAttendanceNotifier get monitor =>
+      container.read(wemustAttendanceProvider.notifier);
+
+  Future<void> show(
+    WidgetTester tester,
+    Widget home, {
+    List<CourseSession>? sessions,
+    Locale locale = _hans,
+    bool signedIn = true,
+    bool android = true,
+    bool dark = false,
+    bool reduceMotion = false,
+    Size size = const Size(1080, 800),
+    double scale = 1,
+  }) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.binding.setSurfaceSize(size);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(WemustLauncher.channel, (call) async {
+      calls.add(call);
+      return launchResult;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(WemustLauncher.channel, null);
+      return tester.binding.setSurfaceSize(null);
+    });
+    final courses = sessions ?? [_course];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          wemustSyncProvider.overrideWith(() => sync),
+          wemustTimetableClientProvider.overrideWithValue(client),
+          wemustCredentialStoreProvider.overrideWithValue(_Store(signedIn)),
+          wemustLauncherProvider.overrideWithValue(_Launcher(android)),
+          wemustClockProvider.overrideWithValue(() => client.now),
+          currentTimeClockProvider.overrideWithValue(() => client.now),
+          sessionsProvider.overrideWith((_) async => courses),
+          upcomingSessionsProvider.overrideWith((_) async => courses),
+          deadlinesProvider.overrideWith((_) async => []),
+          selectedWeekStartProvider.overrideWith((_) => _day),
+          selectedScheduleDateProvider.overrideWith((_) => _day),
+          strongCourseIdsProvider.overrideWith((_) async => {}),
+          appNavIndexProvider.overrideWith(
+            (_) => home is UpcomingPage
+                ? AppTab.upcoming.index
+                : AppTab.grid.index,
+          ),
+        ],
+        child: MaterialApp(
+          locale: locale,
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: (dark ? AppTheme.dark() : AppTheme.light()).copyWith(
+            platform: android ? TargetPlatform.android : TargetPlatform.windows,
+          ),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(scale),
+              disableAnimations: reduceMotion,
+            ),
+            child: child!,
+          ),
+          home: home,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    container = ProviderScope.containerOf(
+      tester.element(find.byType(MaterialApp)),
+      listen: false,
+    );
+  }
+
+  Future<void> tick(WidgetTester tester, Duration delta) async {
+    client.now = client.now.add(delta);
+    await tester.pump(delta);
+  }
+
+  void expectLaunch() {
+    expect(calls.single.method, 'open');
+    expect(calls.single.arguments, {'timetable': true, 'fallbackToApp': true});
+  }
+}
+
+Widget _sheet([CourseSession? session]) =>
+    Scaffold(body: SessionDetailSheet(session: session ?? _course));
+
+Future<void> _tap(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target);
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets(
+    'grid banner uses the server clock, opens only the official app and reports missing app',
+    (tester) async {
+      final f = _Fixture()..launchResult = 'notInstalled';
+      f.client.history([_signed]);
+      await f.show(tester, const GridPage());
+      expect(_banner, findsOneWidget);
+      expect(_in(_banner, _course.courseName), findsOneWidget);
+      expect(_in(_banner, 'R302'), findsOneWidget);
+      expect(_in(_banner, '09:05 – 09:20'), findsOneWidget);
+      expect(_in(_banner, '已签 1 次'), findsOneWidget);
+      expect(_in(_banner, '新签到进行中'), findsOneWidget);
+      expect(_in(_banner, '剩余 04:32'), findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.byKey(const Key('grid-date-toolbar'))).dy,
+        lessThan(tester.getTopLeft(_banner).dy),
+      );
+      expect(
+        tester.getBottomLeft(_banner).dy,
+        lessThan(
+          tester.getTopLeft(find.byKey(const Key('schedule-date-header'))).dy,
+        ),
+      );
+      await f.tick(tester, const Duration(seconds: 2));
+      expect(_in(_banner, '剩余 04:30'), findsOneWidget);
+      await _tap(tester, _open);
+      f.expectLaunch();
+      expect(find.text('尚未安装 WeMust。'), findsOneWidget);
+      expect(find.byType(SessionDetailSheet), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'banner opens the mapped sheet once and uses the live cache beyond the usual 30 minutes',
+    (tester) async {
+      final f = _Fixture();
+      f.client.history([_signed]);
+      await f.show(tester, const GridPage());
+      await _tap(tester, _in(_banner, _course.courseName));
+      expect(find.byType(SessionDetailSheet), findsOneWidget);
+      expect(_in(_detail, '新签到进行中'), findsOneWidget);
+      expect(_in(_detail, '已签 1 次'), findsOneWidget);
+      expect(_in(_detail, '剩余 04:32'), findsOneWidget);
+      expect(_in(_detail, '09:05 – 09:20'), findsOneWidget);
+      expect(f.client.historyReads, 1);
+      expect(f.client.lessonReads, 0);
+      expect(f.calls, isEmpty);
+      expect(_in(_detailOpen, '去 WeMust 签到'), findsOneWidget);
+      await _tap(tester, _detailOpen);
+      f.expectLaunch();
+    },
+  );
+
+  testWidgets(
+    'unmatched roll call stays actionable and cannot open an unrelated sheet',
+    (tester) async {
+      final f = _Fixture()..launchResult = 'failed';
+      await f.show(tester, const GridPage(), sessions: []);
+      expect(_in(_banner, '签到进行中'), findsOneWidget);
+      await _tap(tester, _in(_banner, 'R302'));
+      expect(find.byType(SessionDetailSheet), findsNothing);
+      await _tap(tester, _open);
+      f.expectLaunch();
+      expect(find.text('无法打开 WeMust，请手动打开。'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'refresh on the banner checks the mapping and handles offline errors',
+    (tester) async {
+      final f = _Fixture();
+      await f.show(tester, const GridPage());
+      final button = find.byKey(const Key('wemust-banner-refresh'));
+      await _tap(tester, button);
+      expect(f.client.globalReads, 2);
+      expect(f.client.mappingReads, 2);
+      f.client.failGlobal = true;
+      await _tap(tester, button);
+      expect(find.text('无法刷新考勤，请重试。'), findsOneWidget);
+      expect(_banner, findsOneWidget);
+    },
+  );
+
+  for (final grid in [true, false]) {
+    testWidgets(
+      '${grid ? 'Grid' : 'Upcoming'} renders only the relevant attendance badge and reacts to status changes',
+      (tester) async {
+        final f = _Fixture();
+        await f.show(tester, grid ? const GridPage() : const UpcomingPage());
+        final card = grid
+            ? find.byType(GridSessionChip)
+            : find.byKey(const Key('upcoming-session-math'));
+        final pill = find.descendant(
+          of: card,
+          matching: find.byType(AttendancePill),
+        );
+        expect(_in(card, '签到中'), findsOneWidget);
+        expect(
+          tester.widget<AttendancePill>(pill).kind,
+          WemustAttendanceKind.active,
+        );
+        if (grid) {
+          final material = tester.widget<Material>(
+            find.descendant(of: card, matching: find.byType(Material)).first,
+          );
+          expect(
+            (material.shape! as RoundedRectangleBorder).side.color,
+            attendanceOrange,
+          );
+        }
+        f.client.active = false;
+        Future<void> update(List<WemustSignHistoryEntry> entries) async {
+          f.client.history(entries);
+          await f.monitor.refreshSession(_course, force: true);
+          await tester.pumpAndSettle();
+        }
+
+        await update([_signed]);
+        expect(_banner, findsNothing);
+        expect(_in(card, '已签'), findsOneWidget);
+        await update([_signed, _unsigned]);
+        expect(_in(card, '1/2'), findsOneWidget);
+        expect(
+          tester.widget<AttendancePill>(pill).kind,
+          WemustAttendanceKind.completed,
+        );
+        await update([_unsigned]);
+        expect(_in(card, '未签'), findsOneWidget);
+        expect(
+          tester.widget<AttendancePill>(pill).kind,
+          WemustAttendanceKind.missed,
+        );
+        await update([]);
+        expect(pill, findsNothing);
+        expect(_in(card, '无考勤'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      '${grid ? 'Grid' : 'Upcoming'} only rebuilds the card whose visible badge changed',
+      (tester) async {
+        final f = _Fixture();
+        f.client.active = false;
+        final later = _course.copyWith(
+          id: 'later',
+          startAt: _time(11, 0),
+          endAt: _time(12, 30),
+        );
+        await f.show(
+          tester,
+          grid ? const GridPage() : const UpcomingPage(),
+          sessions: [_course, later],
+        );
+        final prefix = grid ? '' : 'upcoming-session-';
+        final target = ValueKey('${prefix}math');
+        final other = ValueKey('${prefix}later');
+        expect(find.byKey(other), findsOneWidget);
+        final builds = <Key?>[];
+        final previous = debugOnRebuildDirtyWidget;
+        debugOnRebuildDirtyWidget = (element, builtOnce) {
+          previous?.call(element, builtOnce);
+          final key = element.widget.key;
+          if (key == target || key == other) builds.add(key);
+        };
+        try {
+          f.client.history([_signed]);
+          await f.monitor.refreshSession(_course, force: true);
+          await tester.pumpAndSettle();
+          expect(builds, [target]);
+          builds.clear();
+          await f.monitor.refreshSession(_course, force: true);
+          await tester.pumpAndSettle();
+          expect(builds, isEmpty);
+        } finally {
+          debugOnRebuildDirtyWidget = previous;
+        }
+      },
+    );
+
+    testWidgets(
+      '${grid ? 'Grid' : 'Upcoming'} keeps per-second updates inside the countdown and disposes timers',
+      (tester) async {
+        final f = _Fixture();
+        await f.show(tester, grid ? const GridPage() : const UpcomingPage());
+        final builds = <Widget>[];
+        final previous = debugOnRebuildDirtyWidget;
+        debugOnRebuildDirtyWidget = (element, builtOnce) {
+          previous?.call(element, builtOnce);
+          final widget = element.widget;
+          if (widget is GridPage ||
+              widget is WeekGridView ||
+              widget is GridSessionChip ||
+              widget is UpcomingPage ||
+              widget.key == const Key('upcoming-session-math') ||
+              widget is WemustActiveCheckInBanner ||
+              widget is WemustAttendanceCountdown) {
+            builds.add(widget);
+          }
+        };
+        try {
+          for (final seconds in [31, 30, 29]) {
+            await f.tick(tester, const Duration(seconds: 1));
+            expect(_in(_banner, '剩余 04:$seconds'), findsOneWidget);
+          }
+          expect(builds, hasLength(3));
+          expect(builds, everyElement(isA<WemustAttendanceCountdown>()));
+        } finally {
+          debugOnRebuildDirtyWidget = previous;
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        // The test binding also checks the fake clock for pending timers.
+        expect(tester.binding.transientCallbackCount, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('compact grid uses an accessible dot at 320dp with large type', (
+    tester,
+  ) async {
+    final f = _Fixture();
+    await f.show(
+      tester,
+      const GridPage(),
+      size: const Size(320, 700),
+      locale: _hant,
+      scale: 1.6,
+      reduceMotion: true,
+      dark: true,
+    );
+    final grid = find.byType(GridSessionChip);
+    expect(tester.widget<GridSessionChip>(grid).compact, isTrue);
+    final dot = find.descendant(of: grid, matching: find.byIcon(Icons.circle));
+    expect(tester.widget<Icon>(dot).semanticLabel, '簽到中');
+    expect(_in(grid, '簽到中'), findsNothing);
+    expect(_in(_banner, '剩餘 04:32'), findsOneWidget);
+    expect(_in(_open, '去 WeMust 簽到'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'a completed meeting is recognized on first load without opening details',
+    (tester) async {
+      final f = _Fixture();
+      f.client
+        ..active = false
+        ..history([_signed, _unsigned]);
+      final exam = _course.copyWith(
+        id: 'exam',
+        kind: SessionKind.exam,
+        startAt: _time(8, 0),
+        endAt: _time(8, 29),
+      );
+      await f.show(tester, const GridPage(), sessions: [exam, _course]);
+      expect(_banner, findsNothing);
+      expect(_in(find.byKey(const ValueKey('math')), '1/2'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('exam')),
+          matching: find.byType(AttendancePill),
+        ),
+        findsNothing,
+      );
+      expect(f.state.bySession.keys, ['math']);
+      expect(f.client.lessonReads, 1);
+    },
+  );
+
+  testWidgets(
+    'Windows banner and detail show the phone hint, timing and history without a launch button',
+    (tester) async {
+      final f = _Fixture();
+      f.client.history([_signed]);
+      await f.show(
+        tester,
+        const UpcomingPage(),
+        android: false,
+        locale: const Locale('en'),
+      );
+      const hint = 'Check in using WeMUST on your phone.';
+      expect(_in(_banner, hint), findsOneWidget);
+      expect(_in(_banner, '04:32 left'), findsOneWidget);
+      expect(_in(_banner, 'New check-in open'), findsOneWidget);
+      expect(_in(_banner, '1 check-in'), findsOneWidget);
+      expect(_open, findsNothing);
+      await _tap(tester, _in(_banner, _course.courseName));
+      expect(_in(find.byType(SessionDetailSheet), hint), findsOneWidget);
+      expect(_in(_detail, 'Roll call 1'), findsOneWidget);
+      expect(_in(_detail, 'Checked in'), findsOneWidget);
+      expect(_in(_detail, '04:32 left'), findsOneWidget);
+      expect(_detailOpen, findsNothing);
+      expect(f.calls, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'detail auto-loads all calls and shows make-up, notes, teacher and Zoom times',
+    (tester) async {
+      final f = _Fixture();
+      f.client.active = false;
+      f.client.summary = WemustLessonAttendanceSummary(
+        lessonId: 7,
+        entries: [
+          _signed,
+          _unsigned,
+          WemustSignHistoryEntry(
+            status: 'RESIGN',
+            resignTime: _time(9, 3),
+            remark: '补签说明',
+          ),
+        ],
+        teacherResign: true,
+        zoomLoginTime: _time(8, 32),
+        zoomLogoutTime: _time(9, 7),
+      );
+      await f.show(
+        tester,
+        _sheet(),
+        android: false,
+        size: const Size(320, 700),
+        scale: 1.6,
+      );
+      expect(f.client.lessonReads, 1);
+      expect(f.client.historyReads, 1);
+      for (final label in [
+        '课堂考勤',
+        '已签 2/3 次',
+        '最近签到 09:03',
+        '第 1 次点名',
+        '已签到',
+        '08:42',
+        '第 2 次点名',
+        '未签到',
+        '第 3 次点名',
+        '已补签',
+        '09:03',
+        '补签说明',
+        '教师已补签',
+        'Zoom 登录 08:32',
+        'Zoom 登出 09:07',
+      ]) {
+        expect(_in(_detail, label), findsOneWidget, reason: label);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'manual refresh bypasses TTL, disables while loading and updates all detail statuses',
+    (tester) async {
+      final f = _Fixture();
+      f.client.active = false;
+      await f.show(tester, _sheet());
+      Finder header(String label) => find.descendant(
+        of: _detail,
+        matching: find.widgetWithText(AttendancePill, label),
+      );
+      expect(header('无考勤'), findsOneWidget);
+      expect(_detailOpen, findsNothing);
+      f.client.history([_unsigned, _unsigned]);
+      final gate = f.client.gate = Completer<void>();
+      await tester.tap(_refresh);
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: _refresh,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.descendant(of: _refresh, matching: find.byType(IconButton)),
+            )
+            .onPressed,
+        isNull,
+      );
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(header('未签到'), findsOneWidget);
+      expect(_in(_detail, '已点名 2 次，暂无签到记录'), findsOneWidget);
+      f.client.history([_signed]);
+      await _tap(tester, _refresh);
+      expect(header('已签到'), findsOneWidget);
+      f.client.history([
+        WemustSignHistoryEntry(status: 'RESIGN', resignTime: _time(9, 1)),
+      ]);
+      await _tap(tester, _refresh);
+      expect(header('已补签'), findsOneWidget);
+      f.client.summary = const WemustLessonAttendanceSummary(
+        lessonId: 7,
+        teacherResign: true,
+      );
+      await _tap(tester, _refresh);
+      expect(header('教师已补签'), findsOneWidget);
+      f.client.summary = WemustLessonAttendanceSummary(
+        lessonId: 7,
+        zoomLoginTime: _time(9, 2),
+      );
+      await _tap(tester, _refresh);
+      expect(header('Zoom 已签'), findsOneWidget);
+      expect(_in(_detail, 'Zoom 登录 09:02'), findsOneWidget);
+      expect(f.client.lessonReads, 6);
+      f.client.active = true;
+      await _tap(tester, _refresh);
+      expect(header('新签到进行中'), findsOneWidget);
+      expect(_detailOpen, findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a failed read is not no attendance and retry clears only the affected error',
+    (tester) async {
+      final f = _Fixture();
+      f.client
+        ..active = false
+        ..failLesson = true;
+      await f.show(tester, _sheet());
+      expect(_in(_detail, '无法刷新考勤，请重试。'), findsOneWidget);
+      expect(_in(_detail, '无考勤'), findsNothing);
+      f.client
+        ..failLesson = false
+        ..history([_signed]);
+      await _tap(tester, _refresh);
+      expect(_in(_detail, '无法刷新考勤，请重试。'), findsNothing);
+      expect(_in(_detail, '最近签到 08:42'), findsOneWidget);
+      f.client.failLesson = true;
+      await _tap(tester, _refresh);
+      expect(_in(_detail, '无法刷新考勤，请重试。'), findsOneWidget);
+      expect(_in(_detail, '最近签到 08:42'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the account switch stops polling, clears visible data and persists across reads',
+    (tester) async {
+      final f = _Fixture();
+      await f.show(
+        tester,
+        const Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [WemustActiveCheckInBanner(), WemustImportCard()],
+            ),
+          ),
+        ),
+        size: const Size(550, 900),
+      );
+      expect(_banner, findsOneWidget);
+      expect(f.state.isMonitoring, isTrue);
+      expect(_in(_toggle, '课堂考勤监测'), findsOneWidget);
+      await _tap(tester, _toggle);
+      expect(tester.widget<SwitchListTile>(_toggle).value, isFalse);
+      expect(
+        (await SettingsService().loadWemustSyncSettings())
+            .attendanceMonitoringEnabled,
+        isFalse,
+      );
+      expect(_banner, findsNothing);
+      expect(f.state.isMonitoring, isFalse);
+      expect(f.state.bySession, isEmpty);
+      final before = f.client.globalReads;
+      await f.tick(tester, const Duration(minutes: 6));
+      expect(f.client.globalReads, before);
+      f.client.end = _time(9, 30);
+      await _tap(tester, _toggle);
+      expect(f.state.isMonitoring, isTrue);
+      expect(f.client.globalReads, before + 1);
+      expect(_banner, findsOneWidget);
+    },
+  );
+
+  for (final mode in ['signed out', 'disabled', 'exam']) {
+    testWidgets('$mode hides the detail card and never reads lesson history', (
+      tester,
+    ) async {
+      final f = _Fixture();
+      if (mode == 'disabled') {
+        await SettingsService().saveWemustSyncSettings(
+          const WemustSyncSettings(attendanceMonitoringEnabled: false),
+        );
+      }
+      final session = mode == 'exam'
+          ? _course.copyWith(kind: SessionKind.exam)
+          : _course;
+      await f.show(tester, _sheet(session), signedIn: mode != 'signed out');
+      expect(_detail, findsNothing);
+      expect(_detailOpen, findsNothing);
+      expect(f.client.lessonReads, 0);
+      expect(f.client.historyReads, 0);
+    });
+  }
+
+  for (final action in [
+    UpcomingPullRefreshAction.refreshOnly,
+    UpcomingPullRefreshAction.refreshAndSync,
+  ]) {
+    testWidgets('Upcoming $action includes a lightweight attendance refresh', (
+      tester,
+    ) async {
+      await SettingsService().saveScheduleDisplaySettings(
+        ScheduleDisplaySettings(upcomingPullRefreshAction: action),
+      );
+      final f = _Fixture();
+      f.client.active = false;
+      await f.show(tester, const UpcomingPage(), size: const Size(390, 750));
+      expect(_banner, findsNothing);
+      f.client.active = true;
+      await tester.drag(find.byType(RefreshIndicator), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(f.client.globalReads, 2);
+      expect(f.client.mappingReads, 1);
+      expect(_banner, findsOneWidget);
+      expect(
+        f.sync.moodleCalls,
+        action == UpcomingPullRefreshAction.refreshAndSync ? 1 : 0,
+      );
+    });
+  }
+
+  testWidgets('an early close cannot leave a stale action when history fails', (
+    tester,
+  ) async {
+    final f = _Fixture();
+    f.client.history([_signed]);
+    await f.show(tester, const GridPage());
+    await _tap(tester, _in(_banner, _course.courseName));
+    expect(_detailOpen, findsOneWidget);
+    f.client
+      ..active = false
+      ..failLesson = true;
+    await f.monitor.refreshGlobal();
+    await tester.pumpAndSettle();
+    expect(_banner, findsNothing);
+    expect(_detailOpen, findsNothing);
+    expect(_in(_detail, '最近签到 08:42'), findsOneWidget);
+    expect(_in(_detail, '无法刷新考勤，请重试。'), findsOneWidget);
+  });
+
+  testWidgets(
+    'the calibrated deadline removes the call and keeps prior history even offline',
+    (tester) async {
+      final f = _Fixture();
+      f.client
+        ..end = _time(9, 15, 30)
+        ..history([_signed]);
+      await f.show(tester, const GridPage(), reduceMotion: true);
+      expect(_in(_banner, '剩余 00:02'), findsOneWidget);
+      f.client.failLesson = true;
+      await f.tick(tester, const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(_banner, findsNothing);
+      expect(_in(find.byType(GridSessionChip), '已签'), findsOneWidget);
+      expect(f.client.globalReads, 1);
+      expect(f.client.lessonReads, 1);
+    },
+  );
+}

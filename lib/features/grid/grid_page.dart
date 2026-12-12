@@ -15,6 +15,7 @@ import 'package:orbit/core/widgets/skeleton_box.dart';
 import 'package:orbit/features/grid/grid_batch_delete_dialog.dart';
 import 'package:orbit/features/search/session_search_page.dart';
 import 'package:orbit/features/session/session_add_action.dart';
+import 'package:orbit/features/session/wemust_active_checkin_banner.dart';
 import 'package:orbit/features/grid/grid_week_view.dart';
 import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -134,8 +135,10 @@ class GridPage extends ConsumerWidget {
                     sessionIndex: index,
                   );
                 },
-                loading: () =>
-                    const _GridFallbackEntrance(child: _GridSkeleton()),
+                loading: () => const _GridFallbackEntrance(
+                  loading: true,
+                  child: _GridSkeleton(),
+                ),
                 error: (error, _) => _GridFallbackEntrance(
                   child: ErrorState(
                     message: l10n.gridLoadFailed(l10n.errorDetail(error)),
@@ -338,12 +341,21 @@ class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
 /// Keep outgoing placeholders on their own clock while asynchronous table
 /// modules join the same wave, without toggling an ancestor's opacity.
 class _GridFallbackEntrance extends StatelessWidget {
-  const _GridFallbackEntrance({required this.child});
+  const _GridFallbackEntrance({required this.child, this.loading = false});
   final Widget child;
+  final bool loading;
   @override
   Widget build(BuildContext context) => PageModule(
     enabled: LaunchMotionScope.maybeOf(context)?.startup == false,
-    child: child,
+    child: loading
+        ? child
+        : CustomScrollView(
+            primary: false,
+            slivers: [
+              const SliverToBoxAdapter(child: WemustActiveCheckInBanner()),
+              SliverFillRemaining(hasScrollBody: false, child: child),
+            ],
+          ),
   );
 }
 
@@ -356,6 +368,7 @@ class _EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return EmptyState(
+      scrollable: false,
       icon: Icons.calendar_today_outlined,
       title: l10n.gridEmptyTitle,
       subtitle: l10n.gridImportHint,

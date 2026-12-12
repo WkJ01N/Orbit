@@ -474,6 +474,17 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
         ),
         const Divider(height: 1),
         _autoSettings(context, settings, enabled: enabled),
+        const Divider(height: 1),
+        SwitchListTile(
+          key: const Key('wemust-attendance-toggle'),
+          title: Text(l.attendanceMonitoring),
+          subtitle: Text(l.attendanceMonitoringHint),
+          value: settings.attendanceMonitoringEnabled,
+          onChanged: enabled
+              ? (value) =>
+                    _save((s) => s.copyWith(attendanceMonitoringEnabled: value))
+              : null,
+        ),
       ],
     );
   }

@@ -26,38 +26,42 @@ object OrbitWemustLauncher {
                 return@setMethodCallHandler
             }
             if (call.method != "open") { result.notImplemented(); return@setMethodCallHandler }
+            result.success(open(
+                activity,
+                timetable = call.argument<Boolean>("timetable") != false,
+                fallbackToApp = call.argument<Boolean>("fallbackToApp") == true,
+            ))
+        }
+    }
+
+    internal fun open(activity: Activity, timetable: Boolean = true, fallbackToApp: Boolean = false): String {
+        val packages = activity.packageManager
+        try {
+            @Suppress("DEPRECATION")
+            packages.getPackageInfo(targetPackage, 0)
+        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+            return "notInstalled"
+        }
+        if (timetable) {
+            val link = Intent(Intent.ACTION_VIEW, Uri.parse(timetableUri))
+                .setPackage(targetPackage)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
             try {
-                @Suppress("DEPRECATION")
-                activity.packageManager.getPackageInfo(targetPackage, 0)
-            } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
-                result.success("notInstalled")
-                return@setMethodCallHandler
+                activity.startActivity(link)
+                return "linkLaunched"
+            } catch (_: ActivityNotFoundException) {
+                // Older WeMust releases may not expose the service deep link.
+            } catch (_: SecurityException) {
+                // Only use the public launcher if the link is protected.
             }
-            if (call.argument<Boolean>("timetable") != false) {
-                val link = Intent(Intent.ACTION_VIEW, Uri.parse(timetableUri))
-                    .setPackage(targetPackage)
-                    .addCategory(Intent.CATEGORY_BROWSABLE)
-                try {
-                    activity.startActivity(link)
-                    result.success("linkLaunched")
-                    return@setMethodCallHandler
-                } catch (_: ActivityNotFoundException) {
-                    // Older WeMust releases may not expose the service deep link.
-                } catch (_: SecurityException) {
-                    // Protected activities cannot be reached by requesting a permission.
-                }
-            }
-            try {
-                val launcher = activity.packageManager.getLaunchIntentForPackage(targetPackage)
-                when {
-                    launcher == null -> result.success("failed")
-                    call.argument<Boolean>("timetable") != false -> result.success("timetableUnavailable")
-                    else -> {
-                        activity.startActivity(launcher)
-                        result.success("appLaunched")
-                    }
-                }
-            } catch (_: Exception) { result.success("failed") }
+        }
+        return try {
+            val launcher = packages.getLaunchIntentForPackage(targetPackage) ?: return "failed"
+            if (timetable && !fallbackToApp) return "timetableUnavailable"
+            activity.startActivity(launcher)
+            "appLaunched"
+        } catch (_: Exception) {
+            "failed"
         }
     }
 }

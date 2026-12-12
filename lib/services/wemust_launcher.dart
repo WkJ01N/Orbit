@@ -32,11 +32,15 @@ class WemustLauncher {
     }
   }
 
-  Future<WemustLaunchResult> open({bool timetable = true}) async {
+  Future<WemustLaunchResult> open({
+    bool timetable = true,
+    bool fallbackToApp = false,
+  }) async {
     if (!supported) return WemustLaunchResult.unsupported;
     try {
       final result = await channel.invokeMethod<String>('open', {
         'timetable': timetable,
+        if (fallbackToApp) 'fallbackToApp': true,
       });
       return WemustLaunchResult.values.firstWhere(
         (value) => value.name == result,

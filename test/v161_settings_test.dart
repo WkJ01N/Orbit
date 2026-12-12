@@ -59,7 +59,10 @@ class _Wemust extends WemustLauncher {
   @override
   Future<String?> installedVersion() async => '1.13.1';
   @override
-  Future<WemustLaunchResult> open({bool timetable = true}) {
+  Future<WemustLaunchResult> open({
+    bool timetable = true,
+    bool fallbackToApp = false,
+  }) {
     calls++;
     return completer.future;
   }

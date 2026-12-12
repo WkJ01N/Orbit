@@ -59,7 +59,15 @@ class GridSessionChip extends ConsumerWidget {
         ),
       ),
     );
-    final framed = selected || (isOngoing && !selectionActive);
+    final badge = session.isExam
+        ? null
+        : ref.watch(
+            wemustAttendanceProvider.select(
+              (state) => attendanceBadgeFor(state.bySession[session.id]),
+            ),
+          );
+    final checkingIn = badge?.kind == WemustAttendanceKind.active;
+    final framed = selected || ((isOngoing || checkingIn) && !selectionActive);
     final surface = courseCardSurface(
       accent: accent,
       colorScheme: colorScheme,
@@ -71,6 +79,24 @@ class GridSessionChip extends ConsumerWidget {
         ? colorScheme.onSurfaceVariant
         : colorScheme.onSurface;
     final radius = compact ? _compactSessionChipRadius : _sessionChipRadius;
+    Widget labels(double width, double height) => compact
+        ? _CompactSessionChipContent(
+            session: session,
+            hasBadge: badge != null,
+            time: time,
+            teachers: teachers,
+            foreground: foreground,
+            availableHeight: height,
+            availableWidth: width,
+          )
+        : _SessionChipContent(
+            session: session,
+            time: time,
+            teachers: teachers,
+            foreground: foreground,
+            availableHeight: height,
+            availableWidth: width,
+          );
     final content = InkWell(
       onTap: onTap,
       borderRadius: radius,
@@ -87,23 +113,50 @@ class GridSessionChip extends ConsumerWidget {
           ),
           Expanded(
             child: LayoutBuilder(
-              builder: (context, constraints) => compact
-                  ? _CompactSessionChipContent(
-                      session: session,
-                      time: time,
-                      teachers: teachers,
-                      foreground: foreground,
-                      availableHeight: constraints.maxHeight,
-                      availableWidth: constraints.maxWidth,
-                    )
-                  : _SessionChipContent(
-                      session: session,
-                      time: time,
-                      teachers: teachers,
-                      foreground: foreground,
-                      availableHeight: constraints.maxHeight,
-                      availableWidth: constraints.maxWidth,
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                final height = constraints.maxHeight;
+                if (badge == null) return labels(width, height);
+                // Reserve space before measuring the text. On a short card the
+                // icon sits beside the name, leaving its full line height.
+                final short =
+                    height < 22 + MediaQuery.textScalerOf(context).scale(18);
+                final iconOnly =
+                    short || (compact && badge.fraction == null) || width < 29;
+                final extent = iconOnly ? 15.0 : 19.0;
+                final pill = FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: AttendancePill.badge(
+                    l10n,
+                    badge,
+                    iconOnly: iconOnly,
+                    compact: true,
+                  ),
+                );
+                if (short) {
+                  final reserved = math.min(width, extent);
+                  return Row(
+                    children: [
+                      Expanded(child: labels(width - reserved, height)),
+                      SizedBox(width: reserved, child: pill),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: labels(width, height - extent)),
+                    SizedBox(
+                      height: extent,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(compact ? 3 : 6, 0, 3, 3),
+                        child: pill,
+                      ),
                     ),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -119,7 +172,11 @@ class GridSessionChip extends ConsumerWidget {
         shape: RoundedRectangleBorder(
           borderRadius: radius,
           side: BorderSide(
-            color: framed ? colorScheme.primary : colorScheme.outlineVariant,
+            color: checkingIn && !selectionActive && !selected
+                ? attendanceOrange
+                : framed
+                ? colorScheme.primary
+                : colorScheme.outlineVariant,
             width: framed ? 2 : 1,
           ),
         ),
@@ -174,6 +231,7 @@ TextStyle _compactCourseNameStyle(Color? color, bool narrow) => TextStyle(
 class _CompactSessionChipContent extends StatelessWidget {
   const _CompactSessionChipContent({
     required this.session,
+    required this.hasBadge,
     required this.time,
     required this.teachers,
     required this.foreground,
@@ -182,6 +240,7 @@ class _CompactSessionChipContent extends StatelessWidget {
   });
 
   final CourseSession session;
+  final bool hasBadge;
   final String time;
   final String teachers;
   final Color foreground;
@@ -215,6 +274,11 @@ class _CompactSessionChipContent extends StatelessWidget {
     var remaining = textHeight - nameHeight;
     final showRoom = hasRoom && remaining >= roomHeight;
     if (showRoom) remaining -= roomHeight;
+    // The badge already took a row. Preserve the room and up to three
+    // lines of the course name before fitting optional time and teacher.
+    if (hasBadge) {
+      remaining -= measure(session.displayName, nameStyle, 3) - nameHeight;
+    }
     final timeHeight = narrow ? 0.0 : measure(time, detailStyle, 2);
     final showTime = !narrow && remaining >= timeHeight;
     if (showTime) remaining -= timeHeight;

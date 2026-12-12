@@ -30,13 +30,17 @@ import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/features/session/session_action_menu.dart';
 import 'package:orbit/features/session/session_countdown.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
+import 'package:orbit/features/session/wemust_active_checkin_banner.dart';
+import 'package:orbit/features/session/wemust_attendance_widgets.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/grid_density.dart';
 import 'package:orbit/models/grid_models.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/models/schedule_layout.dart';
+import 'package:orbit/models/wemust_attendance.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/services/course_color_utils.dart';
 import 'package:orbit/services/schedule_layout_engine.dart';
 import 'package:orbit/core/motion/launch_motion.dart';
@@ -555,6 +559,14 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
                 onNext: () => step(1),
                 onToday: () => selectAnchor(ref.read(currentTimeProvider)),
                 onSelectWeek: selectAnchor,
+              ),
+            ),
+            WemustActiveCheckInBanner(
+              // Leave the date header and a strip of the timeline visible
+              // even when the banner needs to scroll at large text scales.
+              maxHeight: math.max(
+                0,
+                constraints.maxHeight - _ScheduleToolbar._height - 92,
               ),
             ),
             Expanded(

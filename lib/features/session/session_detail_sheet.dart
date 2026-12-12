@@ -12,13 +12,16 @@ import 'package:orbit/features/session/session_action_menu.dart';
 import 'package:orbit/features/session/session_edit_sheet.dart';
 import 'package:orbit/features/session/session_note_sheet.dart';
 import 'package:orbit/features/session/wemust_check_in_action.dart';
+import 'package:orbit/features/session/wemust_session_attendance_card.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_icon_catalog.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/orbit_feature_text.dart';
 import 'package:orbit/models/v162_text.dart';
+import 'package:orbit/models/wemust_attendance.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/course_color_providers.dart';
+import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/services/course_color_utils.dart';
 
 class SessionDetailSheet extends ConsumerWidget {
@@ -160,14 +163,49 @@ class SessionDetailSheet extends ConsumerWidget {
             ],
             const SizedBox(height: 14),
             if (!session.isExam)
-              WemustCheckInAction(
-                startAt: session.startAt,
+              _SessionCheckIn(
+                session: session,
                 openOnShow: fromCheckInReminder,
               ),
             _SessionActionButtons(session: session),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SessionCheckIn extends ConsumerWidget {
+  const _SessionCheckIn({required this.session, required this.openOnShow});
+
+  final CourseSession session;
+  final bool openOnShow;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Monitoring is enabled only for a signed-in account in the foreground.
+    final (monitoring, active) = ref.watch(
+      wemustAttendanceProvider.select(
+        (s) => (
+          s.isMonitoring,
+          s.bySession[session.id]?.kind == WemustAttendanceKind.active,
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (monitoring)
+          WemustSessionAttendanceCard(
+            key: ValueKey(session.id),
+            session: session,
+          ),
+        WemustCheckInAction(
+          startAt: session.startAt,
+          openOnShow: openOnShow,
+          active: monitoring && active,
+        ),
+      ],
     );
   }
 }
