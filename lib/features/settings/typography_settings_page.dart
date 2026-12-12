@@ -171,6 +171,7 @@ class _TypographySettingsPageState
   Widget build(BuildContext context) {
     final text = TypographyText(context);
     final value = ref.watch(typographySettingsProvider);
+    const defaults = TypographySettings();
     return Scaffold(
       appBar: AppBar(title: PageModule(child: Text(text.title))),
       body: OrbitPageBody(
@@ -204,6 +205,28 @@ class _TypographySettingsPageState
                     context,
                     MaterialPageRoute<void>(
                       builder: (_) => FontPickerPage(launch: launch),
+                    ),
+                  ),
+                ),
+              ),
+            if (value.appFontId != defaults.appFontId ||
+                value.launchFontId != defaults.launchFontId)
+              PageModule(
+                child: TextButton.icon(
+                  key: const Key('restore-default-fonts'),
+                  onPressed: _busy
+                      ? null
+                      : () => _run(
+                          ref
+                              .read(typographySettingsProvider.notifier)
+                              .restoreDefaults,
+                        ),
+                  icon: const Icon(Icons.restore),
+                  label: Text(
+                    text.t(
+                      'Restore both default fonts',
+                      '恢复界面与开屏默认字体',
+                      '還原介面與啟動畫面預設字型',
                     ),
                   ),
                 ),
@@ -443,6 +466,7 @@ class FontPickerPage extends ConsumerStatefulWidget {
 
 class _FontPickerPageState extends ConsumerState<FontPickerPage> {
   late String _selected;
+  TypographySettings? _preview;
   bool _busy = false;
   @override
   void initState() {
@@ -495,8 +519,9 @@ class _FontPickerPageState extends ConsumerState<FontPickerPage> {
           : widget.launch
           ? value.copyWith(launchFontId: id)
           : value.copyWith(appFontId: id);
+      final notifier = ref.read(typographySettingsProvider.notifier);
       if (apply) {
-        await ref.read(typographySettingsProvider.notifier).update(next);
+        await notifier.update(next, selectedId: id);
         if (!widget.fallback &&
             mounted &&
             ref.read(typographySettingsProvider).imports.containsKey(id)) {
@@ -511,10 +536,13 @@ class _FontPickerPageState extends ConsumerState<FontPickerPage> {
         }
         if (mounted) Navigator.pop(context);
       } else {
-        await ref
-            .read(fontServiceProvider)
-            .prepare(next(ref.read(typographySettingsProvider)));
-        if (mounted) setState(() => _selected = id);
+        final preview = await notifier.preview(next, selectedId: id);
+        if (mounted) {
+          setState(() {
+            _selected = id;
+            _preview = preview;
+          });
+        }
       }
     } catch (_) {
       if (mounted) {
@@ -537,21 +565,21 @@ class _FontPickerPageState extends ConsumerState<FontPickerPage> {
     final available =
         !const ['rounded', 'huninn', 'maiyuan'].contains(_selected) ||
         components.ready(_selected);
-    final family = !available
+    final preview = _preview ?? value;
+    final sampleId =
+        !available || preview.unavailableFontIds.contains(_selected)
+        ? (widget.launch ? 'nunito' : 'system')
+        : _selected;
+    final family = sampleId == 'system'
         ? FontCatalog.systemFamily(
             defaultTargetPlatform,
             Localizations.localeOf(context),
           )
-        : _selected == 'system'
-        ? FontCatalog.systemFamily(
-            defaultTargetPlatform,
-            Localizations.localeOf(context),
-          )
-        : FontCatalog.family(_selected);
+        : FontCatalog.family(sampleId);
     final sample = TextStyle(
       inherit: false,
       fontFamily: family,
-      fontFamilyFallback: value.fallbackFamilies(_selected),
+      fontFamilyFallback: preview.fallbackFamilies(sampleId),
       fontSize: 17,
       color: Theme.of(context).colorScheme.onSurface,
       height: 1.5,

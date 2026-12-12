@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/features/settings/settings_appearance_section.dart';
+import 'package:orbit/l10n/app_localizations.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 double _contrast(Color first, Color second) {
   final a = first.computeLuminance() + .05;
@@ -9,6 +13,64 @@ double _contrast(Color first, Color second) {
 }
 
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'selected swatches maximize contrast in ${brightness.name} mode',
+      (tester) async {
+        for (final color in [
+          ...kThemePresetColors,
+          Colors.black,
+          Colors.white,
+          const Color(0xFF757575),
+          const Color(0xFF777575), // Black wins just below 0.18 luminance.
+          const Color(0x40000000),
+        ]) {
+          SharedPreferences.setMockInitialValues({
+            'theme_color': color.toARGB32(),
+          });
+          final theme = brightness == Brightness.light
+              ? AppTheme.light(seed: color)
+              : AppTheme.dark(seed: color);
+          await tester.pumpWidget(
+            ProviderScope(
+              key: ValueKey(color),
+              child: MaterialApp(
+                theme: theme,
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                home: const Scaffold(
+                  body: SingleChildScrollView(
+                    child: SettingsAppearanceSection(),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final mark = find.byIcon(
+            kThemePresetColors.contains(color) ? Icons.check : Icons.colorize,
+          );
+          final ink =
+              tester.widget<Icon>(mark).color ??
+              IconTheme.of(tester.element(mark)).color!;
+          final fill = Color.alphaBlend(color, theme.cardTheme.color!);
+          final black = _contrast(Colors.black, fill);
+          final white = _contrast(Colors.white, fill);
+          expect(
+            ink,
+            black >= white ? Colors.black : Colors.white,
+            reason: '$color',
+          );
+          expect(
+            _contrast(Color.alphaBlend(ink, fill), fill),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+      },
+    );
+  }
+
   test('light filled controls stay soft and readable across palettes', () {
     const selected = {WidgetState.selected};
     for (final seed in [...kThemePresetColors, Colors.black, Colors.white]) {

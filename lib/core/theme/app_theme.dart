@@ -45,6 +45,23 @@ const kThemePresetColors = <Color>[
 ];
 
 class AppTheme {
+  static double _contrast(Color foreground, Color background) {
+    final ink = Color.alphaBlend(foreground, background);
+    final fg = ink.computeLuminance() + .05;
+    final bg = background.computeLuminance() + .05;
+    return fg > bg ? fg / bg : bg / fg;
+  }
+
+  /// The settings card shows through translucent custom swatches.
+  static Color swatchForeground(ThemeData theme, Color swatch) {
+    final surface =
+        theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow;
+    final fill = Color.alphaBlend(swatch, surface);
+    return _contrast(Colors.black, fill) >= _contrast(Colors.white, fill)
+        ? Colors.black
+        : Colors.white;
+  }
+
   static ButtonStyle tonalButtonStyle(
     BuildContext context, {
     EdgeInsetsGeometry? padding,
@@ -140,10 +157,9 @@ class AppTheme {
     );
     Color containerForeground(Color background, double minimumContrast) {
       final foreground = colorScheme.onPrimaryContainer;
-      final fg = foreground.computeLuminance() + .05;
-      final bg = background.computeLuminance() + .05;
-      final contrast = fg > bg ? fg / bg : bg / fg;
-      return contrast >= minimumContrast ? foreground : colorScheme.onSurface;
+      return _contrast(foreground, background) >= minimumContrast
+          ? foreground
+          : colorScheme.onSurface;
     }
 
     final lightActionLabel = containerForeground(lightActionFill, 4.5);

@@ -24,22 +24,50 @@ class TypographyNotifier extends Notifier<TypographySettings> {
     return const TypographySettings();
   }
 
-  Future<void> update(TypographySettings Function(TypographySettings) change) {
+  Future<TypographySettings> preview(
+    TypographySettings Function(TypographySettings) change, {
+    String? selectedId,
+  }) {
+    final current = state;
+    final next = change(current);
+    return ref
+        .read(fontServiceProvider)
+        .prepare(
+          next,
+          strictFontIds: {
+            // Re-selecting a missing face must validate it even if its ID is unchanged.
+            ?selectedId,
+            if (current.appFontId != next.appFontId) next.appFontId,
+            if (current.launchFontId != next.launchFontId) next.launchFontId,
+            for (final id in next.fallbackFontIds)
+              if (!current.fallbackFontIds.contains(id)) id,
+          },
+        );
+  }
+
+  Future<void> update(
+    TypographySettings Function(TypographySettings) change, {
+    String? selectedId,
+  }) {
     _generation++;
     final service = ref.read(fontServiceProvider);
     final work = _tail.catchError((Object _) {}).then((_) async {
-      final next = change(state).copyWith(loadWarning: false);
-      final prepared = await service.prepare(
-        next,
-        recover:
-            next.appFontId == state.appFontId &&
-            next.launchFontId == state.launchFontId,
-      );
-      await service.save(next);
+      final prepared = await preview(change, selectedId: selectedId);
+      await service.save(prepared);
       state = prepared;
     });
     _tail = work.catchError((Object _) {});
     return work;
+  }
+
+  Future<void> restoreDefaults() {
+    const defaults = TypographySettings();
+    return update(
+      (value) => value.copyWith(
+        appFontId: defaults.appFontId,
+        launchFontId: defaults.launchFontId,
+      ),
+    );
   }
 
   Future<void> remove(String id) async {

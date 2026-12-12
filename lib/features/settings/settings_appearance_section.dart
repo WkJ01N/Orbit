@@ -257,7 +257,8 @@ class _ThemeColorPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final isCustom = !kThemePresetColors.any(
       (color) => colorsMatchTheme(color, currentColor),
     );
@@ -269,16 +270,16 @@ class _ThemeColorPicker extends StatelessWidget {
           PageModule(
             child: Text(
               l10n.themeColorTitle,
-              style: Theme.of(context).textTheme.titleSmall,
+              style: theme.textTheme.titleSmall,
             ),
           ),
           const SizedBox(height: 2),
           PageModule(
             child: Text(
               l10n.themeColorSubtitle,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -312,9 +313,7 @@ class _ThemeColorPicker extends StatelessWidget {
                           ? currentColor
                           : colors.primaryContainer.withValues(alpha: .6),
                       foregroundColor: isCustom
-                          ? currentColor.computeLuminance() > .18
-                                ? Colors.black
-                                : Colors.white
+                          ? AppTheme.swatchForeground(theme, currentColor)
                           : colors.onPrimaryContainer,
                       side: BorderSide(
                         color: isCustom
@@ -349,7 +348,8 @@ class _ColorSwatch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return Semantics(
       button: true,
       selected: selected,
@@ -371,9 +371,7 @@ class _ColorSwatch extends StatelessWidget {
               ? Icon(
                   Icons.check,
                   size: 18,
-                  color: color.computeLuminance() > 0.5
-                      ? Colors.black87
-                      : Colors.white,
+                  color: AppTheme.swatchForeground(theme, color),
                 )
               : null,
         ),

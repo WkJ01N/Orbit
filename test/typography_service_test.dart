@@ -213,6 +213,38 @@ void main() {
       expect(recovered.effectiveLaunchFontId, 'nunito');
       expect(recovered.loadWarning, isTrue);
       expect((await fonts.read()).appFontId, imported.id);
+
+      final container = ProviderContainer(
+        overrides: [
+          fontServiceProvider.overrideWithValue(restarted),
+          typographySnapshotProvider.overrideWithValue(recovered),
+        ],
+      );
+      addTearDown(container.dispose);
+      final notifier = container.read(typographySettingsProvider.notifier);
+      TypographySettings useSystem(TypographySettings s) =>
+          s.copyWith(appFontId: 'system');
+      final preview = await notifier.preview(useSystem);
+      expect(preview.loadWarning, isTrue);
+      expect(preview.unavailableFontIds, {imported.id});
+      expect(preview.effectiveLaunchFontId, 'nunito');
+      expect((await restarted.read()).appFontId, imported.id);
+      await notifier.update(useSystem);
+      final repaired = container.read(typographySettingsProvider);
+      expect(repaired.appFontId, 'system');
+      expect(repaired.launchFontId, imported.id);
+      expect(repaired.effectiveLaunchFontId, 'nunito');
+      expect(repaired.unavailableFontIds, {imported.id});
+      expect(repaired.loadWarning, isTrue);
+
+      // A missing face already used by the other scope is still a new choice.
+      TypographySettings reselect(TypographySettings s) =>
+          s.copyWith(appFontId: imported.id);
+      final missing = throwsA(isA<FileSystemException>());
+      await expectLater(notifier.preview(reselect), missing);
+      await expectLater(notifier.update(reselect), missing);
+      expect(container.read(typographySettingsProvider), same(repaired));
+      expect((await restarted.read()).appFontId, 'system');
     },
   );
 

@@ -142,39 +142,35 @@ class FontService {
   Future<TypographySettings> prepare(
     TypographySettings value, {
     bool recover = false,
+    Set<String>? strictFontIds,
   }) async {
-    var settings = value.copyWith(unavailableFontIds: {}, loadWarning: false);
+    // Full loads require both primary faces. Edits require just the faces
+    // selected by this change, and startup recovery tolerates all omissions.
+    final strict = recover
+        ? const <String>{}
+        : strictFontIds ?? {value.appFontId, value.launchFontId};
     final unavailable = <String>{};
-    for (final launch in [false, true]) {
-      final id = launch ? settings.launchFontId : settings.appFontId;
+    final selected = value.selected;
+    for (final id in selected) {
       try {
-        await load(id, settings.imports);
-      } on ComponentMissing {
-        if (!recover) rethrow;
-        unavailable.add(id);
-        settings = settings.copyWith(loadWarning: true);
+        await load(id, value.imports);
       } catch (_) {
-        if (!recover) rethrow;
+        if (strict.contains(id)) rethrow;
         unavailable.add(id);
-        settings = settings.copyWith(loadWarning: true);
-        if (launch) {
-          try {
-            await load('nunito', const {});
-          } catch (_) {
-            /* Native fallback remains usable. */
-          }
-        }
       }
     }
-    for (final id in settings.fallbackFontIds) {
+    if (unavailable.contains(value.launchFontId) &&
+        !selected.contains('nunito')) {
       try {
-        await load(id, settings.imports);
+        await load('nunito', const {});
       } catch (_) {
-        unavailable.add(id);
-        settings = settings.copyWith(loadWarning: true);
+        /* Native fallback remains usable. */
       }
     }
-    return settings.copyWith(unavailableFontIds: unavailable);
+    return value.copyWith(
+      unavailableFontIds: unavailable,
+      loadWarning: unavailable.isNotEmpty,
+    );
   }
 
   Future<TypographySettings> initialize() async {

@@ -103,14 +103,12 @@ class ReminderCoursePicker extends StatefulWidget {
 class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
   late final List<CourseSession> _sessions;
   late final Set<String> _selected;
-  late final ScrollController _scroll = ScrollController(
-    initialScrollOffset: _nearestOffset(_date),
-  );
-  final _offsets = <DateTime, double>{};
-  late CourseCatalog _catalog;
+  final _scroll = ScrollController(keepScrollOffset: false);
+  late final CourseCatalog _catalog;
+  CourseSession? _target;
   bool _historyExpanded = false;
   DateTime _date = DateUtils.dateOnly(DateTime.now());
-  double _itemHeight = 112;
+
   @override
   void initState() {
     super.initState();
@@ -118,27 +116,25 @@ class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
       ..sort((a, b) => a.startAt.compareTo(b.startAt));
     _selected = widget.selected.toSet();
     _catalog = CourseCatalog(_sessions, DateTime.now(), clock: DateTime.now);
+    _target = _nearestSession();
   }
 
-  double _nearestOffset(DateTime date) {
-    _offsets.clear();
-    var offset = 0.0;
-    for (final session in _sessions.where((s) => !_catalog.isEnded(s))) {
-      _offsets.putIfAbsent(DateUtils.dateOnly(session.date), () => offset);
-      offset += _itemHeight;
-    }
-    if (_historyExpanded) {
-      offset += 56;
-      for (final session in _sessions.where(_catalog.isEnded)) {
-        _offsets.putIfAbsent(DateUtils.dateOnly(session.date), () => offset);
-        offset += _itemHeight;
+  CourseSession? _nearestSession() {
+    CourseSession? nearest;
+    Duration? distance;
+    // Match the list's order: prefer an active class on a tied date.
+    for (final ended in [false, if (_historyExpanded) true]) {
+      for (final session in _sessions) {
+        if (_catalog.isEnded(session) != ended) continue;
+        final delta = DateUtils.dateOnly(session.date).difference(_date).abs();
+        if (delta == Duration.zero) return session;
+        if (distance == null || delta < distance) {
+          distance = delta;
+          nearest = session;
+        }
       }
     }
-    if (_offsets.isEmpty) return 0;
-    final nearest = _offsets.keys.reduce(
-      (a, b) => a.difference(date).abs() <= b.difference(date).abs() ? a : b,
-    );
-    return _offsets[nearest]!;
+    return nearest;
   }
 
   void _locate(DateTime date) {
@@ -148,22 +144,10 @@ class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
       if (onDate.isNotEmpty && onDate.every(_catalog.isEnded)) {
         _historyExpanded = true;
       }
+      _target = _nearestSession();
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      final target = _nearestOffset(
-        _date,
-      ).clamp(0.0, _scroll.position.maxScrollExtent);
-      if (MediaQuery.disableAnimationsOf(context)) {
-        _scroll.jumpTo(target);
-      } else {
-        _scroll.animateTo(
-          target,
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOutCubic,
-        );
-      }
-    });
+    // CourseHistoryList lays out the requested session at scroll offset zero.
+    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   @override
@@ -176,7 +160,6 @@ class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     final material = MaterialLocalizations.of(context);
-    _itemHeight = 112 * MediaQuery.textScalerOf(context).scale(16) / 16;
     return AlertDialog(
       title: PageModule(child: Text(l.reminderScope)),
       content: SizedBox(
@@ -226,33 +209,30 @@ class _ReminderCoursePickerState extends State<ReminderCoursePicker> {
             Expanded(
               child: CourseHistoryList<CourseSession>(
                 controller: _scroll,
+                anchorItem: _target,
                 expanded: _historyExpanded,
-                onExpanded: (v) => _historyExpanded = v,
+                onExpanded: (v) => setState(() => _historyExpanded = v),
                 items: _sessions,
                 isEnded: _catalog.isEnded,
-                itemBuilder: (context, session) => ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: _itemHeight),
-                  child: PageModule(
-                    child: CheckboxListTile(
-                      key: Key('reminder-course-${session.id}'),
-                      value: _selected.contains(session.id),
-                      title: Text(session.courseName),
-                      subtitle: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 2,
-                        children: [
-                          Text(sessionScheduleLabel(session)),
-                          if (session.room.trim().isNotEmpty)
-                            Text(session.room),
-                        ],
-                      ),
-                      onChanged: (value) => setState(() {
-                        value == true
-                            ? _selected.add(session.id)
-                            : _selected.remove(session.id);
-                      }),
+                itemBuilder: (context, session) => PageModule(
+                  child: CheckboxListTile(
+                    key: Key('reminder-course-${session.id}'),
+                    value: _selected.contains(session.id),
+                    title: Text(session.courseName),
+                    subtitle: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 2,
+                      children: [
+                        Text(sessionScheduleLabel(session)),
+                        if (session.room.trim().isNotEmpty) Text(session.room),
+                      ],
                     ),
+                    onChanged: (value) => setState(() {
+                      value == true
+                          ? _selected.add(session.id)
+                          : _selected.remove(session.id);
+                    }),
                   ),
                 ),
               ),
