@@ -1,5 +1,5 @@
 name: orbit
-description: 跨平台课表提醒应用，支援 Windows 與 Android。
+description: 跨平台课表提醒应用，支持 Windows 和 Android。
 publish_to: 'none'
 version: 1.7.1+55
 
@@ -11,7 +11,6 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
-  cupertino_icons: ^1.0.8
   flutter_riverpod: ^2.6.1
   sqflite: ^2.4.2
   sqflite_common_ffi: ^2.4.2

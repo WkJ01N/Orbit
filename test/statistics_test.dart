@@ -536,7 +536,7 @@ void main() {
     'active WebDAV statistics adopt legacy records and source-only claims once',
     () async {
       const account = SyncAccount(uid: 'webdav:account_1', email: 'webdav');
-      const legacy = 'legacy_cloudbase_uid';
+      const legacy = 'legacy_account_uid';
       final start = DateTime(2025, 1, 1, 9);
       await db.setActiveSyncAccount(account);
       await db.upsertSessions([lesson('source-only', start)]);

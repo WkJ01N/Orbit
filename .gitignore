@@ -55,5 +55,5 @@ app.*.map.json
 /ReWakeup/
 /ReWemust/
 
-# Node dependencies for the CloudBase functions (npm ci at deploy/test time)
+# Local Node dependencies
 **/node_modules/

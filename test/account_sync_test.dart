@@ -1115,7 +1115,7 @@ void main() {
   test(
     'WebDAV carries healed legacy and guest statistics to another device',
     () async {
-      const legacy = SyncAccount(uid: 'legacy_cloudbase_uid', email: 'legacy');
+      const legacy = SyncAccount(uid: 'legacy_account_uid', email: 'legacy');
       const credentials = WebDavCredentials(
         config: WebDavConfig(
           serverUrl: 'https://files.example/dav/',

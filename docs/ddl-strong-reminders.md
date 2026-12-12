@@ -16,7 +16,7 @@ DDL 使用设置中的音频、振动和每次响铃时长，最多三次，间�
 - JSON 备份仍为 v9，包含可选字段。恢复验证提前时间必须属于任务配置；旧备份继续兼容。
 - 显示设置增加 `hideUpcomingPage`、`hideImportPage`，默认 false，同步类别为 display。
 - Android 独立原生数据库保存 DDL 提醒实例和待管理回执；Windows strong.json 的 deadlineSessions／deadlineEvents 与课程 session 分离。确认回执处理后仍保留实例标识，防止同一个实例重复响铃；历史实例保留七天。后台／隐藏窗口不视为打开软件。
-- 服务端保留旧客户端提交中缺失的三个 DDL 字段与两项显示设置。先部署兼容服务端，再发布客户端；客户端构建不会部署云端。
+- DDL 的强提醒配置随任务同步，页面隐藏偏好随课表显示设置同步。设置范围见 [WebDAV 同步](account-sync.md)。
 
 ## 发布前人工验收
 
@@ -29,11 +29,10 @@ Android 真机需检查冷启动、锁屏、后台和通知点击，系统声音
 - `flutter analyze --no-pub`：无问题。
 - `flutter test --no-pub`：569 项通过，1 项系统通知队列测试需显式启用，默认跳过。
 - Android `:app:testDebugUnitTest`：41 项通过，含 7 项独立 DDL 强提醒原生测试。
-- 云端 `node --test cloudbase/functions/orbit-api/*.test.js`：31 项通过。
 - Android 与 Windows 调试构建成功；Windows `--strong-self-test` 返回 0。
 - 新增四张视觉基线覆盖编辑、课表、后续提醒管理和详情，已检查窄屏实际字体截图；三语大字体回归覆盖按钮命中、详情滚动、编辑恢复和关闭提醒。
 
-调试产物为 `build/app/outputs/flutter-apk/app-debug.apk` 和 `build/windows/x64/runner/Debug/`。目前 ADB 未连接设备，Android 真机与 Windows 实际声音、托盘、锁屏等人工验收仍待进行；兼容云函数已在 v1.5.5 发布前部署，记录见 `v1.5.5-cloudbase-deployment.md`。
+调试产物为 `build/app/outputs/flutter-apk/app-debug.apk` 和 `build/windows/x64/runner/Debug/`。目前 ADB 未连接设备，Android 真机与 Windows 实际声音、托盘、锁屏等人工验收仍待进行。
 
 ## 日期格子点击修正
 
@@ -49,6 +48,6 @@ Android 真机需检查冷启动、锁屏、后台和通知点击，系统声音
 
 Android 与 Windows 原生生成并验证整组任务，持久化 `tasks`、`taskIndex` 与 `taskProgress`。答错、页面轮询、重新进入和超时重试不会重新生成题目、选项或数字位置，也不延长原有倒计时。旧版本尚未结束的原生会话继续使用原来的题目和六数字规则。DDL 强提醒仍只需打开 Orbit 确认。
 
-设置新增 `mixedRounds`、`sequenceNumberCount`、`arithmeticDifficulty`、`arithmeticAnswerMode`，全局设置与规则独立覆盖均纳入已有设置同步和 JSON v9 备份，无需升级 SQLite。云端和客户端合并时保留旧客户端缺失的新增配置。兼容云函数需先部署；本地构建不会部署云端。
+设置新增 `mixedRounds`、`sequenceNumberCount`、`arithmeticDifficulty`、`arithmeticAnswerMode`，全局设置与规则独立覆盖均纳入已有设置同步和 JSON v9 备份，无需升级 SQLite。
 
-Flutter 静态分析无问题，全量测试 580 项通过，1 项需显式启用的系统通知测试跳过；Android 原生 45 项、云端 32 项通过，Windows 原生自测返回 0。新增三张视觉基线已检查实际字体，覆盖混合配置、25 数字与六选一。Android 真机声音、锁屏以及 Windows 实际托盘提醒仍需人工验收。
+Flutter 静态分析无问题，全量测试 580 项通过，1 项需显式启用的系统通知测试跳过；Android 原生 45 项通过，Windows 原生自测返回 0。新增三张视觉基线已检查实际字体，覆盖混合配置、25 数字与六选一。Android 真机声音、锁屏以及 Windows 实际托盘提醒仍需人工验收。

@@ -71,7 +71,7 @@ Windows 验收应使用独立测试副本，且测试副本的原生 runner 必�
 
 Windows profile 使用 1920×1080 PNG、640×360／12fps GIF、1280×720／24fps 视频，在同一隔离 runner、相同流程下分别采集修复前 4,414 帧、修复后 6,008 帧。账号页静态背景的 UI 构建 P99 从 8.521ms 降至 1.624ms，GIF 从 8.302ms 降至 2.376ms；主导航静态背景为 1.655→1.298ms，视频为 1.520→1.390ms，GIF 为 1.443→1.514ms，存在小幅波动。六场景修复前后均未超过 Flutter 默认帧预算，因此这些数据用于说明本机 UI 构建负担改善，不作为所有设备零掉帧的保证。视频场景额外验证实际解码为 1280×720、音量为零且无音轨。原始报告为本机 `build/background-transition-baseline.json`、`build/background-transition-fixed.json`，精简对比为 `build/background-transition-comparison.json`。当前未连接 Android 真机，手机帧耗时验收仍待设备连接后执行。
 
-正式构建验证：Android 与 Windows release 均使用现有正式 CloudBase 编译配置构建成功（1.5.5+27）；Android APK 签名通过验证，与既有 v1.5.5 正式包证书一致。Windows release 原生媒体库也通过静音、循环和暂停／恢复测试。产物归档在本机 `release/background-customization-20261016/`，附 SHA256SUMS.txt；该构建未创建 GitHub Release 或更新线上更新清单。
+正式构建验证：Android 与 Windows release 均构建成功（1.5.5+27）；Android APK 签名通过验证，与既有 v1.5.5 正式包证书一致。Windows release 原生媒体库也通过静音、循环和暂停／恢复测试。产物归档在本机 `release/background-customization-20261016/`，附 SHA256SUMS.txt；该构建未创建 GitHub Release 或更新线上更新清单。
 
 v1.5.6 发布构建：应用与两端安装包版本为 1.5.6+28；APK 签名与既有正式版一致，Windows ZIP 的 35 个文件与 Release 目录逐文件匹配。生产运行模式下的原生媒体复测通过；调试用 PID 热重启缓存不参与正式运行模式。版本一致性与更新相关 6 项测试通过；产物与更新清单位于 `release/v1.5.6/`。
 
@@ -79,20 +79,20 @@ v1.5.6 发布构建：应用与两端安装包版本为 1.5.6+28；APK 签名与
 
 发布流程同时提供通用 APK 和 arm64-v8a、armeabi-v7a、x86_64 APK。设备更新按支持的 ABI 优先级选择；未知架构或旧清单回退通用包。清单保留 schemaVersion=1 及 assets.android，增加 androidAbis 字典，每项独立记录名字、大小和 SHA-256。Windows ZIP 不变。所有APK内部版本号一致，以支持通用包与架构包互相升级；构建使用逐目标架构编译，避免Flutter多APK分包默认增加的版本号偏移。
 
-兼容旧客户端：通用包继续命名为 orbit-vX.Y.Z-android.apk，架构包命名为 orbit-vX.Y.Z-arm64-v8a.apk、orbit-vX.Y.Z-armeabi-v7a.apk、orbit-vX.Y.Z-x86_64.apk。GitHub按文件名返回资产，这套命名保证通用包排在三个架构包前；仅先上传通用包不能保证返回顺序。发布前检查GitHub API返回的首个APK确实为通用包。公共更新代理同时兼容新旧架构包名并优先返回通用包（服务源码修改需部署后生效），新版客户端不依赖资产顺序。
+兼容旧客户端：通用包继续命名为 orbit-vX.Y.Z-android.apk，架构包命名为 orbit-vX.Y.Z-arm64-v8a.apk、orbit-vX.Y.Z-armeabi-v7a.apk、orbit-vX.Y.Z-x86_64.apk。GitHub按文件名返回资产，这套命名保证通用包排在三个架构包前；仅先上传通用包不能保证返回顺序。发布前检查GitHub API返回的首个APK确实为通用包。新版客户端按更新清单选择安装包。
 
 本次本地验收构建保持1.5.6+28，不覆盖正式v1.5.6；构建包放在 release/background-editor-revision-20261016/。体积与构建校验结果见该目录 BUILD_REPORT.md。分包减少单设备下载字节数，不减少已安装应用的原生解码库，也不承诺通用包明显缩小。
 
 ### 2026-10-16 编辑器修订验收
 
-静态分析无问题；全量Flutter测试664项通过、1项跳过，追加深浅色文字保护及真实视口布局验证通过。Python清单测试2项、Node更新兼容测试4项通过。四个Android包均已验证签名、1.5.6+28版本及ABI集合；Windows ZIP的35个文件与Release目录散列一致，原生静音视频复测通过。
+静态分析无问题；全量Flutter测试664项通过、1项跳过，追加深浅色文字保护及真实视口布局验证通过。Python清单测试2项通过。四个Android包均已验证签名、1.5.6+28版本及ABI集合；Windows ZIP的35个文件与Release目录散列一致，原生静音视频复测通过。
 
-最终ARM64包38.98MB、ARMv7包36.57MB、x86_64包44.00MB，通用包116.83MB。ARM64下载较原通用包减少66.64%。本次仅本地构建，未推送源码、未发布Release、未部署更新代理。设备交互待验收项目仍按上文保留。
+最终ARM64包38.98MB、ARMv7包36.57MB、x86_64包44.00MB，通用包116.83MB。ARM64下载较原通用包减少66.64%。本次仅本地构建，未推送源码、未发布Release。设备交互待验收项目仍按上文保留。
 
 ### v1.5.7 发布构建
 
-版本升级为1.5.7+29，正式产物位于 release/v1.5.7/。提供三个独立架构APK、通用APK、Windows ZIP及独立散列清单；Android包保持相同内部版本号和正式签名。背景编辑修订在此版本发布，安装包由现有正式CloudBase配置重新编译。更新代理排序的源码随本次提交推送，但不包含云端部署。
+版本升级为1.5.7+29，正式产物位于 release/v1.5.7/。提供三个独立架构APK、通用APK、Windows ZIP及独立散列清单；Android包保持相同内部版本号和正式签名。背景编辑修订在此版本发布。
 
-2026-10-17 背景过渡修复版本地 release 构建保持 1.5.7+29，使用既有正式 CloudBase 配置和 Android 签名，单独归档至 `release/background-transition-fix-20261017/`。通用、ARM64、ARMv7、x86_64 四个 APK 的版本、ABI 和证书均通过校验；Windows ZIP 的 35 个文件与构建目录逐一匹配。两端 AOT 包均确认包含本次路由修复且使用正式应用入口，更新清单与 SHA-256 与最终产物一致；Windows release 原生视频的静音、循环、暂停和恢复复测通过。
+2026-10-17 背景过渡修复版本地 release 构建保持 1.5.7+29，沿用 Android 正式签名，单独归档至 `release/background-transition-fix-20261017/`。通用、ARM64、ARMv7、x86_64 四个 APK 的版本、ABI 和证书均通过校验；Windows ZIP 的 35 个文件与构建目录逐一匹配。两端 AOT 包均确认包含本次路由修复且使用正式应用入口，更新清单与 SHA-256 与最终产物一致；Windows release 原生视频的静音、循环、暂停和恢复复测通过。
 
-同日 Windows 内容淡出补充修复使用正式入口和既有 CloudBase 配置重新构建 Windows release，版本仍为 1.5.7+29，产物单独存放在 `release/background-transition-fade-fix-20261017/`。该包用于替换上述过渡修复归档中的 Windows 包，Android 包不变。
+同日 Windows 内容淡出补充修复使用正式入口重新构建 Windows release，版本仍为 1.5.7+29，产物单独存放在 `release/background-transition-fade-fix-20261017/`。该包用于替换上述过渡修复归档中的 Windows 包，Android 包不变。
