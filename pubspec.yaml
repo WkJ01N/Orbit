@@ -1,7 +1,7 @@
 name: orbit
 description: 跨平台课表提醒应用，支持 Windows 和 Android。
 publish_to: 'none'
-version: 1.7.1+55
+version: 1.8.0+63
 
 environment:
   sdk: ^3.12.1

@@ -1,4 +1,4 @@
-const kAppVersion = '1.7.1';
+const kAppVersion = '1.8.0';
 const kGithubRepoUrl = 'https://github.com/WkJ01N/Orbit';
 
-const kAppBuildNumber = 55;
+const kAppBuildNumber = 63;
