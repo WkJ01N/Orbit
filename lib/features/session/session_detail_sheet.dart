@@ -23,6 +23,7 @@ import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/course_color_providers.dart';
 import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/services/course_color_utils.dart';
+import 'package:orbit/services/wemust_lesson_mapper.dart' show visibleExamNote;
 
 class SessionDetailSheet extends ConsumerWidget {
   const SessionDetailSheet({
@@ -58,7 +59,7 @@ class SessionDetailSheet extends ConsumerWidget {
     final bottomSheet = ModalRoute.of(context) is ModalBottomSheetRoute;
     final showTeachers = !session.isExam && session.teachers.isNotEmpty;
     final faculty = session.faculty.trim();
-    final note = session.note;
+    final note = session.isExam ? visibleExamNote(session.note) : session.note;
     final minutes = session.endAt.difference(session.startAt).inMinutes;
     final (monitoring, active) = session.isExam
         ? (false, false)

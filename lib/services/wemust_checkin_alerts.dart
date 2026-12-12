@@ -7,6 +7,7 @@ import '../l10n/app_localizations.dart';
 import '../models/wemust_attendance.dart';
 import '../models/wemust_sync.dart';
 import 'cloud_sync_queue.dart';
+import 'exam_quiet_guard.dart';
 import 'secure_key_value_store.dart';
 import 'strong_session_service.dart';
 import 'wemust_checkin_alert_policy.dart';
@@ -124,6 +125,7 @@ class WemustCheckInAlerts {
     required WemustSessionAttendance attendance,
     required DateTime now,
     required AttendanceWindow window,
+    List<ExamQuietWindow> examWindows = const [],
     required WemustSyncSettings settings,
     required AppLocalizations labels,
   }) => _queue.run(() async {
@@ -192,6 +194,7 @@ class WemustCheckInAlerts {
       record: record,
       summary: summary,
       nowMillis: ms,
+      examWindows: examWindows,
       settings: settings,
       recordReceivedAtMillis: received,
       seenIds: rows.keys.toList(),
@@ -232,10 +235,11 @@ class WemustCheckInAlerts {
           'until': remaining == null || ms + remaining > end
               ? end
               : ms + remaining,
-          'acknowledgementMode': 'openApp',
+          if (decision.level == CheckInAlertLevel.strong)
+            'acknowledgementMode': 'openApp',
           'strong': {
             'enabled': decision.level == CheckInAlertLevel.strong,
-            'durationSeconds': 30,
+            'durationSeconds': checkInStrongDurationSeconds,
           },
           'xml': xml(false),
           'silentXml': xml(true),

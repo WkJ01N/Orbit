@@ -450,6 +450,38 @@ bool NeedsToast(JsonObject s) {
 }
 bool Ringing(JsonObject s){return NeedsToast(s)&&Now()<N(s,L"roundEnd");}
 
+// Closed epoch-millisecond intervals. The Dart plan includes the five-minute
+// hand-in buffer. Re-read them under the state lock on every worker iteration.
+bool ExamOverlap(JsonObject root, long long start, long long end) {
+  for (auto raw : root.GetNamedArray(L"examWindows", JsonArray())) {
+    auto window = raw.GetObject();
+    if (start <= N(window, L"endAtMillis") && end >= N(window, L"startAtMillis")) return true;
+  }
+  return false;
+}
+
+bool ExamBlocks(JsonObject root, JsonObject record) {
+  if (OptionalString(record, L"payload") == L"test_strong_reminder") return false;
+  const auto at = N(record, L"fireAtMillis");
+  const auto seconds = std::clamp(N(record.GetNamedObject(L"strong"), L"durationSeconds", 30), 5LL, 300LL);
+  const auto length = seconds * 3000 + 30000;
+  return ExamOverlap(root, at, at + length) || ExamOverlap(root, Now(), Now() + length);
+}
+
+void QuietActive(JsonObject root, JsonObject session, std::vector<JsonObject>& ordinary) {
+  if (!Active(session) ||
+      !ExamOverlap(root, (std::min)(Now(), N(session, L"startedAt", Now())), N(session, L"expiresAt"))) return;
+  JsonArray tests;
+  for (auto raw : session.GetNamedArray(L"records")) {
+    auto record = raw.GetObject();
+    if (OptionalString(record, L"payload") == L"test_strong_reminder") tests.Append(record);
+    // Attendance already has a separate, silent, actionable toast.
+    else if (!session.GetNamedBoolean(L"attendance", false)) ordinary.push_back(record);
+  }
+  if (tests.Size()) session.SetNamedValue(L"records", tests);
+  else Put(session, L"phase", L"cancelled");
+}
+
 void MergeRecord(JsonObject session, JsonObject record) {
   auto records = OptionalArray(session, L"records");
   for (auto raw : records) {
@@ -606,6 +638,33 @@ bool SimulateFinalToasts() {
   return testStatePath.find(L".final-self-test.json") != std::wstring::npos;
 }
 
+void ShowOrdinary(JsonObject record, ToastNotifier& notifier) {
+  winrt::Windows::Data::Xml::Dom::XmlDocument doc;
+  auto xml = OptionalString(record, L"normalXml");
+  if (xml.empty()) {
+    // Older jobs contain only alarm XML. Rebuild without the alarm scenario,
+    // looping audio or challenge activation. DOM setters escape user text.
+    doc.LoadXml(LR"(<toast><visual><binding template="ToastGeneric"><text/><text/></binding></visual></toast>)");
+    doc.DocumentElement().SetAttribute(L"launch", OptionalString(record, L"payload"));
+    auto texts = doc.GetElementsByTagName(L"text");
+    texts.Item(0).InnerText(OptionalString(record, L"title"));
+    texts.Item(1).InnerText(OptionalString(record, L"body"));
+  } else {
+    doc.LoadXml(xml);
+  }
+  if (SimulateFinalToasts()) {
+    Lock lock;
+    auto root = Read();
+    root.SetNamedValue(L"testOrdinaryCount", Num(N(root, L"testOrdinaryCount") + 1));
+    Write(root);
+    return;
+  }
+  if (!notifier) notifier = ToastNotificationManager::CreateToastNotifier(appId);
+  ToastNotification toast(doc);
+  toast.Tag(winrt::to_hstring(std::to_string(N(record, L"notificationId"))));
+  notifier.Show(toast);
+}
+
 void ShowFinalNotification(JsonObject record, ToastNotifier& notifier) {
   if (SimulateFinalToasts()) {
     Lock lock;
@@ -683,6 +742,7 @@ static JsonObject NewAttendanceSession(JsonObject record) {
   session.SetNamedValue(L"id", record.GetNamedValue(L"key"));
   session.SetNamedValue(L"settings", settings);
   session.SetNamedValue(L"attendance", JsonValue::CreateBooleanValue(true));
+  session.SetNamedValue(L"startedAt", record.GetNamedValue(L"fireAtMillis"));
   session.SetNamedValue(L"expiresAt", Num(end));
   session.SetNamedValue(L"roundEnd", Num(end));
   session.SetNamedValue(L"round", Num(1));
@@ -717,10 +777,13 @@ static void AttendanceCommand(const std::string& argument) {
     {
       Lock lock;
       auto root = Read();
-      root.SetNamedValue(L"attendanceSession", session);
-      Write(root);
+      strong = !ExamBlocks(root, record);
+      if (strong) {
+        root.SetNamedValue(L"attendanceSession", session);
+        Write(root);
+      }
     }
-    if (FAILED(StartWorker())) {
+    if (strong && FAILED(StartWorker())) {
       Lock lock;
       auto root = Read();
       if (root.HasKey(L"attendanceSession")) root.Remove(L"attendanceSession");
@@ -750,6 +813,19 @@ static void AttendanceCommand(const std::string& argument) {
 
 std::string StrongCommand(const std::string& command, const std::string& argument,
                           const std::optional<std::string>& session_id) {
+  if (command == "strongExamWindows") {
+    auto windows = JsonArray::Parse(winrt::to_hstring(argument));
+    for (auto raw : windows) {
+      auto window = raw.GetObject();
+      if (window.GetNamedNumber(L"startAtMillis") > window.GetNamedNumber(L"endAtMillis"))
+        throw std::runtime_error("Invalid exam window");
+    }
+    Lock lock;
+    auto root = Read();
+    root.SetNamedValue(L"examWindows", windows);
+    Write(root);
+    return {};
+  }
   if (command == "strongAttendanceShow" || command == "strongAttendanceCancel") {
     AttendanceCommand(command == "strongAttendanceShow" ? argument : std::string());
     return {};
@@ -903,16 +979,19 @@ int RunStrongReminderWorker(){
     try{notifier=ToastNotificationManager::CreateToastNotifier(appId);Report(L"notifications",notifier.Setting()==NotificationSetting::Enabled?S_OK:E_ACCESSDENIED);}catch(const winrt::hresult_error& error){Report(L"notifications",error.code());}
   }
   try{
-    for(;;){std::vector<JsonObject> sessions;std::vector<JsonObject> finals, hide;bool active=false,failToast=false,failAudio=false;
+    for(;;){std::vector<JsonObject> sessions;std::vector<JsonObject> finals, hide, ordinary;bool active=false,failToast=false,failAudio=false;
       {Lock lock;auto root=Read();auto before=root.Stringify();failToast=!testStatePath.empty()&&root.GetNamedBoolean(L"failToast",false);failAudio=!testStatePath.empty()&&root.GetNamedBoolean(L"failAudio",false);auto diagnostics=root.GetNamedObject(L"diagnostics",JsonObject());diagnostics.SetNamedValue(L"workerPid",Num(GetCurrentProcessId()));root.SetNamedValue(L"diagnostics",diagnostics);Diagnostic(root,L"workerStart",S_OK);
         auto course = root.GetNamedObject(L"session", JsonObject());
         if (course.HasKey(L"phase")) {
           Advance(course);
+          QuietActive(root, course, ordinary);
           if (ClaimFinalNotification(course)) finals.push_back(course);
         }
         auto deadlines=DeadlineSessions(root);auto pending=root.GetNamedArray(L"pending",JsonArray());JsonArray retained;
+        for (auto raw : deadlines) QuietActive(root, raw.GetObject(), ordinary);
         for(auto v:pending){auto r=v.GetObject();auto at=N(r,L"fireAtMillis");if(at>Now()){retained.Append(r);continue;}
           auto length=std::clamp(N(r.GetNamedObject(L"strong"),L"durationSeconds",30),5LL,300LL)*1000;if(Now()>=at+length*3+30000)continue;
+          if (ExamBlocks(root, r)) { ordinary.push_back(r); continue; }
           if(DeadlineRecord(r)){bool exists=false;for(auto raw:deadlines)if(raw.GetObject().GetNamedString(L"id")==r.GetNamedString(L"key"))exists=true;if(!exists){auto ddl=NewDeadlineSession(r);AdvanceDeadline(ddl);deadlines.Append(ddl);}}
           else if(!Active(course))course=NewSession(r);else MergeRecord(course, r);
           Diagnostic(root,L"trigger",S_OK,r.GetNamedString(L"key").c_str());
@@ -921,7 +1000,8 @@ int RunStrongReminderWorker(){
         if(course.HasKey(L"phase")){Advance(course);root.SetNamedValue(L"session",course);sessions.push_back(course);}for(auto raw:deadlines)sessions.push_back(raw.GetObject());
         if (root.HasKey(L"attendanceSession")) {
           auto attendance = root.GetNamedObject(L"attendanceSession");
-          if (Now() >= N(attendance, L"expiresAt")) root.Remove(L"attendanceSession");
+          QuietActive(root, attendance, ordinary);
+          if (!Active(attendance)) root.Remove(L"attendanceSession");
           else sessions.insert(sessions.begin(), attendance);
         }
         for (auto session : sessions) {
@@ -963,6 +1043,10 @@ int RunStrongReminderWorker(){
       try{if(notifier)for(auto delivered:ToastNotificationManager::History().GetHistory(appId))if(delivered.Group()==L"orbit_strong"){
         auto id=std::stoi(winrt::to_string(delivered.Tag()));if(shown.count(id)&&records.count(id))Report(L"toast",S_OK,records.at(id).GetNamedString(L"key").c_str());
       }}catch(...) {}
+      for (auto record : ordinary) {
+        try { ShowOrdinary(record, notifier); }
+        catch (...) { Report(L"examNotification", E_FAIL); }
+      }
       for (auto session : finals) SubmitFinalNotification(session, notifier);
       if (!active) {
         RefreshWorkerTask();
@@ -1134,6 +1218,54 @@ int RunStrongReminderSelfTest(){
         check(final.GetNamedString(L"sessionId") == L"deadline" && final.GetNamedString(L"status") == L"submitted");
         check(state.GetNamedArray(L"deadlineEvents").Size() == 1);
       }
+      stage = 40;
+      testClock = 100000;
+      auto job = JsonObject::Parse(LR"({
+        "key":"course","payload":"class","fireAtMillis":100000,"notificationId":45,
+        "title":"A & B","body":"<exam>","strong":{"durationSeconds":30,"soundEnabled":false}
+      })");
+      StrongCommand("strongExamWindows", R"([{"startAtMillis":220000,"endAtMillis":500000}])");
+      state = Read();
+      check(ExamBlocks(state, job));
+      check(!ExamOverlap(state, 100000, 219999));
+      check(ExamOverlap(state, 500000, 500001) && !ExamOverlap(state, 500001, 500002));
+      auto preview = JsonObject::Parse(job.Stringify());
+      Put(preview, L"payload", L"test_strong_reminder");
+      check(!ExamBlocks(state, preview));
+      auto mixed = NewSession(job);
+      Put(preview, L"key", L"preview");
+      MergeRecord(mixed, preview);
+      std::vector<JsonObject> ordinary;
+      QuietActive(state, mixed, ordinary);
+      check(ordinary.size() == 1 && Active(mixed) && mixed.GetNamedArray(L"records").Size() == 1);
+
+      stage = 41;
+      auto ddl = JsonObject::Parse(job.Stringify());
+      Put(ddl, L"key", L"ddl");
+      Put(ddl, L"acknowledgementMode", L"openApp");
+      Put(ddl, L"normalXml", LR"(<toast><visual><binding template="ToastGeneric"><text>DDL</text></binding></visual></toast>)");
+      auto roll = JsonObject::Parse(job.Stringify());
+      roll.SetNamedValue(L"until", Num(130000));
+      state.SetNamedValue(L"attendanceSession", NewAttendanceSession(roll));
+      state.SetNamedValue(L"session", NewSession(job));
+      JsonArray running, due;
+      running.Append(NewDeadlineSession(ddl));
+      auto late = JsonObject::Parse(job.Stringify());
+      Put(late, L"key", L"late");
+      due.Append(late);
+      state.SetNamedValue(L"deadlineSessions", running);
+      state.SetNamedValue(L"pending", due);
+      Write(state);
+      StrongCommand("strongExamWindows", R"([{"startAtMillis":100000,"endAtMillis":500000}])");
+      check(RunStrongReminderWorker() == 0);
+      state = Read();
+      check(!state.HasKey(L"attendanceSession") && state.GetNamedArray(L"pending").Size() == 0);
+      check(!Active(state.GetNamedObject(L"session")));
+      check(!Active(state.GetNamedArray(L"deadlineSessions").GetObjectAt(0)));
+      check(N(state, L"testOrdinaryCount") == 3);
+      StrongCommand("strongExamWindows", "[]");
+      check(!ExamBlocks(Read(), job));
+      check(RunStrongReminderWorker() == 0 && N(Read(), L"testOrdinaryCount") == 3);
     }
     stage=15;
     auto fresh=[](){JsonObject r,settings;settings.SetNamedValue(L"durationSeconds",Num(30));settings.SetNamedValue(L"prepareSeconds",Num(15));settings.SetNamedValue(L"answerSeconds",Num(30));r.SetNamedValue(L"strong",settings);r.SetNamedValue(L"fireAtMillis",Num(100000));Put(r,L"key",L"test");return NewSession(r);};

@@ -759,8 +759,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String attendanceCheckDone(int completed, int missed, int none) {
-    return '检查完成，已签 $completed 节，未签 $missed 节，无考勤 $none 节';
+  String attendanceCheckDone(int completed, int partial, int missed, int none) {
+    return '检查完成，已签 $completed 节，未签满 $partial 节，未签 $missed 节，无考勤 $none 节';
   }
 
   @override
@@ -868,6 +868,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get attendanceZoom => 'Zoom 已签';
+
+  @override
+  String get attendancePartialShort => '未签满';
+
+  @override
+  String attendancePartial(int count, int total) {
+    return '未签满 $count/$total 次';
+  }
 
   @override
   String attendanceCount(int count, int total) {
@@ -3972,8 +3980,8 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
-  String attendanceCheckDone(int completed, int missed, int none) {
-    return '检查完成，已签 $completed 节，未签 $missed 节，无考勤 $none 节';
+  String attendanceCheckDone(int completed, int partial, int missed, int none) {
+    return '检查完成，已签 $completed 节，未签满 $partial 节，未签 $missed 节，无考勤 $none 节';
   }
 
   @override
@@ -4081,6 +4089,14 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get attendanceZoom => 'Zoom 已签';
+
+  @override
+  String get attendancePartialShort => '未签满';
+
+  @override
+  String attendancePartial(int count, int total) {
+    return '未签满 $count/$total 次';
+  }
 
   @override
   String attendanceCount(int count, int total) {
@@ -7186,8 +7202,8 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   }
 
   @override
-  String attendanceCheckDone(int completed, int missed, int none) {
-    return '檢查完成，已簽 $completed 節，未簽 $missed 節，無考勤 $none 節';
+  String attendanceCheckDone(int completed, int partial, int missed, int none) {
+    return '檢查完成，已簽 $completed 節，未簽滿 $partial 節，未簽 $missed 節，無考勤 $none 節';
   }
 
   @override
@@ -7295,6 +7311,14 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get attendanceZoom => 'Zoom 已簽';
+
+  @override
+  String get attendancePartialShort => '未簽滿';
+
+  @override
+  String attendancePartial(int count, int total) {
+    return '未簽滿 $count/$total 次';
+  }
 
   @override
   String attendanceCount(int count, int total) {

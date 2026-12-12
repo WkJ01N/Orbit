@@ -8,6 +8,7 @@ import 'package:orbit/providers/import_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/services/custom_reminder_planner.dart';
+import 'package:orbit/services/exam_quiet_guard.dart';
 import 'package:orbit/services/strong_reminder_resolver.dart';
 
 final strongCourseIdsProvider = FutureProvider<Set<String>>((ref) async {
@@ -28,14 +29,16 @@ final strongCourseIdsProvider = FutureProvider<Set<String>>((ref) async {
   final memberships = await database.reminderSeriesMemberships();
   final states = await database.reminderDeliveryStates();
   final result = <String>{};
+  final examWindows = examQuietWindows(sessions);
   for (final session in sessions.where(
     (s) => !s.archived && s.deletedAt == null,
   )) {
     for (final type in [
       if (settings.enabled || session.isExam) StrongReminderType.classLead,
-      if (settings.checkInReminderEnabled) StrongReminderType.checkIn,
+      if (!session.isExam && settings.checkInReminderEnabled)
+        StrongReminderType.checkIn,
     ]) {
-      if (resolveStrongReminder(
+      final strong = resolveStrongReminder(
         global: settings.strong,
         type: type,
         session: session,
@@ -43,12 +46,24 @@ final strongCourseIdsProvider = FutureProvider<Set<String>>((ref) async {
         periodPlans: configuration.periodTimes,
         aliases: aliases,
         memberships: memberships,
-      ).enabled) {
+      );
+      final lead = session.isExam
+          ? session.examLeadMinutes
+          : settings.leadMinutes;
+      final fireAt = type == StrongReminderType.classLead
+          ? session.startAt.subtract(Duration(minutes: lead))
+          : session.startAt;
+      if (strong.enabled &&
+          !conflictsWithExam(
+            examWindows,
+            fireAtMillis: fireAt.millisecondsSinceEpoch,
+            durationSeconds: strong.durationSeconds,
+          )) {
         result.add(session.id);
       }
     }
   }
-  for (final spec in planCustomReminders(
+  final custom = planCustomReminders(
     sessions: sessions,
     rules: settings.customRules,
     strong: settings.strong,
@@ -57,7 +72,8 @@ final strongCourseIdsProvider = FutureProvider<Set<String>>((ref) async {
     periodPlans: configuration.periodTimes,
     sessionAliases: aliases,
     seriesMemberships: memberships,
-  )) {
+  );
+  for (final spec in applyExamQuietGuard(custom, examWindows)) {
     if (spec.strong.enabled) {
       for (final session in sessions) {
         if ((aliases[session.id] ?? session.id) == spec.sessionId) {

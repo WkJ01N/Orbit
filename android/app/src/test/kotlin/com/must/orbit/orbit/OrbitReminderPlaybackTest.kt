@@ -103,6 +103,19 @@ class OrbitReminderPlaybackTest {
     }
 
     @Test fun focusIsTransientAndReleasedWhenUserOpensTheChallenge() {
+        verifyAlarmFocusReleased { OrbitStrongSession.open(context) }
+    }
+
+    @Test fun anExamAddedDuringPlaybackAbandonsAlarmFocusOnTheNextTick() {
+        verifyAlarmFocusReleased {
+            val now = System.currentTimeMillis()
+            OrbitReminderStore.replaceExamWindows(context,
+                """[{"startAtMillis":$now,"endAtMillis":${now + 300000}}]""")
+        }
+        assertEquals("cancelled", OrbitStrongSession.state(context)!!.getString("phase"))
+    }
+
+    private fun verifyAlarmFocusReleased(stop: () -> Unit) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         shadowOf(manager).setNotificationPolicyAccessGranted(true)
         manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
@@ -125,7 +138,7 @@ class OrbitReminderPlaybackTest {
             }.audioFocusRequest
             assertEquals(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, request.focusGain)
             assertEquals(AudioAttributes.USAGE_ALARM, request.audioAttributes.usage)
-            OrbitStrongSession.open(context)
+            stop()
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
             assertSame(request, audio.lastAbandonedAudioFocusRequest)
         } finally {

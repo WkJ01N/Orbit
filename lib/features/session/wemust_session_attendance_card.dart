@@ -120,6 +120,10 @@ class _WemustSessionAttendanceCardState
           value.completedCount > 0
               ? text.attendanceNewActive
               : text.attendanceActive,
+        WemustAttendanceKind.partial => text.attendancePartial(
+          value.completedCount,
+          value.totalCount,
+        ),
         WemustAttendanceKind.completed =>
           value.totalCount > 1
               ? text.attendanceCount(value.completedCount, value.totalCount)
@@ -148,7 +152,8 @@ class _WemustSessionAttendanceCardState
           icon: Icons.timer_outlined,
           child: WemustCheckInTiming(attendance: value),
         ),
-      if (value.kind == WemustAttendanceKind.completed &&
+      if ((value.kind == WemustAttendanceKind.completed ||
+              value.kind == WemustAttendanceKind.partial) &&
           value.latestSignedTime != null)
         OrbitDetailRow(
           icon: Icons.schedule_outlined,

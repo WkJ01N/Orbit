@@ -116,10 +116,10 @@ class _ActiveCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
       child: Material(
         key: const Key('wemust-active-checkin'),
-        color: Color.lerp(theme.scaffoldBackgroundColor, colors.fill, .42),
+        color: colors.fill,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: attendanceOrange.withValues(alpha: .58)),
+          side: BorderSide(color: attendanceActiveStroke(theme.colorScheme)),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -216,9 +216,7 @@ class _ActionsState extends ConsumerState<_Actions> {
               ? FilledButton(
                   key: const Key('wemust-banner-open'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: theme.brightness == Brightness.light
-                        ? const Color(0xFFAD4700)
-                        : colors.ink,
+                    backgroundColor: attendanceActiveStroke(theme.colorScheme),
                     foregroundColor: theme.brightness == Brightness.light
                         ? Colors.white
                         : colors.fill,

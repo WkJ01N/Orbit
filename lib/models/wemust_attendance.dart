@@ -1,6 +1,6 @@
 import 'course_session.dart';
 
-enum WemustAttendanceKind { active, completed, missed, none }
+enum WemustAttendanceKind { active, completed, partial, missed, none }
 
 enum WemustCompletedSubType { signed, resigned, teacherResigned, zoomSigned }
 
@@ -12,6 +12,7 @@ class WemustAttendanceBatchProgress {
     required this.total,
     this.processed = 0,
     this.completedCount = 0,
+    this.partialCount = 0,
     this.missedCount = 0,
     this.noneCount = 0,
     this.failedCount = 0,
@@ -24,6 +25,7 @@ class WemustAttendanceBatchProgress {
   final int total;
   final int processed;
   final int completedCount;
+  final int partialCount;
   final int missedCount;
   final int noneCount;
   final int failedCount;
@@ -31,7 +33,12 @@ class WemustAttendanceBatchProgress {
   final bool cancelled;
   final bool cacheSaved;
   int get activeCount =>
-      processed - completedCount - missedCount - noneCount - failedCount;
+      processed -
+      completedCount -
+      partialCount -
+      missedCount -
+      noneCount -
+      failedCount;
 
   WemustAttendanceBatchProgress advance(WemustAttendanceKind? result) =>
       WemustAttendanceBatchProgress(
@@ -40,6 +47,8 @@ class WemustAttendanceBatchProgress {
         processed: processed + 1,
         completedCount:
             completedCount + (result == WemustAttendanceKind.completed ? 1 : 0),
+        partialCount:
+            partialCount + (result == WemustAttendanceKind.partial ? 1 : 0),
         missedCount:
             missedCount + (result == WemustAttendanceKind.missed ? 1 : 0),
         noneCount: noneCount + (result == WemustAttendanceKind.none ? 1 : 0),
@@ -54,6 +63,7 @@ class WemustAttendanceBatchProgress {
     total: total,
     processed: processed,
     completedCount: completedCount,
+    partialCount: partialCount,
     missedCount: missedCount,
     noneCount: noneCount,
     failedCount: failedCount,
@@ -209,7 +219,7 @@ class WemustLessonAttendanceSummary {
       WemustLessonAttendanceSummary(
         lessonId: json['lessonId'] as int,
         entries: List.unmodifiable([
-          for (final entry in json['entries'] as List)
+          for (final entry in json['entries'] as List? ?? const [])
             WemustSignHistoryEntry.fromJson(entry as Map<String, dynamic>),
         ]),
         zoomLoginTime: _cachedTime(json['zoomLoginTime']),
@@ -252,6 +262,14 @@ class WemustSessionAttendance {
     'updatedAt': updatedAt.millisecondsSinceEpoch,
     if (lessonId != null) 'lessonId': lessonId,
     if (summary != null) 'summary': summary!.toJson(),
+    if (totalCount > 0 && (summary?.entries.isEmpty ?? true)) ...{
+      'completedCount': completedCount,
+      'totalCount': totalCount,
+      if (completedSubType == WemustCompletedSubType.teacherResigned)
+        'teacherResign': true,
+      if (latestSignedTime != null)
+        'latestSignedTime': latestSignedTime!.millisecondsSinceEpoch,
+    },
     if (record?.completion != null)
       'completion': WemustSignHistoryEntry(
         status: record!.status,
@@ -266,11 +284,46 @@ class WemustSessionAttendance {
     final signed = completion is Map<String, dynamic>
         ? WemustSignHistoryEntry.fromJson(completion)
         : null;
+    // Version 1 normally stores history, not the derived status. For older
+    // count-only snapshots retain the counts without inventing history rows.
+    final history = summary is Map<String, dynamic>
+        ? WemustLessonAttendanceSummary.fromJson(summary)
+        : null;
+    final count =
+        json['completedCount'] ??
+        (summary is Map ? summary['completedCount'] : null);
+    final total =
+        json['totalCount'] ?? (summary is Map ? summary['totalCount'] : null);
+    final teacher =
+        history?.teacherResign == true || json['teacherResign'] == true;
+    if ((history?.entries.isEmpty ?? true) &&
+        count is int &&
+        total is int &&
+        total > 0 &&
+        count >= 0 &&
+        count <= total &&
+        signed == null &&
+        history?.zoomLoginTime == null) {
+      return WemustSessionAttendance._(
+        kind: _historyKind(count, total, teacher),
+        lessonId: history?.lessonId ?? json['lessonId'] as int?,
+        record: null,
+        summary: history,
+        completedSubType: teacher
+            ? WemustCompletedSubType.teacherResigned
+            : count > 0
+            ? WemustCompletedSubType.signed
+            : null,
+        completedCount: count,
+        totalCount: total,
+        latestSignedTime: _cachedTime(json['latestSignedTime']),
+        serverOffsetMs: 0,
+        updatedAt: _cachedTime(json['updatedAt'])!,
+      );
+    }
     return resolveWemustAttendance(
       nowMillis: json['updatedAt'] as int,
-      summary: summary is Map<String, dynamic>
-          ? WemustLessonAttendanceSummary.fromJson(summary)
-          : null,
+      summary: history,
       record: signed?.isCompleted == true
           ? WemustSignRecord(
               lessonId: json['lessonId'] as int?,
@@ -288,6 +341,14 @@ class WemustSessionAttendance {
     final ms = end - (localNow.millisecondsSinceEpoch + serverOffsetMs);
     return ms > 0 ? Duration(milliseconds: ms) : Duration.zero;
   }
+}
+
+WemustAttendanceKind _historyKind(int completed, int total, bool teacher) {
+  if (teacher || (total > 0 && completed >= total)) {
+    return WemustAttendanceKind.completed;
+  }
+  if (completed > 0) return WemustAttendanceKind.partial;
+  return total > 0 ? WemustAttendanceKind.missed : WemustAttendanceKind.none;
 }
 
 /// The clock sample belongs to the live response. A slow history request
@@ -335,28 +396,25 @@ WemustSessionAttendance resolveWemustAttendance({
     if (latest == null || login.isAfter(latest!)) latest = login;
   }
 
-  final WemustAttendanceKind kind;
-  if (active) {
-    kind = WemustAttendanceKind.active;
-  } else if (type != null) {
-    kind = WemustAttendanceKind.completed;
-  } else if (entries.isNotEmpty && entries.every((entry) => entry.isUnsigned)) {
-    kind = WemustAttendanceKind.missed;
-  } else {
-    kind = WemustAttendanceKind.none;
-  }
   // A live result, a teacher override and Zoom may describe the same roll
   // call as a history row. Only history can establish multiple completions.
   final count = summary?.completedCount ?? 0;
   final completedCount = count == 0 && type != null ? 1 : count;
+  final totalCount = entries.isEmpty ? completedCount : entries.length;
   return WemustSessionAttendance._(
-    kind: kind,
+    kind: active
+        ? WemustAttendanceKind.active
+        : _historyKind(
+            completedCount,
+            totalCount,
+            summary?.teacherResign == true,
+          ),
     lessonId: summary?.lessonId ?? record?.lessonId,
     record: record,
     summary: summary,
     completedSubType: type,
     completedCount: completedCount,
-    totalCount: entries.isEmpty ? completedCount : entries.length,
+    totalCount: totalCount,
     latestSignedTime: latest,
     serverOffsetMs: offset,
     updatedAt: DateTime.fromMillisecondsSinceEpoch(nowMillis),

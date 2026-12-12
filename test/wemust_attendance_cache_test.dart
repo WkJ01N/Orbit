@@ -87,6 +87,45 @@ void main() {
     tearDown(() => directory.delete(recursive: true));
 
     test(
+      'v1 history and legacy completed counts normalize on every read',
+      () async {
+        final cache = open();
+        await cache.save('owner', {
+          'row': resolveWemustAttendance(
+            nowMillis: millis,
+            summary: WemustLessonAttendanceSummary(
+              lessonId: 9,
+              entries: [signed, missed],
+            ),
+          ),
+        });
+        final file = directory.listSync().single as File;
+        final data =
+            jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        final rows = data['sessions'] as Map<String, dynamic>;
+        rows['row']['kind'] = 'completed';
+        for (final teacher in [false, true]) {
+          rows['counts-$teacher'] = {
+            'updatedAt': millis,
+            'kind': 'completed',
+            'lessonId': 7,
+            'completedCount': 1,
+            'totalCount': 3,
+            'teacherResign': teacher,
+          };
+        }
+        await file.writeAsString(jsonEncode(data));
+        for (var i = 0; i < 2; i++) {
+          final restored = await open().load('owner');
+          expect(restored['row']!.kind, WemustAttendanceKind.partial);
+          expect(restored['counts-false']!.kind, WemustAttendanceKind.partial);
+          expect(restored['counts-true']!.kind, WemustAttendanceKind.completed);
+          await cache.save('owner', restored);
+        }
+      },
+    );
+
+    test(
       'anonymous owner, atomic replacement and latest 600 entries',
       () async {
         final cache = open();

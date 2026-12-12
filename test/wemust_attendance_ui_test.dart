@@ -321,6 +321,52 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('attendance card layout', () {
+    test('five distinct high-contrast palettes in both themes', () {
+      for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+        final scheme = theme.colorScheme;
+        final palette = {
+          for (final kind in WemustAttendanceKind.values)
+            kind: attendanceColors(scheme, kind),
+        };
+        expect(palette.values.map((p) => p.fill).toSet(), hasLength(5));
+        final blue = palette[WemustAttendanceKind.active]!.ink;
+        final amber = palette[WemustAttendanceKind.partial]!.ink;
+        expect(blue.b, greaterThan(blue.r));
+        expect(
+          amber,
+          theme.brightness == Brightness.dark
+              ? const Color(0xFFF5CF6B)
+              : const Color(0xFF7A5300),
+        );
+        for (final p in palette.values) {
+          final a = p.ink.computeLuminance() + .05;
+          final b = p.fill.computeLuminance() + .05;
+          expect(a > b ? a / b : b / a, greaterThanOrEqualTo(4.5));
+        }
+      }
+    });
+
+    for (final (locale, status) in [
+      (_hans, '未签满 1/2 次'),
+      (_hant, '未簽滿 1/2 次'),
+      (const Locale('en'), 'Partial 1/2'),
+    ]) {
+      testWidgets('partial detail includes the last check-in in $locale', (
+        tester,
+      ) async {
+        final f = _Fixture();
+        f.client
+          ..active = false
+          ..history([_signed, _unsigned]);
+        await f.show(tester, _sheet(), locale: locale);
+        final pill = find.widgetWithText(AttendancePill, status);
+        expect(
+          tester.widget<AttendancePill>(pill).kind,
+          WemustAttendanceKind.partial,
+        );
+        expect(find.textContaining('08:42'), findsNWidgets(2));
+      });
+    }
     const background = BackgroundSettings(
       enabled: true,
       assets: {
@@ -763,7 +809,7 @@ void main() {
           ..active = false
           ..extra = nextWeek
           ..extraHistoryGate = gate
-          ..history([_signed]);
+          ..history([_signed, _unsigned]);
         await f.show(
           tester,
           importPage,
@@ -783,7 +829,7 @@ void main() {
         gate.complete();
         await tester.pumpAndSettle();
         expect(progress, findsNothing);
-        expect(find.text('检查完成，已签 1 节，未签 1 节，无考勤 0 节'), findsOneWidget);
+        expect(find.text('检查完成，已签 0 节，未签满 1 节，未签 1 节，无考勤 0 节'), findsOneWidget);
         expect(f.cache.rows.keys, unorderedEquals(['math', 'other-week']));
         expect(f.cache.writes, 1);
         await tester.pump(const Duration(seconds: 5));
@@ -951,7 +997,7 @@ void main() {
           );
           expect(
             (material.shape! as RoundedRectangleBorder).side.color,
-            attendanceOrange,
+            attendanceActiveStroke(Theme.of(tester.element(card)).colorScheme),
           );
         }
         f.client.active = false;
@@ -968,7 +1014,7 @@ void main() {
         expect(_in(card, '1/2'), findsOneWidget);
         expect(
           tester.widget<AttendancePill>(pill).kind,
-          WemustAttendanceKind.completed,
+          WemustAttendanceKind.partial,
         );
         await update([_unsigned]);
         expect(_in(card, '未签'), findsOneWidget);
@@ -1082,11 +1128,34 @@ void main() {
     expect(_in(grid, '簽到中'), findsNothing);
     expect(_in(_banner, '剩餘 04:32'), findsOneWidget);
     expect(_in(_open, '去 WeMust 簽到'), findsOneWidget);
+    f.client
+      ..active = false
+      ..history([_signed, _unsigned]);
+    await f.monitor.refreshSession(_course, force: true);
+    await tester.pumpAndSettle();
+    final fraction = _in(grid, '1/2');
+    expect(tester.widget<Text>(fraction).semanticsLabel, '未簽滿 1/2');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('icon-only partial badge retains its localized fraction', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AttendancePill.badge(lookupAppLocalizations(_hant), (
+          kind: WemustAttendanceKind.partial,
+          fraction: '1/2',
+        ), iconOnly: true),
+      ),
+    );
+    final partial = find.byIcon(Icons.timelapse_rounded);
+    expect(tester.widget<Icon>(partial).semanticLabel, '未簽滿 1/2');
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-    'a completed meeting is recognized on first load without opening details',
+    'a partial meeting is recognized on first load without opening details',
     (tester) async {
       final f = _Fixture();
       f.client

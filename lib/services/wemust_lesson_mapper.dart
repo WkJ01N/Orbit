@@ -232,8 +232,22 @@ CourseSession? _matchingCourse(
       .singleOrNull;
 }
 
-const _examNoteStart = '[WeMUST]';
-const _examNoteEnd = '[/WeMUST]';
+final _legacyBlock = RegExp(
+  r'^\[WeMUST\]\r?\n([\s\S]*?)^\[/WeMUST\](?=\r?$)',
+  multiLine: true,
+);
+const _officialLine =
+    r'(?:座位号：|座位號：|考试形式：|考試形式：|允许工具：|允許工具：|其他要求：|Seat number:|Format:|Allowed tools:|Other requirements:)[^\r\n]*';
+final _officialBlock = RegExp(
+  '^$_officialLine(?:\\r?\\n$_officialLine)*',
+  multiLine: true,
+);
+
+// Older local exams may be opened before the next successful sync.
+String? visibleExamNote(String? note) => note?.replaceAllMapped(
+  _legacyBlock,
+  (match) => match[1]!.replaceFirst(RegExp(r'\r?\n$'), ''),
+);
 
 String? _examNote(Map<String, dynamic> exam, bool english) {
   final seat = _text(exam['seatNo']);
@@ -269,25 +283,38 @@ String? _examNote(Map<String, dynamic> exam, bool english) {
       english ? 'Other requirements: $requirement' : '其他要求：$requirement',
   ];
   if (lines.isEmpty) return null;
-  return [_examNoteStart, ...lines, _examNoteEnd].join('\n');
+  // Keep each field on one line so a multiline server value cannot turn
+  // into an unrecognizable personal note on the next import.
+  return lines
+      .map((line) => line.replaceAll(RegExp(r'[\r\n]+'), ' '))
+      .join('\n');
 }
 
-/// Only replace a complete, delimited block. An edited or missing marker
-/// leaves the existing text intact, including notes before and after it.
+/// Preserve the original text on both sides, including the user's line endings.
 String? mergeWemustExamNote(String? existing, String? official) {
-  if (existing == null || existing.isEmpty) return official;
-  final end = existing.indexOf(_examNoteEnd);
-  final start = end < 0 ? -1 : existing.lastIndexOf(_examNoteStart, end);
-  if (start < 0) {
-    return official == null ? existing : '$official\n\n$existing';
+  final replacement = visibleExamNote(official)?.trim() ?? '';
+  if (existing == null || existing.isEmpty) {
+    return replacement.isEmpty ? null : replacement;
   }
-  var after = end + _examNoteEnd.length;
-  // Remove our separator too, so clearing and restoring details cannot
-  // accumulate blank lines before the personal note.
-  if (official == null && start == 0 && existing.startsWith('\n\n', after)) {
-    after += 2;
+  final match =
+      _legacyBlock.firstMatch(existing) ?? _officialBlock.firstMatch(existing);
+  if (match == null) {
+    return replacement.isEmpty ? existing : '$replacement\n\n$existing';
   }
-  final note = existing.replaceRange(start, after, official ?? '');
+  if (replacement.isNotEmpty) {
+    return existing.replaceRange(match.start, match.end, replacement);
+  }
+  var before = existing.substring(0, match.start);
+  var after = existing.substring(match.end);
+  if (after.isEmpty) {
+    before = before.replaceFirst(RegExp(r'(\r?\n){1,2}$'), '');
+  } else {
+    after = after.replaceFirst(
+      before.isEmpty ? RegExp(r'^(\r?\n){1,2}') : RegExp(r'^\r?\n'),
+      '',
+    );
+  }
+  final note = before + after;
   return note.trim().isEmpty ? null : note;
 }
 

@@ -61,6 +61,67 @@ class OrbitReminderServiceReliabilityTest {
     private fun command(record: OrbitReminderRecord) = Intent(app, OrbitStrongReminderService::class.java)
         .putExtra("record", record.toJson().toString())
 
+    private fun exams(start: Long, end: Long) {
+        OrbitReminderStore.replaceExamWindows(app, """[{"startAtMillis":$start,"endAtMillis":$end}]""")
+    }
+
+    @Test fun examGuardUsesClosedIntervalsAndCoversRetriesAndOldPlans() {
+        val now = System.currentTimeMillis()
+        exams(now + 120_000, now + 600_000)
+        val guard = OrbitExamQuietGuard.read(app)
+        assertTrue(guard.conflicts(now, 30))
+        assertFalse(guard.conflicts(now - 1, 30))
+        assertTrue(guard.conflicts(now + 600_000))
+        assertFalse(guard.conflicts(now + 600_001))
+        assertTrue(guard.blocks(reminder(7, now - 600_000), now))
+        val deadline = reminder(4_000_001)
+        val safe = guard.guard(deadline, now)
+        assertFalse(JSONObject(safe.metadata).getJSONObject("strong").getBoolean("enabled"))
+        assertFalse(OrbitDeadlineStrongSession.isDeadline(safe))
+        assertEquals(deadline.fireAtMillis, safe.fireAtMillis)
+        val test = reminder(2_000_003).copy(payload = "test_strong_reminder")
+        assertSame(test, guard.guard(test, now))
+        OrbitReminderStore.replaceExamWindows(app, "[]")
+        assertFalse(OrbitExamQuietGuard.read(app).blocks(deadline, now))
+    }
+
+    @Test fun examGuardDowngradesBeforePostingWithoutStartingAChallenge() {
+        val now = System.currentTimeMillis()
+        exams(now - 1000, now + 300_000)
+        for (id in listOf(10, 3_000_001, 4_000_001)) {
+            assertTrue(OrbitReminderManager.postNotification(app, reminder(id)))
+            val notice = shadowOf(notifications).getNotification(id)
+            assertEquals(Notification.CATEGORY_REMINDER, notice.category)
+            assertNull(notice.group)
+        }
+        assertFalse(OrbitDeadlineStrongSession.anyActive(app))
+        assertFalse(OrbitStrongSession.isActive(OrbitStrongSession.state(app)))
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test fun newExamStopsBothRunningSessionsAndClearingWindowsNeverRestartsThem() {
+        val controller = Robolectric.buildService(OrbitStrongReminderService::class.java).create()
+        try {
+            val service = controller.get()
+            service.onStartCommand(command(reminder(21)), 0, 1)
+            service.onStartCommand(command(reminder(4_000_001)), 0, 2)
+            assertTrue(OrbitStrongSession.isActive(OrbitStrongSession.state(app)))
+            assertTrue(OrbitDeadlineStrongSession.anyActive(app))
+            val now = System.currentTimeMillis()
+            exams(now, now + 300_000)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+            assertEquals("cancelled", OrbitStrongSession.state(app)!!.getString("phase"))
+            assertEquals("cancelled", OrbitDeadlineStrongSession.states(app).single().getString("phase"))
+            OrbitReminderStore.replaceExamWindows(app, "[]")
+            assertEquals(Service.START_NOT_STICKY, service.onStartCommand(null, 0, 3))
+        } finally {
+            controller.destroy()
+        }
+        for (id in listOf(21, 4_000_001)) {
+            assertEquals(Notification.CATEGORY_REMINDER, shadowOf(notifications).getNotification(id).category)
+        }
+    }
+
     @Test fun courseGuideAndDeadlineActionUseTheSameLocaleAsTheWidget() {
         fun notice(id: Int, tag: String?, body: String = "Body", stop: String = "Stop"): Notification {
             val record = reminder(id)

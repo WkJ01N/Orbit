@@ -3,6 +3,9 @@ import 'dart:math' as math;
 import '../models/course_session.dart';
 import '../models/wemust_attendance.dart';
 import '../models/wemust_sync.dart';
+import 'exam_quiet_guard.dart';
+
+const checkInStrongDurationSeconds = 30;
 
 enum CheckInAlertLevel { none, notification, strong }
 
@@ -26,6 +29,7 @@ CheckInAlertDecision evaluateCheckInAlert({
   List<String> seenIds = const [],
   Set<String> alertedIds = const {},
   WemustSyncSettings settings = const WemustSyncSettings(),
+  List<ExamQuietWindow> examWindows = const [],
 }) {
   final serverNow = record.currTimestamp > 0
       ? record.currTimestamp + nowMillis - (recordReceivedAtMillis ?? nowMillis)
@@ -52,9 +56,16 @@ CheckInAlertDecision evaluateCheckInAlert({
       settings.checkInAlertsEnabled &&
       !alertedIds.contains(id) &&
       (subsequent || remaining == null || remaining <= 300000);
-  final strong = subsequent
+  final requestedStrong = subsequent
       ? settings.strongAlertSubsequentCheckIn
       : settings.strongAlertFirstCheckIn;
+  final strong =
+      requestedStrong &&
+      !conflictsWithExam(
+        examWindows,
+        fireAtMillis: nowMillis,
+        durationSeconds: checkInStrongDurationSeconds,
+      );
   return CheckInAlertDecision(
     !due
         ? CheckInAlertLevel.none

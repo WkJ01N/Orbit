@@ -340,7 +340,7 @@ object OrbitReminderManager {
             .setContentTitle(record.title)
             .setContentText(record.body)
             .setContentIntent(content)
-            .setCategory(Notification.CATEGORY_ALARM)
+            .setCategory(if (strong) Notification.CATEGORY_ALARM else Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion)
             .setAutoCancel(true)
@@ -392,7 +392,9 @@ object OrbitReminderManager {
         return builder.build()
     }
 
-    fun postNotification(context: Context, record: OrbitReminderRecord): Boolean {
+    fun postNotification(context: Context, incoming: OrbitReminderRecord): Boolean {
+        val record = if (JSONObject(incoming.metadata).optJSONObject("strong")?.optBoolean("enabled") == true)
+            OrbitExamQuietGuard.read(context).guard(incoming) else incoming
         val notification = try {
             buildNotification(context, record)
         } catch (error: RuntimeException) {

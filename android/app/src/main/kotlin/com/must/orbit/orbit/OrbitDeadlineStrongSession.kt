@@ -146,10 +146,14 @@ object OrbitDeadlineStrongSession {
             }
         }
     }
-    fun states(context: Context): List<JSONObject> {
+    fun states(context: Context, onActive: (JSONObject) -> Unit = {}): List<JSONObject> {
         val root = mutate(context) { root ->
             val sessions = root.getJSONArray("sessions")
-            for (i in 0 until sessions.length()) advance(sessions.getJSONObject(i),System.currentTimeMillis())
+            for (i in 0 until sessions.length()) {
+                val state = sessions.getJSONObject(i)
+                advance(state, System.currentTimeMillis())
+                if (active(state)) onActive(state)
+            }
         }
         val sessions = root.getJSONArray("sessions")
         return (0 until sessions.length()).map { sessions.getJSONObject(it) }

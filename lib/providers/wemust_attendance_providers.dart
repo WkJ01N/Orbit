@@ -11,6 +11,7 @@ import 'package:orbit/providers/reminder_providers.dart' show localeProvider;
 import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/must_cas_client.dart' show SchoolSyncRequest;
+import 'package:orbit/services/exam_quiet_guard.dart';
 import 'package:orbit/services/schedule_layout_engine.dart' show dateOnly;
 import 'package:orbit/services/semester_service.dart';
 import 'package:orbit/services/term_code.dart';
@@ -347,6 +348,9 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
         .observe(
           attendance: attendance,
           window: window,
+          examWindows: examQuietWindows(
+            ref.read(sessionsProvider).valueOrNull ?? const [],
+          ),
           now: _now(),
           settings: sync.settings,
           labels: lookupAppLocalizations(ref.read(localeProvider)),

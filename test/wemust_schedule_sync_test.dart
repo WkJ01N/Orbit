@@ -354,6 +354,40 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('incremental plan', () {
+    test(
+      'migrates tagged exams and preserves both sides through seat changes and clearing',
+      () {
+        final exam = _course(
+          'CS101',
+          kind: SessionKind.exam,
+        ).copyWith(id: 'wemust_exam:42');
+        CourseSession update(CourseSession stored, String? official) =>
+            planWemustIncrementalSync(
+              termCode: _term,
+              existing: [stored],
+              fetched: [
+                exam.copyWith(note: official, clearNote: official == null),
+              ],
+              syncedAt: _day,
+            ).upsert.single;
+        final old = exam.copyWith(
+          note: '复习第三章\n[WeMUST]\n座位号：A1\n[/WeMUST]\n带学生证',
+        );
+        final first = update(old, '座位号：A2\n考试形式：闭卷');
+        expect(first.note, '复习第三章\n座位号：A2\n考试形式：闭卷\n带学生证');
+        final second = update(
+          first,
+          'Seat number: B12\nAllowed tools: Calculator',
+        );
+        expect(
+          second.note,
+          '复习第三章\nSeat number: B12\nAllowed tools: Calculator\n带学生证',
+        );
+        expect(update(second, null).note, '复习第三章\n带学生证');
+        expect(update(exam.copyWith(note: '座位号：A1'), null).note, isNull);
+      },
+    );
+
     test('never replaces or removes a manual or foreign exam, even by ID', () {
       final exam = _course(
         'CS101',

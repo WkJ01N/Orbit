@@ -57,6 +57,15 @@ class OrbitAttendanceMonitorTest {
             OrbitAttendanceAlertPolicy.History(), now)
     }
 
+    @Test fun examGuardLeavesOnlyAnOrdinaryAttendanceNotification() {
+        seed(strong = true)
+        OrbitReminderStore.replaceExamWindows(app, """[{"startAtMillis":${now + 60000},"endAtMillis":${now + 600000}}]""")
+        sample("during")
+        assertNotNull(posted(OrbitAttendanceNotifications.alertId))
+        assertFalse(OrbitDeadlineStrongSession.anyActive(app))
+        assertNull(shadowOf(app as android.app.Application).nextStartedService)
+    }
+
     @Test fun silentMonitorAndHighPriorityNotificationAreIndependent() {
         val status = OrbitAttendanceNotifications.status(app, labels)
         val silent = manager.getNotificationChannel(status.channelId)

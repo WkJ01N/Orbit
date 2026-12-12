@@ -1543,8 +1543,8 @@ abstract class AppLocalizations {
   /// No description provided for @attendanceCheckDone.
   ///
   /// In en, this message translates to:
-  /// **'Check complete. {completed} checked in, {missed} missed, {none} with no roll call.'**
-  String attendanceCheckDone(int completed, int missed, int none);
+  /// **'Check complete. {completed} checked in, {partial} partial, {missed} missed, {none} with no roll call.'**
+  String attendanceCheckDone(int completed, int partial, int missed, int none);
 
   /// No description provided for @attendanceCheckActive.
   ///
@@ -1725,6 +1725,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Checked in via Zoom'**
   String get attendanceZoom;
+
+  /// No description provided for @attendancePartialShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Partial'**
+  String get attendancePartialShort;
+
+  /// No description provided for @attendancePartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Partial {count}/{total}'**
+  String attendancePartial(int count, int total);
 
   /// No description provided for @attendanceCount.
   ///

@@ -176,6 +176,19 @@ object OrbitReminderStore {
         return db
     }
 
+    private const val examWindowsKey = "exam_quiet_windows"
+
+    internal fun replaceExamWindows(context: Context, raw: String) {
+        OrbitExamQuietGuard.parse(raw) // Validate the complete replacement before committing.
+        updateMetadata(context, mapOf(examWindowsKey to raw))
+    }
+
+    internal fun examQuietGuard(context: Context): OrbitExamQuietGuard = open(context).use { db ->
+        db.rawQuery("SELECT value FROM metadata WHERE key=?", arrayOf(examWindowsKey)).use {
+            OrbitExamQuietGuard.parse(if (it.moveToFirst()) it.getString(0) else "[]")
+        }
+    }
+
     /** Read afresh: SharedPreferences caches cannot synchronize the two processes. */
     fun metadata(context: Context): Map<String, String> = open(context).use { db ->
         buildMap {

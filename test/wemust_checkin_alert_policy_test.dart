@@ -7,6 +7,7 @@ import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/wemust_attendance.dart';
 import 'package:orbit/models/wemust_sync.dart';
+import 'package:orbit/services/exam_quiet_guard.dart';
 import 'package:orbit/services/strong_session_service.dart';
 import 'package:orbit/services/wemust_checkin_alert_policy.dart';
 import 'package:orbit/services/wemust_checkin_alerts.dart';
@@ -36,6 +37,29 @@ void main() {
   const done = WemustSignHistoryEntry(status: 'SIGNED');
   const missed = WemustSignHistoryEntry(status: 'NOT');
   const prior = WemustLessonAttendanceSummary(lessonId: 7, entries: [done]);
+
+  test(
+    'both roll call levels use the local exam clock and include the ring tail',
+    () {
+      const options = WemustSyncSettings(
+        strongAlertFirstCheckIn: true,
+        strongAlertSubsequentCheckIn: true,
+      );
+      for (final summary in [null, prior]) {
+        CheckInAlertLevel level(int start) => evaluateCheckInAlert(
+          record: record(),
+          nowMillis: local,
+          summary: summary,
+          settings: options,
+          examWindows: [ExamQuietWindow(start, start + 600000)],
+        ).level;
+        expect(level(local - 600000), CheckInAlertLevel.notification);
+        expect(level(local), CheckInAlertLevel.notification);
+        expect(level(local + 120000), CheckInAlertLevel.notification);
+        expect(level(local + 120001), CheckInAlertLevel.strong);
+      }
+    },
+  );
 
   test('defaults, JSON and independent strong levels for all combinations', () {
     final defaults = WemustSyncSettings.fromJson({});
@@ -250,7 +274,7 @@ void main() {
       final labels = lookupAppLocalizations(const Locale('en'));
       const settings = WemustSyncSettings(strongAlertSubsequentCheckIn: true);
       final window = AttendanceWindow(now, now.add(const Duration(hours: 1)));
-      Future<void> sample(WemustSignRecord value) async {
+      Future<void> sample(WemustSignRecord value, {bool quiet = false}) async {
         final bridge = WemustCheckInAlerts(
           storage: store,
           platform: TargetPlatform.windows,
@@ -266,6 +290,9 @@ void main() {
           attendance: resolveWemustAttendance(nowMillis: local, record: value),
           now: now,
           window: window,
+          examWindows: [
+            if (quiet) const ExamQuietWindow(local, local + 300000),
+          ],
           settings: settings,
           labels: labels,
         );
@@ -282,8 +309,11 @@ void main() {
       expect(data['xml'], contains('Roll call #2'));
       await sample(record(id: 'b', status: 'RESIGN'));
       expect(calls.last.method, 'strongAttendanceCancel');
-      await sample(record(id: 'c', remaining: 600000));
+      await sample(record(id: 'c', remaining: 600000), quiet: true);
       expect(calls.last.arguments, contains('Roll call #3'));
+      final quiet = jsonDecode(calls.last.arguments as String);
+      expect(quiet['strong']['enabled'], isFalse);
+      expect(quiet['acknowledgementMode'], isNull);
       await WemustCheckInAlerts(
         storage: store,
         platform: TargetPlatform.windows,

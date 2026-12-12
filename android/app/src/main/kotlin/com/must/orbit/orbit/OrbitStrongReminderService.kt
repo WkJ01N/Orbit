@@ -96,6 +96,11 @@ class OrbitStrongReminderService : Service() {
             // MainActivity already opened the persisted challenge. A delayed UI
             // command must never deliver its snapshot into a newer challenge.
             if (opened) return requestRefresh(context)
+            val safe = OrbitExamQuietGuard.read(context).guard(record)
+            if (safe !== record) {
+                degradeDeadline(context, record)
+                return OrbitReminderManager.postNotification(context, safe)
+            }
             val intent = Intent(context, OrbitStrongReminderService::class.java)
                 .putExtra("record", record.toJson().toString())
             trackStart(context, intent)
@@ -158,7 +163,11 @@ class OrbitStrongReminderService : Service() {
                 incoming = record
                 // Promotion has a short OS deadline. Never wait on either SQLite writer first.
                 if (!running) promote(record)
-                if (!OrbitReminderLedger.acknowledged(this, record)) {
+                val safe = OrbitExamQuietGuard.read(this).guard(record)
+                if (safe !== record) {
+                    degradeDeadline(this, record)
+                    queueOrdinary(safe)
+                } else if (!OrbitReminderLedger.acknowledged(this, record)) {
                     if (OrbitDeadlineStrongSession.isDeadline(record)) {
                         OrbitDeadlineStrongSession.start(this, record)
                     } else if (OrbitStrongSession.isActive(OrbitStrongSession.start(this, record))) {
@@ -238,11 +247,28 @@ class OrbitStrongReminderService : Service() {
         }
     }
 
+    private fun queueOrdinary(record: OrbitReminderRecord) = safely("exam_notification") {
+        OrbitReminderManager.buildNotification(this, record)?.let {
+            finalNotices[record.notificationId] = it
+        }
+    }
+
     private fun tick(): Boolean {
         try {
-            if (OrbitDeadlineStrongSession.foreground(this)) OrbitDeadlineStrongSession.open(this, refreshPlayer = false)
-            val course = OrbitStrongSession.state(this)
-            val deadlines = OrbitDeadlineStrongSession.states(this)
+            val guard = OrbitExamQuietGuard.read(this)
+            val at = System.currentTimeMillis()
+            if (foreground?.payload != OrbitExamQuietGuard.TEST && guard.overlaps(at, at)) mute()
+            val quiet = mutableListOf<OrbitReminderRecord>()
+            val course = OrbitStrongSession.playbackState(this, guard, quiet)
+            var deadlines = OrbitDeadlineStrongSession.states(this) { guard.quietActive(it, quiet) }
+            if (quiet.isNotEmpty()) {
+                mute()
+                quiet.forEach(::queueOrdinary)
+            }
+            if (OrbitDeadlineStrongSession.foreground(this)) {
+                OrbitDeadlineStrongSession.open(this, refreshPlayer = false)
+                deadlines = OrbitDeadlineStrongSession.states(this)
+            }
             val activeCourse = course?.takeIf(OrbitStrongSession::isActive)
             val activeDeadlines = deadlines.filter(OrbitDeadlineStrongSession::active)
             // Expired records stay in the store for deduplication. Only announce
@@ -366,7 +392,7 @@ class OrbitStrongReminderService : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun requestFocus(audio: AudioManager, attributes: AudioAttributes, target: MediaPlayer): Boolean {
+    private fun requestFocus(audio: AudioManager, attributes: AudioAttributes, target: MediaPlayer, record: OrbitReminderRecord): Boolean {
         val listener = AudioManager.OnAudioFocusChangeListener { change ->
             // A late loss from the previous round must never stop its successor.
             if (target === player) {
@@ -375,7 +401,7 @@ class OrbitStrongReminderService : Service() {
                         AudioManager.AUDIOFOCUS_LOSS -> releaseAudio()
                         AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
                         AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (target.isPlaying) target.pause()
-                        AudioManager.AUDIOFOCUS_GAIN -> if (!target.isPlaying) target.start()
+                        AudioManager.AUDIOFOCUS_GAIN -> if (!target.isPlaying && canPlay(record)) target.start()
                     }
                 } catch (error: Exception) {
                     releaseAudio()
@@ -408,7 +434,14 @@ class OrbitStrongReminderService : Service() {
         if (record.notificationId == OrbitAttendanceNotifications.alertId && JSONObject(record.metadata).optBoolean("attendance"))
             OrbitAttendanceNotifications.alertChannel else OrbitReminderManager.channelId
 
+    private fun canPlay(record: OrbitReminderRecord): Boolean {
+        if (record.payload == OrbitExamQuietGuard.TEST) return true
+        val now = System.currentTimeMillis()
+        return !OrbitExamQuietGuard.read(this).overlaps(now, now)
+    }
+
     private fun play(record: OrbitReminderRecord) {
+        if (!canPlay(record)) return
         val settings = JSONObject(record.metadata).optJSONObject("strong") ?: JSONObject()
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = playbackChannel(record)
@@ -437,8 +470,8 @@ class OrbitStrongReminderService : Service() {
                 target.setOnPreparedListener {
                     if (it !== player) return@setOnPreparedListener
                     try {
-                        check(requestFocus(audio, attributes, it)) { "Audio focus denied" }
-                        it.start()
+                        check(requestFocus(audio, attributes, it, record)) { "Audio focus denied" }
+                        if (canPlay(record)) it.start() else mute()
                     } catch (error: Exception) {
                         audioFailure(record, error)
                     }

@@ -8,6 +8,7 @@ import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_operation.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/services/wemust_lesson_mapper.dart' show visibleExamNote;
 
 class SessionNoteSheet extends ConsumerStatefulWidget {
   const SessionNoteSheet({super.key, required this.session});
@@ -32,7 +33,10 @@ class _SessionNoteSheetState extends ConsumerState<SessionNoteSheet> {
   @override
   void initState() {
     super.initState();
-    _noteController = TextEditingController(text: widget.session.note ?? '');
+    final session = widget.session;
+    _noteController = TextEditingController(
+      text: session.isExam ? visibleExamNote(session.note) : session.note,
+    );
   }
 
   @override

@@ -62,10 +62,12 @@ internal object OrbitAttendanceNotifications {
             decision.remaining == null -> labels.getString("first")
             else -> labels.getJSONArray("minutes").getString(((decision.remaining - 1) / 60_000).toInt().coerceIn(0, 4))
         }
-        val strong = decision.level == OrbitAttendanceAlertPolicy.Level.STRONG
+        // Both the monitor service and foreground observations use this path.
+        val strong = decision.level == OrbitAttendanceAlertPolicy.Level.STRONG &&
+            !OrbitExamQuietGuard.read(context).conflicts(now)
         val meta = JSONObject().put("attendance", true).put("until", until)
-            .put("acknowledgementMode", "openApp")
             .put("strong", JSONObject().put("enabled", strong).put("durationSeconds", 30))
+        if (strong) meta.put("acknowledgementMode", "openApp")
         val record = OrbitReminderRecord(alertId, alertId, now, title, labels.getString("action"), null,
             "wemust_attendance", labels.getString("channel"), "", false, meta.toString())
         return OrbitReminderManager.postNotification(context, record)

@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/models/course_session.dart';
+import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/notification_copy.dart';
 import 'package:orbit/models/reminder_alarm_spec.dart';
 import 'package:orbit/models/reminder_settings.dart';
@@ -12,8 +15,10 @@ import 'package:orbit/models/custom_reminder_rule.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:orbit/services/reminder_scheduler.dart';
+import 'package:orbit/services/strong_session_service.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/services/windows_notification_worker.dart';
+import 'archive_and_first_class_test.dart' show sampleClass;
 
 class _Backend implements WindowsNotificationBackend {
   void Function(String?)? onTap;
@@ -74,6 +79,110 @@ ReminderAlarmSpec _spec(int id) => ReminderAlarmSpec(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'exam windows replace the native plan and guard SQL before worker delivery',
+    () async {
+      if (!Platform.isWindows) return;
+      await initializeDateFormatting();
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      final dir = await Directory.systemTemp.createTemp('orbit_exam_test_');
+      final db = await AppDatabase.open(dir.path);
+      final worker = WindowsNotificationWorker(backendFactory: _Backend.new);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final plans = <List<dynamic>>[];
+      final batches = <String>[];
+      messenger.setMockMethodCallHandler(StrongSessionService.windows, (
+        call,
+      ) async {
+        if (call.method == 'strongExamWindows') {
+          plans.add(jsonDecode(call.arguments as String));
+        }
+        if (call.method.startsWith('scheduleStrong')) batches.add(call.method);
+        return null;
+      });
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(StrongSessionService.windows, null);
+        worker.dispose();
+        await db.close();
+        await dir.delete(recursive: true);
+      });
+      final now = DateTime(2026, 12, 12, 9);
+      final exam = sampleClass(
+        'exam',
+        now.add(const Duration(hours: 1)),
+      ).copyWith(kind: SessionKind.exam, examReminderEnabled: false);
+      final course = sampleClass(
+        'inside',
+        exam.startAt.add(const Duration(minutes: 30)),
+      );
+      final scheduler = ReminderScheduler.forTesting(
+        windows: worker,
+        now: () => now,
+      )..database = db;
+      final copy = notificationCopyFor(const Locale('en'));
+      await scheduler.rescheduleAll(
+        upcomingSessions: [exam, course],
+        allSessions: [exam, course],
+        settings: ReminderSettings(
+          nextDaySummaryEnabled: false,
+          strong: const StrongReminderSettings(
+            enabled: true,
+            types: {StrongReminderType.classLead, StrongReminderType.checkIn},
+          ),
+          customRules: [
+            CustomReminderRule(
+              id: 'r',
+              name: 'Rule',
+              activeFrom: now,
+              strength: ReminderStrength.strong,
+              sendCount: 2,
+              intervalSeconds: 60,
+            ),
+          ],
+        ),
+        deadlines: [
+          Deadline(
+            id: 'd',
+            subject: 'Lab',
+            title: 'Due',
+            dueAt: exam.endAt,
+            leadMinutes: const [30],
+            strongReminderEnabled: true,
+          ),
+        ],
+        copy: copy,
+        requestPermissions: false,
+      );
+      expect(plans.single.single, {
+        'startAtMillis': exam.startAt.millisecondsSinceEpoch,
+        'endAtMillis': exam.endAt
+            .add(const Duration(minutes: 5))
+            .millisecondsSinceEpoch,
+      });
+      expect(batches, isEmpty);
+      final rows = await db.reminderSchedules();
+      expect(rows, hasLength(5));
+      for (final row in rows) {
+        final spec = ReminderAlarmSpec.fromJson(
+          jsonDecode(row['spec'] as String),
+        );
+        expect(spec.strong.enabled, isFalse);
+        expect(spec.acknowledgementMode, isNull);
+      }
+      expect(await worker.pendingIds(), hasLength(5));
+      await scheduler.rescheduleAll(
+        upcomingSessions: const [],
+        allSessions: [exam.copyWith(archivedAt: now)],
+        settings: const ReminderSettings(nextDaySummaryEnabled: false),
+        copy: copy,
+        requestPermissions: false,
+      );
+      expect(plans.last, isEmpty);
+      expect(await worker.pendingIds(), isEmpty);
+    },
+  );
   test(
     'Windows queues only the earliest 3000 and persists every remaining send',
     () async {

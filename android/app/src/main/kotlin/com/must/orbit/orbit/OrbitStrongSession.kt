@@ -101,6 +101,11 @@ object OrbitStrongSession {
 
     fun state(context: Context) = mutate(context)
 
+    internal fun playbackState(context: Context, guard: OrbitExamQuietGuard,
+        notices: MutableList<OrbitReminderRecord>) = mutate(context) { state, _ ->
+        guard.quietActive(state, notices)
+    }
+
     fun open(context: Context) = mutate(context) { s, now ->
         if (s.optString("phase") == "ringing" && !s.optBoolean("opened")) {
             val seconds = (s.optJSONObject("settings")?.optInt("prepareSeconds", 15) ?: 15).coerceIn(5, 60)

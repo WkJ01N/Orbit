@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/features/reminder/strong_badge.dart';
+import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/custom_reminder_rule.dart';
 import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/providers/database_providers.dart';
@@ -28,6 +29,44 @@ ReminderSettings _settings = const ReminderSettings();
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  test(
+    'badges exclude fully guarded leads, check-ins and custom rules',
+    () async {
+      final start = DateTime.now().add(const Duration(days: 2));
+      final exam = sampleClass(
+        'exam',
+        start,
+      ).copyWith(kind: SessionKind.exam, examReminderEnabled: false);
+      final inside = sampleClass(
+        'inside',
+        start.add(const Duration(minutes: 30)),
+      );
+      final safe = sampleClass('safe', start.add(const Duration(hours: 3)));
+      final settings = ReminderSettings(
+        strong: const StrongReminderSettings(
+          enabled: true,
+          types: {StrongReminderType.classLead, StrongReminderType.checkIn},
+        ),
+        customRules: [
+          CustomReminderRule(
+            id: 'r',
+            name: 'Rule',
+            activeFrom: DateTime.now(),
+            strength: ReminderStrength.strong,
+          ),
+        ],
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(_Db()),
+          effectiveReminderSettingsProvider.overrideWith((_) async => settings),
+          sessionsProvider.overrideWith((_) async => [exam, inside, safe]),
+        ],
+      );
+      addTearDown(container.dispose);
+      expect(await container.read(strongCourseIdsProvider.future), {'safe'});
+    },
+  );
   test(
     'badges honor first-period filtering, explicit rules, aliases and archive exclusion',
     () async {

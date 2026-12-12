@@ -53,6 +53,31 @@ class ReminderAlarmSpec {
   final String acknowledgeLabel;
   final String stopLabel;
 
+  /// Keep the occurrence identity, delivery receipts and tap target intact.
+  ReminderAlarmSpec asOrdinary() => ReminderAlarmSpec(
+    alarmId: alarmId,
+    notificationId: notificationId,
+    title: title,
+    body: body,
+    payload: payload,
+    fireAt: fireAt,
+    bigText: bigText,
+    localeTag: localeTag,
+    courseName: courseName,
+    courseStartAt: courseStartAt,
+    courseEndAt: courseEndAt,
+    ruleId: ruleId,
+    sessionId: sessionId,
+    deadlineId: deadlineId,
+    leadMinutes: leadMinutes,
+    sendIndex: sendIndex,
+    originalFireAt: originalFireAt,
+    catchUp: catchUp,
+    strong: strong.copyWith(enabled: false),
+    acknowledgeLabel: acknowledgeLabel,
+    stopLabel: stopLabel,
+  );
+
   Map<String, dynamic> toJson() {
     return {
       'alarmId': alarmId,

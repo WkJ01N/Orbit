@@ -527,37 +527,97 @@ var warning = "请输入验证码";
         expect(active.updatedAt.millisecondsSinceEpoch, 1000);
         expect(
           classify(entries: [signed, missed]).kind,
-          WemustAttendanceKind.completed,
+          WemustAttendanceKind.partial,
         );
         expect(classify(entries: [signed, missed]).completedCount, 1);
         expect(classify(entries: [signed, missed]).totalCount, 2);
       },
     );
 
-    test('ignores placeholder ids, missing records and unknown statuses', () {
-      for (final id in [null, '', ' ', ' -1', '0', 'null', 'None']) {
+    test(
+      'teacher override passes the meeting without changing the underlying fraction',
+      () {
+        const late = WemustSignHistoryEntry(status: 'RESIGN');
+        for (final entries in [
+          [late, missed],
+          [signed, missed, missed],
+          [signed, late, missed],
+        ]) {
+          final result = classify(entries: entries);
+          expect(result.kind, WemustAttendanceKind.partial);
+          final allowed = classify(entries: entries, teacher: true);
+          expect(allowed.kind, WemustAttendanceKind.completed);
+          expect(allowed.completedCount, result.completedCount);
+          expect(allowed.totalCount, entries.length);
+          expect(
+            classify(
+              entries: entries,
+              teacher: true,
+              record: const WemustSignRecord(id: 'open', status: 'NOT'),
+            ).kind,
+            WemustAttendanceKind.active,
+          );
+        }
         expect(
-          classify(
-            record: WemustSignRecord(id: id, status: 'NOT'),
-          ).kind,
-          WemustAttendanceKind.none,
+          classify(entries: [late, signed]).kind,
+          WemustAttendanceKind.completed,
         );
-      }
-      expect(classify().kind, WemustAttendanceKind.none);
-      expect(
-        classify(
-          entries: [
-            missed,
-            const WemustSignHistoryEntry(status: 'UNKNOWN'),
-          ],
-        ).kind,
-        WemustAttendanceKind.none,
+        expect(
+          classify(entries: [missed, missed], teacher: true).kind,
+          WemustAttendanceKind.completed,
+        );
+      },
+    );
+
+    test('counts every batch outcome independently through finish', () {
+      var batch = const WemustAttendanceBatchProgress(
+        scope: WemustAttendanceBatchScope.allTerms,
+        total: 6,
       );
+      for (final kind in [...WemustAttendanceKind.values, null]) {
+        batch = batch.advance(kind);
+      }
+      batch = batch.finish();
       expect(
-        classify(entries: [missed, missed]).kind,
-        WemustAttendanceKind.missed,
+        [
+          batch.completedCount,
+          batch.partialCount,
+          batch.missedCount,
+          batch.noneCount,
+          batch.failedCount,
+          batch.activeCount,
+        ],
+        [1, 1, 1, 1, 1, 1],
       );
     });
+
+    test(
+      'ignores placeholder ids and counts zero completed history as missed',
+      () {
+        for (final id in [null, '', ' ', ' -1', '0', 'null', 'None']) {
+          expect(
+            classify(
+              record: WemustSignRecord(id: id, status: 'NOT'),
+            ).kind,
+            WemustAttendanceKind.none,
+          );
+        }
+        expect(classify().kind, WemustAttendanceKind.none);
+        expect(
+          classify(
+            entries: [
+              missed,
+              const WemustSignHistoryEntry(status: 'UNKNOWN'),
+            ],
+          ).kind,
+          WemustAttendanceKind.missed,
+        );
+        expect(
+          classify(entries: [missed, missed]).kind,
+          WemustAttendanceKind.missed,
+        );
+      },
+    );
 
     test(
       'live and historical signs are not double counted, even with different sources',
@@ -920,8 +980,8 @@ var warning = "请输入验证码";
             endAt: _session().endAt.subtract(const Duration(days: 1)),
           ),
         );
-        expect(current.kind, WemustAttendanceKind.completed);
-        expect(prior.kind, WemustAttendanceKind.completed);
+        expect(current.kind, WemustAttendanceKind.partial);
+        expect(prior.kind, WemustAttendanceKind.partial);
         expect(f.transport.paths.where((p) => p == _live), hasLength(2));
         expect(f.transport.paths.where((p) => p == _range), hasLength(1));
       },
@@ -990,7 +1050,7 @@ var warning = "请输入验证码";
         );
         expect(pair.first, same(pair.last));
         expect(f.transport.paths, [_range, _live, _primary, _teacher]);
-        expect(pair.first.kind, WemustAttendanceKind.completed);
+        expect(pair.first.kind, WemustAttendanceKind.partial);
         f.now = _start.add(const Duration(seconds: 14));
         expect(
           await f.service.fetchSessionAttendance(session),
@@ -1056,7 +1116,7 @@ var warning = "请输入验证码";
         expired = true;
         expect(
           (await f.service.fetchSessionAttendance(_session())).kind,
-          WemustAttendanceKind.completed,
+          WemustAttendanceKind.partial,
         );
         expect(f.transport.paths.where((p) => p == _live), hasLength(2));
       },
@@ -1208,14 +1268,15 @@ var warning = "请输入验证码";
         expect(results, hasLength(6));
         expect(results.keys, isNot(contains('session-2')));
         expect(results['session-3']!.kind, WemustAttendanceKind.missed);
-        expect(results['session-7']!.kind, WemustAttendanceKind.completed);
+        expect(results['session-7']!.kind, WemustAttendanceKind.partial);
         expect(updates.map((p) => p.processed), [0, 1, 2, 3, 4, 5, 6, 7, 7]);
         final done = updates.last;
         expect(done.running, isFalse);
         expect(done.cancelled, isFalse);
         expect(done.total, 7);
         expect(done.failedCount, 1);
-        expect(done.completedCount, 4);
+        expect(done.completedCount, 0);
+        expect(done.partialCount, 4);
         expect(done.missedCount, 1);
         expect(done.noneCount, 1);
         expect(done.activeCount, 0);
@@ -1242,7 +1303,7 @@ var warning = "请输入验证码";
         final results = await f.service.checkSessionsAttendanceBatch(sessions);
         expect(
           results.values.map((row) => row.kind),
-          everyElement(WemustAttendanceKind.completed),
+          everyElement(WemustAttendanceKind.partial),
         );
         expect(results, hasLength(3));
         expect(f.transport.paths.where((p) => p == '/'), hasLength(1));
@@ -1397,7 +1458,7 @@ var warning = "请输入验证码";
         gate.complete();
         await tester.pump(const Duration(milliseconds: 500));
         expect(f.cache.writes, 1);
-        expect(f.cache.rows[session.id]!.kind, WemustAttendanceKind.completed);
+        expect(f.cache.rows[session.id]!.kind, WemustAttendanceKind.partial);
         expect(f.cache.rows['previous-week'], isNotNull);
         container.dispose();
         await tester.pump();
@@ -1409,7 +1470,7 @@ var warning = "请输入验证码";
         final sync = container.read(wemustSyncProvider.notifier);
         expect(
           container.read(wemustAttendanceProvider).bySession[session.id]!.kind,
-          WemustAttendanceKind.completed,
+          WemustAttendanceKind.partial,
         );
         expect(restarted.transport.paths, [_global]);
         await sync.updateSettings(
@@ -1552,7 +1613,7 @@ var warning = "请输入验证码";
         expect(read().matchedSession, isNull);
         expect(
           read().bySession[session.id]?.kind,
-          WemustAttendanceKind.completed,
+          WemustAttendanceKind.partial,
         );
         expect(f.transport.paths.where((p) => p == _global), hasLength(2));
         container.dispose();
@@ -1652,7 +1713,7 @@ var warning = "请输入验证码";
         expect(read().bySession.keys, [session.id]);
         expect(
           read().bySession[session.id]?.kind,
-          WemustAttendanceKind.completed,
+          WemustAttendanceKind.partial,
         );
         block = true;
         final refresh = monitor.refreshSession(session, force: true);

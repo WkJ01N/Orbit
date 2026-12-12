@@ -173,7 +173,7 @@ class GridSessionChip extends ConsumerWidget {
           borderRadius: radius,
           side: BorderSide(
             color: checkingIn && !selectionActive && !selected
-                ? attendanceOrange
+                ? attendanceActiveStroke(colorScheme)
                 : framed
                 ? colorScheme.primary
                 : colorScheme.outlineVariant,

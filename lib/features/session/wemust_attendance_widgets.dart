@@ -16,13 +16,19 @@ AttendanceBadgeData? attendanceBadgeFor(WemustSessionAttendance? value) {
   return (
     kind: value.kind,
     fraction:
-        value.kind == WemustAttendanceKind.completed && value.totalCount > 1
+        value.kind == WemustAttendanceKind.partial ||
+            (value.kind == WemustAttendanceKind.completed &&
+                value.totalCount > 1 &&
+                value.completedCount == value.totalCount)
         ? '${value.completedCount}/${value.totalCount}'
         : null,
   );
 }
 
-const attendanceOrange = Color(0xFFE87913);
+Color attendanceActiveStroke(ColorScheme scheme) =>
+    scheme.brightness == Brightness.dark
+    ? const Color(0xFF69C8FF)
+    : const Color(0xFF0072CE);
 
 ({Color ink, Color fill}) attendanceColors(
   ColorScheme scheme,
@@ -32,20 +38,24 @@ const attendanceOrange = Color(0xFFE87913);
   return switch (kind) {
     WemustAttendanceKind.active =>
       dark
-          ? (ink: const Color(0xFFFFBF82), fill: const Color(0xFF502C0C))
-          : (ink: const Color(0xFF914000), fill: const Color(0xFFFFE9D1)),
+          ? (ink: const Color(0xFF8BD6FF), fill: const Color(0xFF083653))
+          : (ink: const Color(0xFF005A9C), fill: const Color(0xFFE0F2FF)),
     WemustAttendanceKind.completed =>
       dark
           ? (ink: const Color(0xFF8BE2B0), fill: const Color(0xFF103D29))
           : (ink: const Color(0xFF14643C), fill: const Color(0xFFDCF7E7)),
-    WemustAttendanceKind.missed => (
-      ink: scheme.onErrorContainer,
-      fill: scheme.errorContainer,
-    ),
-    WemustAttendanceKind.none => (
-      ink: scheme.onSurfaceVariant,
-      fill: scheme.surfaceContainerHighest,
-    ),
+    WemustAttendanceKind.partial =>
+      dark
+          ? (ink: const Color(0xFFF5CF6B), fill: const Color(0xFF423308))
+          : (ink: const Color(0xFF7A5300), fill: const Color(0xFFFFF3CC)),
+    WemustAttendanceKind.missed =>
+      dark
+          ? (ink: const Color(0xFFFFB4B2), fill: const Color(0xFF551B20))
+          : (ink: const Color(0xFFA31E27), fill: const Color(0xFFFFE7E7)),
+    WemustAttendanceKind.none =>
+      dark
+          ? (ink: const Color(0xFFD0D3DA), fill: const Color(0xFF36393F))
+          : (ink: const Color(0xFF50545C), fill: const Color(0xFFEEF0F3)),
   };
 }
 
@@ -56,6 +66,7 @@ class AttendancePill extends StatelessWidget {
     required this.label,
     this.iconOnly = false,
     this.compact = false,
+    this.semanticLabel,
   });
 
   factory AttendancePill.badge(
@@ -67,11 +78,16 @@ class AttendancePill extends StatelessWidget {
     kind: badge.kind,
     iconOnly: iconOnly,
     compact: compact,
+    semanticLabel:
+        badge.kind == WemustAttendanceKind.partial && badge.fraction != null
+        ? '${l10n.attendancePartialShort} ${badge.fraction}'
+        : null,
     label:
         badge.fraction ??
         switch (badge.kind) {
           WemustAttendanceKind.active => l10n.attendanceActiveShort,
           WemustAttendanceKind.completed => l10n.attendanceSignedShort,
+          WemustAttendanceKind.partial => l10n.attendancePartialShort,
           WemustAttendanceKind.missed => l10n.attendanceMissedShort,
           WemustAttendanceKind.none => l10n.attendanceNone,
         },
@@ -79,6 +95,7 @@ class AttendancePill extends StatelessWidget {
 
   final WemustAttendanceKind kind;
   final String label;
+  final String? semanticLabel;
   final bool iconOnly;
   final bool compact;
 
@@ -103,18 +120,18 @@ class AttendancePill extends StatelessWidget {
                 switch (kind) {
                   WemustAttendanceKind.active => Icons.circle,
                   WemustAttendanceKind.completed => Icons.check_rounded,
+                  WemustAttendanceKind.partial => Icons.timelapse_rounded,
                   WemustAttendanceKind.missed => Icons.close_rounded,
                   WemustAttendanceKind.none => Icons.remove_rounded,
                 },
-                color: kind == WemustAttendanceKind.active
-                    ? attendanceOrange
-                    : colors.ink,
+                color: colors.ink,
                 size: 11,
                 applyTextScaling: false,
-                semanticLabel: label,
+                semanticLabel: semanticLabel ?? label,
               )
             : Text(
                 label,
+                semanticsLabel: semanticLabel,
                 style: theme.textTheme.labelSmall?.copyWith(
                   fontWeight: FontWeight.w700,
                   height: compact ? 1.15 : null,

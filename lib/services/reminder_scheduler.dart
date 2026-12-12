@@ -22,6 +22,7 @@ import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/services/android_native_reminder_service.dart';
 import 'package:orbit/services/reminder_alarm_planner.dart';
 import 'package:orbit/services/deadline_reminder_planner.dart';
+import 'package:orbit/services/exam_quiet_guard.dart';
 import 'package:orbit/services/reminder_id_ranges.dart';
 import 'package:orbit/services/windows_notification_worker.dart';
 
@@ -334,6 +335,22 @@ class ReminderScheduler {
     allSessions = allSessions
         .where((s) => !s.archived && s.deletedAt == null)
         .toList();
+    final examWindows = examQuietWindows(allSessions);
+    if (Platform.isAndroid || Platform.isWindows) {
+      // Publish even an empty list, before permission prompts or replacing
+      // pending jobs. The worker may already be playing an earlier plan.
+      final nowMillis = _now().millisecondsSinceEpoch;
+      try {
+        await StrongSessionService.channel.invokeMethod<void>(
+          'strongExamWindows',
+          jsonEncode(
+            examWindows.where((w) => w.endAtMillis >= nowMillis).toList(),
+          ),
+        );
+      } on MissingPluginException {
+        // Platform-independent tests have no native worker.
+      }
+    }
     if (requestPermissions) {
       await initialize(copy: copy);
     } else {
@@ -402,7 +419,7 @@ class ReminderScheduler {
             plannedAt: now,
           )
         : null;
-    final specs = <ReminderAlarmSpec>[
+    final builtins = <ReminderAlarmSpec>[
       ...buildReminderAlarmSpecs(
         upcomingSessions: upcomingSessions,
         allSessions: allSessions,
@@ -441,6 +458,7 @@ class ReminderScheduler {
           text: copy.deadlineText,
         ),
     ];
+    var custom = <ReminderAlarmSpec>[];
     if (db != null) {
       if (Platform.isWindows) {
         try {
@@ -471,7 +489,7 @@ class ReminderScheduler {
         );
       }
       final deliveryStates = await db.reminderDeliveryStates();
-      final custom = planCustomReminders(
+      custom = planCustomReminders(
         sessions: allSessions,
         periodPlans: periodPlans,
         rules: settings.customRules,
@@ -490,12 +508,18 @@ class ReminderScheduler {
         stopLabel: copy.stopLabel,
         weekdayNames: copy.weekdayNames,
       );
+    }
+    // Guard before materialization too: native replenishment can read later
+    // custom occurrences directly from the database after a restart.
+    final guarded = applyExamQuietGuard([...builtins, ...custom], examWindows);
+    final specs = guarded.take(builtins.length).toList();
+    if (db != null) {
       final keys = Platform.isWindows
           ? await db.storeWindowsBuiltinSchedules(specs)
           : <String>{};
       final groups = <(String?, String?)>{};
       for (final spec in await db.materializeReminderSchedules(
-        custom,
+        guarded.sublist(builtins.length),
         timeMetadata: timeMetadata,
       )) {
         keys.add(customReminderDeliveryKey(spec));
@@ -1035,6 +1059,7 @@ class ReminderScheduler {
     'fireAtMillis': spec.fireAt.millisecondsSinceEpoch,
     'key': '${spec.alarmId}:${spec.fireAt.millisecondsSinceEpoch}',
     'xml': windowsReminderXml(spec),
+    'normalXml': windowsReminderXml(spec.asOrdinary()),
   };
 
   Future<_ScheduleAttempt> _scheduleSpec(

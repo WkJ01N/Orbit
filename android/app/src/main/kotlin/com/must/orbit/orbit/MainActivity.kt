@@ -222,6 +222,12 @@ class MainActivity : FlutterActivity() {
                         try { result.success(OrbitDeadlineStrongSession.eventsHandled(this,(call.argument<List<String>>("ids") ?: emptyList()).toSet()).toString()) }
                         catch(e: Exception) { result.error("deadline_events",e.message,null) }
                     }
+                    "strongExamWindows" -> {
+                        try {
+                            OrbitReminderStore.replaceExamWindows(this, call.arguments as String)
+                            result.success(null)
+                        } catch (e: Exception) { result.error("exam_windows", e.message, null) }
+                    }
                     "deadlineStrongReconcile" -> {
                         try {
                             val array=org.json.JSONArray(call.arguments as String)

@@ -839,8 +839,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String attendanceCheckDone(int completed, int missed, int none) {
-    return 'Check complete. $completed checked in, $missed missed, $none with no roll call.';
+  String attendanceCheckDone(int completed, int partial, int missed, int none) {
+    return 'Check complete. $completed checked in, $partial partial, $missed missed, $none with no roll call.';
   }
 
   @override
@@ -982,6 +982,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get attendanceZoom => 'Checked in via Zoom';
+
+  @override
+  String get attendancePartialShort => 'Partial';
+
+  @override
+  String attendancePartial(int count, int total) {
+    return 'Partial $count/$total';
+  }
 
   @override
   String attendanceCount(int count, int total) {

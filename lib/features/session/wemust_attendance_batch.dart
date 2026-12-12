@@ -20,6 +20,7 @@ String _feedback(AppLocalizations l, WemustAttendanceBatchProgress result) {
   return [
     l.attendanceCheckDone(
       result.completedCount,
+      result.partialCount,
       result.missedCount,
       result.noneCount,
     ),

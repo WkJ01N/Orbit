@@ -269,6 +269,7 @@ void main() {
 
   test('removes only the official block and preserves a handwritten note', () {
     final official = _map(_exam).note!;
+    expect(official, isNot(contains('WeMUST')));
     expect(mergeWemustExamNote(official, null), isNull);
     final mixed = mergeWemustExamNote('Bring pens', official)!;
     expect(mergeWemustExamNote(mixed, official), mixed);
@@ -278,6 +279,41 @@ void main() {
       endsWith('My [WeMUST] note'),
     );
   });
+
+  test(
+    'legacy blocks migrate once, then only consecutive official lines change',
+    () {
+      const old =
+          'Before\r\n[WeMUST]\r\n座位号：A12\r\n考试形式：开卷\r\n[/WeMUST]\r\nAfter\r\nBring ID';
+      expect(
+        visibleExamNote(old),
+        'Before\r\n座位号：A12\r\n考试形式：开卷\r\nAfter\r\nBring ID',
+      );
+      final updated = mergeWemustExamNote(
+        old,
+        'Seat number: B16\nFormat: Closed book\nAllowed tools: Calculator\nOther requirements: ID',
+      );
+      expect(updated, isNot(contains('WeMUST')));
+      expect(updated, isNot(contains('A12')));
+      expect(
+        mergeWemustExamNote(updated, '座位號：C20\n考試形式：閉卷'),
+        'Before\r\n座位號：C20\n考試形式：閉卷\r\nAfter\r\nBring ID',
+      );
+      expect(mergeWemustExamNote(updated, null), 'Before\r\nAfter\r\nBring ID');
+      expect(mergeWemustExamNote(old, null), 'Before\r\nAfter\r\nBring ID');
+      expect(
+        mergeWemustExamNote('Check Seat number: A12\nBring pens', null),
+        'Check Seat number: A12\nBring pens',
+      );
+      expect(mergeWemustExamNote('Bring ID\n\n座位号：A12', ''), 'Bring ID');
+      expect(mergeWemustExamNote('Seat number: B16', null), isNull);
+      final multiline = _map({
+        ..._exam,
+        'otherRequirement': 'Bring ID\nand pens',
+      }).note;
+      expect(mergeWemustExamNote(multiline, null), isNull);
+    },
+  );
 
   test('WeMUST IDs round-trip through JSON backups and Excel', () {
     final exam = _map(_exam);
