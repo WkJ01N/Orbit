@@ -10,13 +10,16 @@ import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
-import 'package:orbit/services/must_cas_client.dart' show MustCasClient;
+import 'package:orbit/services/must_cas_client.dart'
+    show MustCasClient, SchoolSyncRequest;
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/wemust_attendance_service.dart';
 import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/wemust_signature.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/memory_attendance_cache.dart';
 
 final _day = DateTime(2026, 12, 10);
 final _start = _day.add(const Duration(hours: 9));
@@ -134,6 +137,7 @@ class _Fixture {
   _Fixture(_Handler handle) : transport = _Transport(handle);
   final _Transport transport;
   final store = _Store();
+  final cache = MemoryAttendanceCache();
   DateTime now = _start;
   late final client = WemustTimetableClient(transport: transport);
   late final service = WemustAttendanceService(
@@ -147,6 +151,7 @@ class _Fixture {
       overrides: [
         wemustClockProvider.overrideWithValue(() => now),
         wemustCredentialStoreProvider.overrideWithValue(store),
+        wemustAttendanceCacheProvider.overrideWithValue(cache),
         wemustTimetableClientProvider.overrideWith((ref) {
           ref.onDispose(client.close);
           return client;
@@ -1086,7 +1091,237 @@ var warning = "请输入验证码";
     );
   });
 
+  group('batch attendance', () {
+    CourseSession meeting(int id, int daysAgo) {
+      final offset = Duration(days: daysAgo);
+      final date = _day.subtract(offset);
+      return _session(id).copyWith(
+        date: date,
+        weekday: date.weekday,
+        startAt: _start.subtract(offset),
+        endAt: _session().endAt.subtract(offset),
+      );
+    }
+
+    List<Map<String, dynamic>> rows(List<CourseSession> sessions) => [
+      for (final session in sessions)
+        {
+          ..._lesson,
+          'id': session.courseCode.substring(1),
+          'courseCode': session.courseCode,
+          'classroomCode': session.room,
+          'lessonDate': session.date.toIso8601String().substring(0, 10),
+        },
+    ];
+
+    test(
+      'coalesces inclusive 42-day windows, skips old live calls and isolates failures',
+      () async {
+        final sessions = [
+          meeting(1, 84),
+          meeting(2, 83),
+          meeting(3, 65),
+          meeting(4, 43),
+          meeting(5, 42),
+          meeting(6, 1),
+          meeting(7, 0),
+        ];
+        final windows = <(String?, String?)>[];
+        final order = <int>[];
+        var inFlight = 0;
+        var peak = 0;
+        final f = _Fixture((request) async {
+          final path = request.uri.path;
+          if (path == _range) {
+            final query = request.uri.queryParameters;
+            windows.add((query['startDate'], query['endDate']));
+            return _model({'lesson': rows(sessions)});
+          }
+          if (path == _live) return _model(_pending);
+          if (path.contains('/lesson-zooms/')) {
+            final id = int.parse(
+              request.uri.pathSegments.reversed.elementAt(1),
+            );
+            order.add(id);
+            inFlight++;
+            if (inFlight > peak) peak = inFlight;
+            await Future<void>.delayed(Duration.zero);
+            inFlight--;
+            if (id == 2) return _error('UNAVAILABLE');
+            if (id == 3) {
+              return _model({
+                'mobileSignRecordVOList': [
+                  {'status': 'NOT'},
+                ],
+              });
+            }
+            return _model(id == 4 ? null : _history);
+          }
+          if (path.endsWith('/2/users')) return _error('UNAVAILABLE');
+          return _model(null);
+        });
+        final updates = <WemustAttendanceBatchProgress>[];
+        final results = await f.service.checkSessionsAttendanceBatch([
+          ...sessions.reversed,
+          sessions.first,
+          meeting(8, -1),
+          meeting(9, 5).copyWith(deletedAt: _day),
+          meeting(10, 6).copyWith(kind: SessionKind.exam),
+        ], onProgress: updates.add);
+        expect(windows, [
+          ('2026-09-17', '2026-10-28'),
+          ('2026-10-29', '2026-12-09'),
+          ('2026-12-10', '2026-12-10'),
+        ]);
+        expect(peak, 3);
+        expect(order, [1, 2, 3, 4, 5, 6, 7]);
+        expect(
+          f.transport.paths.where(
+            (path) => path.startsWith('$_global/lessons/'),
+          ),
+          [_live],
+        );
+        expect(results, hasLength(6));
+        expect(results.keys, isNot(contains('session-2')));
+        expect(results['session-3']!.kind, WemustAttendanceKind.missed);
+        expect(results['session-7']!.kind, WemustAttendanceKind.active);
+        expect(updates.map((p) => p.processed), [0, 1, 2, 3, 4, 5, 6, 7, 7]);
+        final done = updates.last;
+        expect(done.running, isFalse);
+        expect(done.cancelled, isFalse);
+        expect(done.total, 7);
+        expect(done.failedCount, 1);
+        expect(done.completedCount, 3);
+        expect(done.missedCount, 1);
+        expect(done.noneCount, 1);
+        expect(done.activeCount, 1);
+      },
+    );
+
+    test(
+      'parallel expired histories share a single silent login and retry once',
+      () async {
+        final sessions = [meeting(1, 3), meeting(2, 2), meeting(3, 1)];
+        final tried = <String>{};
+        final f = _Fixture((request) {
+          final path = request.uri.path;
+          if (path == _range) return _model(rows(sessions));
+          if (path == '/') return _newToken;
+          if (path.contains('/lesson-zooms/')) {
+            if (tried.add(path)) {
+              return _error('ERRCODE_ACCESS_CARD_IS_INVALID_OR_EXPIRED');
+            }
+            return _model(_history);
+          }
+          return _model(null);
+        });
+        final results = await f.service.checkSessionsAttendanceBatch(sessions);
+        expect(
+          results.values.map((row) => row.kind),
+          everyElement(WemustAttendanceKind.completed),
+        );
+        expect(results, hasLength(3));
+        expect(f.transport.paths.where((p) => p == '/'), hasLength(1));
+        expect(
+          f.transport.paths.where((p) => p.contains('/lesson-zooms/')),
+          hasLength(6),
+        );
+      },
+    );
+
+    test(
+      'cancelling publishes only completed results despite stalled transports',
+      () async {
+        final sessions = [for (var i = 1; i <= 6; i++) meeting(i, 7 - i)];
+        final gate = Completer<WemustHttpResponse>();
+        final token = SchoolSyncRequest();
+        final f = _Fixture((request) {
+          final path = request.uri.path;
+          if (path == _range) return _model(rows(sessions));
+          if (path.endsWith('lesson-zooms/1/')) return _model(_history);
+          if (path.contains('/lesson-zooms/')) return gate.future;
+          return _model(null);
+        });
+        final updates = <WemustAttendanceBatchProgress>[];
+        final results = await f.service
+            .checkSessionsAttendanceBatch(
+              sessions,
+              scope: WemustAttendanceBatchScope.week,
+              cancelToken: token,
+              onProgress: (progress) {
+                updates.add(progress);
+                if (progress.processed == 1) token.cancel();
+              },
+            )
+            .timeout(const Duration(seconds: 2));
+        expect(results.keys, ['session-1']);
+        expect(updates.last.cancelled, isTrue);
+        expect(updates.last.running, isFalse);
+        expect(updates.last.scope, WemustAttendanceBatchScope.week);
+        gate.complete(_error('ERRCODE_ACCESS_CARD_IS_INVALID_OR_EXPIRED'));
+        await Future<void>.delayed(Duration.zero);
+        expect(f.transport.paths, isNot(contains('/')));
+        expect(
+          f.transport.paths.where((p) => p.contains('/lesson-zooms/')),
+          hasLength(3),
+        );
+        expect(updates, hasLength(3));
+        expect(results.keys, ['session-1']);
+      },
+    );
+  });
+
   group('settings and foreground polling', () {
+    testWidgets(
+      'late hydration loses to refresh, debounced writes survive restart and clear on account change',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final f = _Fixture(
+          (r) => _model(switch (r.uri.path) {
+            _range => [_lesson],
+            _primary => _history,
+            _ => null,
+          }),
+        );
+        final session = _session();
+        final old = resolveWemustAttendance(nowMillis: 1);
+        f.cache.rows.addAll({session.id: old, 'previous-week': old});
+        final gate = f.cache.loadGate = Completer<void>();
+        var container = f.monitor([session]);
+        await tester.pump();
+        final monitor = container.read(wemustAttendanceProvider.notifier);
+        await monitor.refreshTodayAttendances();
+        await monitor.refreshSession(session, force: true);
+        gate.complete();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(f.cache.writes, 1);
+        expect(f.cache.rows[session.id]!.kind, WemustAttendanceKind.completed);
+        expect(f.cache.rows['previous-week'], isNotNull);
+        container.dispose();
+        await tester.pump();
+
+        final restarted = _Fixture((_) => _model(null));
+        restarted.cache.rows.addAll(f.cache.rows);
+        container = restarted.monitor([session]);
+        await tester.pump();
+        final sync = container.read(wemustSyncProvider.notifier);
+        expect(
+          container.read(wemustAttendanceProvider).bySession[session.id]!.kind,
+          WemustAttendanceKind.completed,
+        );
+        expect(restarted.transport.paths, [_global]);
+        await sync.updateSettings(
+          (s) => s.copyWith(studentNo: 'another-account'),
+        );
+        await tester.pump();
+        expect(container.read(wemustAttendanceProvider).bySession, isEmpty);
+        expect(restarted.cache.loads, ['fixture', 'another-account']);
+        expect(restarted.cache.rows, isEmpty);
+        container.dispose();
+      },
+    );
     test(
       'the local switch defaults on and persists independently of identity',
       () async {
@@ -1268,8 +1503,11 @@ var warning = "请输入验证码";
         await tester.pump();
         expect(read().activeSign, isNotNull);
         expect(read().bySession, isNotEmpty);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(f.cache.rows, isNotEmpty);
         final requests = f.transport.requests.length;
         await sync.signOut();
+        expect(f.cache.rows, isEmpty);
         expect(read().isMonitoring, isFalse);
         expect(read().activeSign, isNull);
         expect(read().bySession, isEmpty);
@@ -1278,6 +1516,7 @@ var warning = "请输入验证码";
         await monitor.refreshSession(session, force: true);
         await tester.pump(const Duration(minutes: 6));
         expect(f.transport.requests, hasLength(requests));
+        expect(f.cache.rows, isEmpty);
         container.dispose();
       },
     );

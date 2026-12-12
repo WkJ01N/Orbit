@@ -29,6 +29,8 @@ import 'package:orbit/services/wemust_launcher.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/memory_attendance_cache.dart';
+
 const _hans = Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans');
 const _hant = Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant');
 final _day = DateTime(2026, 12, 7);
@@ -100,6 +102,8 @@ class _Client extends Fake implements WemustTimetableClient {
   int mappingReads = 0;
   int historyReads = 0;
   Completer<void>? gate;
+  Completer<void>? extraHistoryGate;
+  CourseSession? extra;
   WemustLessonAttendanceSummary summary = const WemustLessonAttendanceSummary(
     lessonId: 7,
   );
@@ -136,7 +140,10 @@ class _Client extends Fake implements WemustTimetableClient {
     required DateTime end,
   }) async {
     mappingReads++;
-    return [WemustLesson(id: 7, session: _course)];
+    return [
+      WemustLesson(id: 7, session: _course),
+      if (extra case final session?) WemustLesson(id: 8, session: session),
+    ];
   }
 
   @override
@@ -156,6 +163,13 @@ class _Client extends Fake implements WemustTimetableClient {
     int lessonId,
   ) async {
     historyReads++;
+    if (lessonId == 8) {
+      await extraHistoryGate?.future;
+      return const WemustLessonAttendanceSummary(
+        lessonId: 8,
+        entries: [_unsigned],
+      );
+    }
     return summary;
   }
 }
@@ -173,6 +187,7 @@ Finder _in(Finder root, String text) =>
 class _Fixture {
   final client = _Client();
   final sync = _Sync();
+  final cache = MemoryAttendanceCache();
   final calls = <MethodCall>[];
   String launchResult = 'linkLaunched';
   late ProviderContainer container;
@@ -208,6 +223,7 @@ class _Fixture {
       ProviderScope(
         overrides: [
           wemustSyncProvider.overrideWith(() => sync),
+          wemustAttendanceCacheProvider.overrideWithValue(cache),
           wemustTimetableClientProvider.overrideWithValue(client),
           wemustCredentialStoreProvider.overrideWithValue(_Store(signedIn)),
           wemustLauncherProvider.overrideWithValue(_Launcher(android)),
@@ -272,6 +288,177 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  group('historical attendance', () {
+    final later = _course.copyWith(
+      id: 'later',
+      startAt: _time(11, 0),
+      endAt: _time(12, 30),
+    );
+    final nextWeek = _course.copyWith(
+      id: 'other-week',
+      date: _day.add(const Duration(days: 7)),
+      startAt: _time(8, 30).add(const Duration(days: 7)),
+      endAt: _time(10, 0).add(const Duration(days: 7)),
+    );
+    final menu = find.byKey(const Key('grid-more-actions'));
+    final history = find.byKey(const Key('wemust-check-history'));
+    final progress = find.byKey(const Key('attendance-check-progress'));
+    const importPage = Scaffold(
+      body: SingleChildScrollView(child: WemustImportCard()),
+    );
+
+    testWidgets(
+      'offline startup immediately shows cached signed and missed badges for the displayed week',
+      (tester) async {
+        final f = _Fixture();
+        f.client
+          ..failGlobal = true
+          ..now = _day.add(const Duration(days: 10));
+        for (final course in [_course, later]) {
+          f.cache.rows[course.id] = resolveWemustAttendance(
+            nowMillis: _time(13, 0).millisecondsSinceEpoch,
+            summary: WemustLessonAttendanceSummary(
+              lessonId: course == _course ? 7 : 8,
+              entries: [course == _course ? _signed : _unsigned],
+            ),
+          );
+        }
+        await f.show(tester, const GridPage(), sessions: [_course, later]);
+        expect(f.cache.loads, ['fixture']);
+        expect(_in(find.byKey(const ValueKey('math')), '已签'), findsOneWidget);
+        expect(_in(find.byKey(const ValueKey('later')), '未签'), findsOneWidget);
+        expect(f.client.historyReads, 0);
+        expect(f.client.mappingReads, 0);
+      },
+    );
+
+    testWidgets(
+      'grid menu checks the displayed week, shows progress, cancels and saves only the finished lesson',
+      (tester) async {
+        final f = _Fixture();
+        final gate = Completer<void>();
+        f.client
+          ..now = _day.add(const Duration(days: 10))
+          ..active = false
+          ..extra = later
+          ..extraHistoryGate = gate
+          ..history([_signed]);
+        await f.show(
+          tester,
+          const GridPage(),
+          sessions: [_course, later, nextWeek],
+        );
+        await _tap(tester, menu);
+        await _tap(tester, find.text('检查考勤'));
+        expect(find.text('检查本学期已结束课程'), findsOneWidget);
+        await _tap(tester, find.text('检查本周已结束课程'));
+        expect(_in(progress, '正在检查考勤 1/2'), findsOneWidget);
+        expect(
+          tester
+              .widget<LinearProgressIndicator>(
+                find.descendant(
+                  of: progress,
+                  matching: find.byType(LinearProgressIndicator),
+                ),
+              )
+              .value,
+          0.5,
+        );
+        expect(_in(find.byKey(const ValueKey('math')), '已签'), findsOneWidget);
+        expect(f.client.lessonReads, 0);
+        await _tap(tester, find.byKey(const Key('attendance-check-cancel')));
+        expect(progress, findsNothing);
+        expect(find.text('已取消，已保存 1 节课的结果'), findsOneWidget);
+        expect(f.state.batchProgress!.cancelled, isTrue);
+        expect(f.cache.rows.keys, ['math']);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(f.state.bySession.keys, ['math']);
+        expect(f.cache.rows.keys, ['math']);
+      },
+    );
+
+    testWidgets(
+      'import card uses selected term, shares progress and clears saved history on confirmation',
+      (tester) async {
+        await SettingsService().saveWemustSyncSettings(
+          const WemustSyncSettings(selectedTerm: '2609'),
+        );
+        final f = _Fixture();
+        final gate = Completer<void>();
+        f.client
+          ..now = _day.add(const Duration(days: 10))
+          ..active = false
+          ..extra = nextWeek
+          ..extraHistoryGate = gate
+          ..history([_signed]);
+        await f.show(
+          tester,
+          importPage,
+          sessions: [
+            _course,
+            later.copyWith(semester: '2602'),
+            nextWeek,
+          ],
+          size: const Size(550, 1050),
+        );
+        await _tap(tester, history);
+        await _tap(tester, find.text('检查本学期已结束课程'));
+        expect(_in(progress, '正在检查考勤 1/2'), findsOneWidget);
+        expect(f.state.batchProgress!.scope, WemustAttendanceBatchScope.term);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(progress, findsNothing);
+        expect(find.text('检查完成，已签 1 节，未签 1 节，无考勤 0 节'), findsOneWidget);
+        expect(f.cache.rows.keys, unorderedEquals(['math', 'other-week']));
+        expect(f.cache.writes, 1);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await _tap(tester, find.byTooltip('清除考勤缓存'));
+        expect(f.cache.rows, isNotEmpty);
+        await _tap(tester, find.text('清除'));
+        expect(f.cache.rows, isEmpty);
+        expect(f.state.bySession, isEmpty);
+        expect(find.text('已清除考勤缓存'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'no started classes gives feedback without fetching a timetable',
+      (tester) async {
+        final f = _Fixture();
+        f.client
+          ..active = false
+          ..now = _time(7, 0);
+        await f.show(tester, const GridPage());
+        await _tap(tester, menu);
+        await _tap(tester, find.text('检查考勤'));
+        await _tap(tester, find.text('检查本周已结束课程'));
+        expect(find.text('所选范围内没有已开始的课程'), findsOneWidget);
+        expect(f.client.mappingReads, 0);
+        expect(f.client.historyReads, 0);
+      },
+    );
+
+    for (final signedIn in [true, false]) {
+      testWidgets(
+        'no grid menu action or hydration with signedIn=$signedIn and monitoring unavailable',
+        (tester) async {
+          if (signedIn) {
+            await SettingsService().saveWemustSyncSettings(
+              const WemustSyncSettings(attendanceMonitoringEnabled: false),
+            );
+          }
+          final f = _Fixture();
+          await f.show(tester, const GridPage(), signedIn: signedIn);
+          await _tap(tester, menu);
+          expect(find.text('检查考勤'), findsNothing);
+          expect(f.cache.loads, isEmpty);
+        },
+      );
+    }
+  });
 
   testWidgets(
     'grid banner uses the server clock, opens only the official app and reports missing app',

@@ -31,6 +31,7 @@ import 'package:orbit/features/session/session_action_menu.dart';
 import 'package:orbit/features/session/session_countdown.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/features/session/wemust_active_checkin_banner.dart';
+import 'package:orbit/features/session/wemust_attendance_batch.dart';
 import 'package:orbit/features/session/wemust_attendance_widgets.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
@@ -561,12 +562,25 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
                 onSelectWeek: selectAnchor,
               ),
             ),
-            WemustActiveCheckInBanner(
-              // Leave the date header and a strip of the timeline visible
-              // even when the banner needs to scroll at large text scales.
-              maxHeight: math.max(
-                0,
-                constraints.maxHeight - _ScheduleToolbar._height - 92,
+            ConstrainedBox(
+              // Keep the date header visible even with both cards at large
+              // text scales.
+              constraints: BoxConstraints(
+                maxHeight: math.max(
+                  0,
+                  constraints.maxHeight - _ScheduleToolbar._height - 92,
+                ),
+              ),
+              child: const SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    WemustActiveCheckInBanner(),
+                    WemustAttendanceBatchBar(),
+                  ],
+                ),
               ),
             ),
             Expanded(

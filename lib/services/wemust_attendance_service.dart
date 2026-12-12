@@ -143,22 +143,30 @@ class WemustAttendanceService {
 
   Future<T> _withToken<T>(
     SchoolSyncRequest scope,
-    Future<T> Function(String) read,
-  ) async {
-    scope.checkActive();
-    var token = await _store.readCachedToken() ?? await _renew(scope, null);
-    for (var retried = false; ; retried = true) {
+    Future<T> Function(String) read, {
+    SchoolSyncRequest? batch,
+  }) async {
+    void checkActive() {
       scope.checkActive();
+      batch?.checkActive();
+    }
+
+    checkActive();
+    final cached = await _store.readCachedToken();
+    checkActive();
+    var token = cached ?? await _renew(scope, null);
+    for (var retried = false; ; retried = true) {
+      checkActive();
       try {
         final result = await read(token);
-        scope.checkActive();
+        checkActive();
         return result;
       } on WemustClientException catch (error) {
         if (error.code != WemustAuthErrorCode.tokenExpired) rethrow;
-        scope.checkActive();
+        checkActive();
         if (retried) {
           if (await _store.readCachedToken() == token) {
-            scope.checkActive();
+            checkActive();
             await _store.clearToken();
           }
           rethrow;
@@ -221,12 +229,14 @@ class WemustAttendanceService {
   Future<WemustLessonAttendanceSummary?> _history(
     SchoolSyncRequest scope,
     _LessonKey key,
-    WemustSignRecord record,
-  ) async {
+    WemustSignRecord record, {
+    SchoolSyncRequest? batch,
+  }) async {
     try {
       return await _withToken(
         scope,
         (token) => _client.fetchLessonAttendance(token, key.$2),
+        batch: batch,
       );
     } on WemustClientException catch (error) {
       // A live result remains useful during a history outage. Never turn a
@@ -300,8 +310,9 @@ class WemustAttendanceService {
     SchoolSyncRequest scope,
     CourseSession session,
     List<WemustLesson> lessons,
-    bool force,
-  ) async {
+    bool force, {
+    SchoolSyncRequest? batch,
+  }) async {
     scope.checkActive();
     final lesson = matchWemustLesson(session, lessons);
     if (lesson == null) return _none();
@@ -319,6 +330,23 @@ class WemustAttendanceService {
           );
       if (!expired && _fresh(cached.updatedAt, ttl)) return cached;
     }
+    if (batch != null) {
+      if (session.endAt.isAfter(_now())) {
+        return _readSession(scope, key, batch: batch);
+      }
+      // Closed meetings cannot have an actionable live roll call.
+      final summary = await _withToken(
+        scope,
+        (token) => _client.fetchLessonAttendance(token, lesson.id),
+        batch: batch,
+      );
+      scope.checkActive();
+      batch.checkActive();
+      return _results[key] = resolveWemustAttendance(
+        nowMillis: _now().millisecondsSinceEpoch,
+        summary: summary,
+      );
+    }
     return _refreshing.putIfAbsent(
       key,
       () => _readSession(scope, key).whenComplete(() {
@@ -329,15 +357,18 @@ class WemustAttendanceService {
 
   Future<WemustSessionAttendance> _readSession(
     SchoolSyncRequest scope,
-    _LessonKey key,
-  ) async {
+    _LessonKey key, {
+    SchoolSyncRequest? batch,
+  }) async {
     final record = await _withToken(
       scope,
       (token) => _client.fetchLessonSignRecord(token, key.$2),
+      batch: batch,
     );
     final sample = _now().millisecondsSinceEpoch;
-    final summary = await _history(scope, key, record);
+    final summary = await _history(scope, key, record, batch: batch);
     scope.checkActive();
+    batch?.checkActive();
     return _results[key] = resolveWemustAttendance(
       nowMillis: _now().millisecondsSinceEpoch,
       recordReceivedAtMillis: sample,
@@ -374,6 +405,121 @@ class WemustAttendanceService {
       List.generate(eligible.length.clamp(1, 3), (_) => worker()),
     );
     scope.checkActive();
+    return results;
+  }
+
+  /// Fetch one inclusive timetable window at a time. A failed read leaves
+  /// any previously known badge intact; an unmatched lesson returns none.
+  Future<Map<String, WemustSessionAttendance>> checkSessionsAttendanceBatch(
+    List<CourseSession> targets, {
+    WemustAttendanceBatchScope scope = WemustAttendanceBatchScope.term,
+    bool forceRefresh = true,
+    void Function(WemustAttendanceBatchProgress)? onProgress,
+    void Function(CourseSession, WemustSessionAttendance?)? onResult,
+    SchoolSyncRequest? cancelToken,
+  }) async {
+    final now = _now();
+    final eligible = {
+      for (final session in targets)
+        if (!session.isExam &&
+            session.deletedAt == null &&
+            !session.startAt.isAfter(now))
+          session.id: session,
+    }.values.toList()..sort((a, b) => a.startAt.compareTo(b.startAt));
+    final account = _scope;
+    final batch = cancelToken ?? SchoolSyncRequest();
+    bool cancelled() => account.isCancelled || batch.isCancelled;
+    var stopped = false;
+    final results = <String, WemustSessionAttendance>{};
+    var progress = WemustAttendanceBatchProgress(
+      scope: scope,
+      total: eligible.length,
+    );
+    void publish(CourseSession session, WemustSessionAttendance? result) {
+      if (stopped || cancelled()) return;
+      if (result != null) results[session.id] = result;
+      progress = progress.advance(result?.kind);
+      onResult?.call(session, result);
+      onProgress?.call(progress);
+    }
+
+    Future<void> checkWindow(List<CourseSession> window) async {
+      if (forceRefresh ||
+          window.any((session) {
+            final day = _days[dateOnly(session.date)];
+            return day == null ||
+                !_fresh(day.fetchedAt, const Duration(minutes: 5));
+          })) {
+        try {
+          await refreshLessonMappings(
+            start: window.first.date,
+            end: window.last.date,
+          );
+        } catch (error) {
+          if (cancelled()) return;
+          if (error is WemustClientException && !isAttendanceDataError(error)) {
+            rethrow;
+          }
+          for (final session in window) {
+            publish(session, null);
+          }
+          return;
+        }
+      }
+      final queue = window.iterator;
+      Future<void> worker() async {
+        while (!stopped && !cancelled() && queue.moveNext()) {
+          final session = queue.current;
+          WemustSessionAttendance? result;
+          try {
+            result = await _fetchSession(
+              account,
+              session,
+              _days[dateOnly(session.date)]!.lessons,
+              forceRefresh,
+              batch: batch,
+            );
+          } catch (error) {
+            if (cancelled()) return;
+            if (error is WemustClientException &&
+                !isAttendanceDataError(error)) {
+              rethrow;
+            }
+          }
+          publish(session, result);
+        }
+      }
+
+      await Future.wait(
+        List.generate(window.length.clamp(1, 3), (_) => worker()),
+        eagerError: true,
+      );
+    }
+
+    Future<void> run() async {
+      var first = 0;
+      while (first < eligible.length && !cancelled()) {
+        final start = eligible[first].date;
+        final limit = DateTime(start.year, start.month, start.day + 42);
+        var next = first + 1;
+        while (next < eligible.length && eligible[next].date.isBefore(limit)) {
+          next++;
+        }
+        await checkWindow(eligible.sublist(first, next));
+        first = next;
+      }
+    }
+
+    onProgress?.call(progress);
+    try {
+      // Return partial results even if an in-flight transport is stalled.
+      await batch.waitFor(account.waitFor(run()));
+    } catch (_) {
+      if (!cancelled()) rethrow;
+    } finally {
+      stopped = true;
+      onProgress?.call(progress.finish(cancelled: cancelled()));
+    }
     return results;
   }
 }

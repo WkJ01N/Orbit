@@ -703,6 +703,61 @@ class AppLocalizationsZh extends AppLocalizations {
   String get attendanceTitle => '课堂考勤';
 
   @override
+  String get attendanceCheck => '检查考勤';
+
+  @override
+  String get attendanceCheckHistory => '检查历史考勤';
+
+  @override
+  String get attendanceCheckWeek => '检查本周已结束课程';
+
+  @override
+  String get attendanceCheckTerm => '检查本学期已结束课程';
+
+  @override
+  String attendanceChecking(int processed, int total) {
+    return '正在检查考勤 $processed/$total';
+  }
+
+  @override
+  String attendanceCheckDone(int completed, int missed, int none) {
+    return '检查完成，已签 $completed 节，未签 $missed 节，无考勤 $none 节';
+  }
+
+  @override
+  String attendanceCheckActive(int count) {
+    return '签到进行中 $count 节';
+  }
+
+  @override
+  String attendanceCheckFailed(int count) {
+    return '$count 节检查失败';
+  }
+
+  @override
+  String attendanceCheckCancelled(int count) {
+    return '已取消，已保存 $count 节课的结果';
+  }
+
+  @override
+  String get attendanceCheckEmpty => '所选范围内没有已开始的课程';
+
+  @override
+  String get attendanceCacheClear => '清除考勤缓存';
+
+  @override
+  String get attendanceCacheConfirm => '清除本机保存的考勤记录？';
+
+  @override
+  String get attendanceCacheCleared => '已清除考勤缓存';
+
+  @override
+  String get attendanceCacheClearFailed => '无法清除考勤缓存，请重试。';
+
+  @override
+  String get attendanceCacheSaveFailed => '考勤结果暂时仅在本次运行中可用。';
+
+  @override
   String get attendanceRefresh => '刷新考勤';
 
   @override
@@ -3784,6 +3839,61 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get attendanceTitle => '课堂考勤';
 
   @override
+  String get attendanceCheck => '检查考勤';
+
+  @override
+  String get attendanceCheckHistory => '检查历史考勤';
+
+  @override
+  String get attendanceCheckWeek => '检查本周已结束课程';
+
+  @override
+  String get attendanceCheckTerm => '检查本学期已结束课程';
+
+  @override
+  String attendanceChecking(int processed, int total) {
+    return '正在检查考勤 $processed/$total';
+  }
+
+  @override
+  String attendanceCheckDone(int completed, int missed, int none) {
+    return '检查完成，已签 $completed 节，未签 $missed 节，无考勤 $none 节';
+  }
+
+  @override
+  String attendanceCheckActive(int count) {
+    return '签到进行中 $count 节';
+  }
+
+  @override
+  String attendanceCheckFailed(int count) {
+    return '$count 节检查失败';
+  }
+
+  @override
+  String attendanceCheckCancelled(int count) {
+    return '已取消，已保存 $count 节课的结果';
+  }
+
+  @override
+  String get attendanceCheckEmpty => '所选范围内没有已开始的课程';
+
+  @override
+  String get attendanceCacheClear => '清除考勤缓存';
+
+  @override
+  String get attendanceCacheConfirm => '清除本机保存的考勤记录？';
+
+  @override
+  String get attendanceCacheCleared => '已清除考勤缓存';
+
+  @override
+  String get attendanceCacheClearFailed => '无法清除考勤缓存，请重试。';
+
+  @override
+  String get attendanceCacheSaveFailed => '考勤结果暂时仅在本次运行中可用。';
+
+  @override
   String get attendanceRefresh => '刷新考勤';
 
   @override
@@ -6863,6 +6973,61 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get attendanceTitle => '課堂考勤';
+
+  @override
+  String get attendanceCheck => '檢查考勤';
+
+  @override
+  String get attendanceCheckHistory => '檢查歷史考勤';
+
+  @override
+  String get attendanceCheckWeek => '檢查本週已結束課程';
+
+  @override
+  String get attendanceCheckTerm => '檢查本學期已結束課程';
+
+  @override
+  String attendanceChecking(int processed, int total) {
+    return '正在檢查考勤 $processed/$total';
+  }
+
+  @override
+  String attendanceCheckDone(int completed, int missed, int none) {
+    return '檢查完成，已簽 $completed 節，未簽 $missed 節，無考勤 $none 節';
+  }
+
+  @override
+  String attendanceCheckActive(int count) {
+    return '簽到進行中 $count 節';
+  }
+
+  @override
+  String attendanceCheckFailed(int count) {
+    return '$count 節檢查失敗';
+  }
+
+  @override
+  String attendanceCheckCancelled(int count) {
+    return '已取消，已儲存 $count 節課的結果';
+  }
+
+  @override
+  String get attendanceCheckEmpty => '所選範圍內沒有已開始的課程';
+
+  @override
+  String get attendanceCacheClear => '清除考勤快取';
+
+  @override
+  String get attendanceCacheConfirm => '清除本機儲存的考勤記錄？';
+
+  @override
+  String get attendanceCacheCleared => '已清除考勤快取';
+
+  @override
+  String get attendanceCacheClearFailed => '無法清除考勤快取，請重試。';
+
+  @override
+  String get attendanceCacheSaveFailed => '考勤結果暫時僅於本次使用期間可用。';
 
   @override
   String get attendanceRefresh => '重新整理考勤';

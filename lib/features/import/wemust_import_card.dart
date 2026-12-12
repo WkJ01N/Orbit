@@ -4,6 +4,7 @@ import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
+import 'package:orbit/features/session/wemust_attendance_batch.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/navigation_providers.dart';
@@ -485,6 +486,8 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                     _save((s) => s.copyWith(attendanceMonitoringEnabled: value))
               : null,
         ),
+        if (settings.attendanceMonitoringEnabled)
+          WemustAttendanceHistoryActions(enabled: enabled),
       ],
     );
   }

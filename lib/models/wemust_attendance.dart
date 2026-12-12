@@ -4,6 +4,68 @@ enum WemustAttendanceKind { active, completed, missed, none }
 
 enum WemustCompletedSubType { signed, resigned, teacherResigned, zoomSigned }
 
+enum WemustAttendanceBatchScope { week, term }
+
+class WemustAttendanceBatchProgress {
+  const WemustAttendanceBatchProgress({
+    required this.scope,
+    required this.total,
+    this.processed = 0,
+    this.completedCount = 0,
+    this.missedCount = 0,
+    this.noneCount = 0,
+    this.failedCount = 0,
+    this.running = true,
+    this.cancelled = false,
+    this.cacheSaved = true,
+  });
+
+  final WemustAttendanceBatchScope scope;
+  final int total;
+  final int processed;
+  final int completedCount;
+  final int missedCount;
+  final int noneCount;
+  final int failedCount;
+  final bool running;
+  final bool cancelled;
+  final bool cacheSaved;
+  int get activeCount =>
+      processed - completedCount - missedCount - noneCount - failedCount;
+
+  WemustAttendanceBatchProgress advance(WemustAttendanceKind? result) =>
+      WemustAttendanceBatchProgress(
+        scope: scope,
+        total: total,
+        processed: processed + 1,
+        completedCount:
+            completedCount + (result == WemustAttendanceKind.completed ? 1 : 0),
+        missedCount:
+            missedCount + (result == WemustAttendanceKind.missed ? 1 : 0),
+        noneCount: noneCount + (result == WemustAttendanceKind.none ? 1 : 0),
+        failedCount: failedCount + (result == null ? 1 : 0),
+      );
+
+  WemustAttendanceBatchProgress finish({
+    bool cancelled = false,
+    bool cacheSaved = true,
+  }) => WemustAttendanceBatchProgress(
+    scope: scope,
+    total: total,
+    processed: processed,
+    completedCount: completedCount,
+    missedCount: missedCount,
+    noneCount: noneCount,
+    failedCount: failedCount,
+    running: false,
+    cancelled: cancelled,
+    cacheSaved: cacheSaved,
+  );
+}
+
+DateTime? _cachedTime(Object? value) =>
+    value is int ? DateTime.fromMillisecondsSinceEpoch(value) : null;
+
 /// A mapped meeting plus the transient COES identity, never persisted.
 class WemustLesson {
   const WemustLesson({
@@ -88,6 +150,25 @@ class WemustSignHistoryEntry {
   final DateTime? resignTime;
   final String? remark;
 
+  // Free-form remarks can contain personal details.
+  Map<String, dynamic> toJson() => {
+    'status': switch (status.trim().toUpperCase()) {
+      'SIGNED' => 'SIGNED',
+      'RESIGN' => 'RESIGN',
+      'NOT' => 'NOT',
+      _ => 'UNKNOWN',
+    },
+    if (signTime != null) 'signTime': signTime!.millisecondsSinceEpoch,
+    if (resignTime != null) 'resignTime': resignTime!.millisecondsSinceEpoch,
+  };
+
+  factory WemustSignHistoryEntry.fromJson(Map<String, dynamic> json) =>
+      WemustSignHistoryEntry(
+        status: json['status'] as String,
+        signTime: _cachedTime(json['signTime']),
+        resignTime: _cachedTime(json['resignTime']),
+      );
+
   WemustCompletedSubType? get completion => _completion(status);
   bool get isCompleted => completion != null;
   bool get isUnsigned => status.trim().toUpperCase() == 'NOT';
@@ -110,6 +191,28 @@ class WemustLessonAttendanceSummary {
   final DateTime? zoomLoginTime;
   final DateTime? zoomLogoutTime;
   final bool teacherResign;
+
+  Map<String, dynamic> toJson() => {
+    'lessonId': lessonId,
+    'entries': [for (final entry in entries) entry.toJson()],
+    if (zoomLoginTime != null)
+      'zoomLoginTime': zoomLoginTime!.millisecondsSinceEpoch,
+    if (zoomLogoutTime != null)
+      'zoomLogoutTime': zoomLogoutTime!.millisecondsSinceEpoch,
+    if (teacherResign) 'teacherResign': true,
+  };
+
+  factory WemustLessonAttendanceSummary.fromJson(Map<String, dynamic> json) =>
+      WemustLessonAttendanceSummary(
+        lessonId: json['lessonId'] as int,
+        entries: List.unmodifiable([
+          for (final entry in json['entries'] as List)
+            WemustSignHistoryEntry.fromJson(entry as Map<String, dynamic>),
+        ]),
+        zoomLoginTime: _cachedTime(json['zoomLoginTime']),
+        zoomLogoutTime: _cachedTime(json['zoomLogoutTime']),
+        teacherResign: json['teacherResign'] == true,
+      );
 
   int get completedCount => entries.where((entry) => entry.isCompleted).length;
   int get totalCount => entries.length;
@@ -139,6 +242,42 @@ class WemustSessionAttendance {
   final DateTime? latestSignedTime;
   final int serverOffsetMs;
   final DateTime updatedAt;
+
+  // Keep the evidence for a completed live sign if history has not caught
+  // up yet. Only a fresh server response can reopen a live check-in.
+  Map<String, dynamic> toJson() => {
+    'updatedAt': updatedAt.millisecondsSinceEpoch,
+    if (lessonId != null) 'lessonId': lessonId,
+    if (summary != null) 'summary': summary!.toJson(),
+    if (record?.completion != null)
+      'completion': WemustSignHistoryEntry(
+        status: record!.status,
+        signTime: record!.signTime,
+        resignTime: record!.resignTime,
+      ).toJson(),
+  };
+
+  factory WemustSessionAttendance.fromJson(Map<String, dynamic> json) {
+    final summary = json['summary'];
+    final completion = json['completion'];
+    final signed = completion is Map<String, dynamic>
+        ? WemustSignHistoryEntry.fromJson(completion)
+        : null;
+    return resolveWemustAttendance(
+      nowMillis: json['updatedAt'] as int,
+      summary: summary is Map<String, dynamic>
+          ? WemustLessonAttendanceSummary.fromJson(summary)
+          : null,
+      record: signed?.isCompleted == true
+          ? WemustSignRecord(
+              lessonId: json['lessonId'] as int?,
+              status: signed!.status,
+              signTime: signed.signTime,
+              resignTime: signed.resignTime,
+            )
+          : null,
+    );
+  }
 
   Duration remainingDuration(DateTime localNow) {
     final end = record?.signEndTimestamp ?? 0;

@@ -771,6 +771,82 @@ class AppLocalizationsEn extends AppLocalizations {
   String get attendanceTitle => 'Class attendance';
 
   @override
+  String get attendanceCheck => 'Check attendance';
+
+  @override
+  String get attendanceCheckHistory => 'Check attendance history';
+
+  @override
+  String get attendanceCheckWeek => 'Check past classes this week';
+
+  @override
+  String get attendanceCheckTerm => 'Check past classes this term';
+
+  @override
+  String attendanceChecking(int processed, int total) {
+    return 'Checking attendance $processed/$total';
+  }
+
+  @override
+  String attendanceCheckDone(int completed, int missed, int none) {
+    return 'Check complete. $completed checked in, $missed missed, $none with no roll call.';
+  }
+
+  @override
+  String attendanceCheckActive(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count check-ins in progress',
+      one: '1 check-in in progress',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String attendanceCheckFailed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count checks failed',
+      one: '1 check failed',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String attendanceCheckCancelled(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count classes',
+      one: '1 class',
+    );
+    return 'Cancelled. Saved results for $_temp0.';
+  }
+
+  @override
+  String get attendanceCheckEmpty => 'No classes have started in this period.';
+
+  @override
+  String get attendanceCacheClear => 'Clear attendance cache';
+
+  @override
+  String get attendanceCacheConfirm =>
+      'Clear attendance records saved on this device?';
+
+  @override
+  String get attendanceCacheCleared => 'Attendance cache cleared.';
+
+  @override
+  String get attendanceCacheClearFailed =>
+      'Couldn’t clear the attendance cache. Try again.';
+
+  @override
+  String get attendanceCacheSaveFailed =>
+      'Attendance results are only available until you close the app.';
+
+  @override
   String get attendanceRefresh => 'Refresh attendance';
 
   @override

@@ -2,11 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/features/grid/week_calendar_utils.dart' show weekStartFor;
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/wemust_attendance.dart';
 import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/must_cas_client.dart' show SchoolSyncRequest;
+import 'package:orbit/services/schedule_layout_engine.dart' show dateOnly;
+import 'package:orbit/services/wemust_attendance_cache.dart';
 import 'package:orbit/services/wemust_attendance_service.dart';
+import 'package:orbit/services/wemust_lesson_mapper.dart'
+    show wemustSourceForTerm;
 import 'package:orbit/services/wemust_timetable_client.dart';
 
 final wemustAttendanceServiceProvider = Provider<WemustAttendanceService>((
@@ -27,6 +33,7 @@ final wemustAttendanceProvider =
       dependencies: [
         sessionsProvider,
         wemustSyncProvider,
+        wemustAttendanceCacheProvider,
         wemustAttendanceServiceProvider,
       ],
     );
@@ -51,6 +58,7 @@ final wemustAttendanceOverviewProvider = Provider<void>((ref) {
 class WemustAttendanceState {
   const WemustAttendanceState({
     this.global,
+    this.batchProgress,
     this.bySession = const {},
     this.refreshingSessionIds = const {},
     this.failedSessionIds = const {},
@@ -62,6 +70,7 @@ class WemustAttendanceState {
   });
 
   final WemustActiveSignCheck? global;
+  final WemustAttendanceBatchProgress? batchProgress;
   final Map<String, WemustSessionAttendance> bySession;
   final Set<String> refreshingSessionIds;
   final Set<String> failedSessionIds;
@@ -81,6 +90,7 @@ class WemustAttendanceState {
 
   WemustAttendanceState _copyWith({
     WemustActiveSignCheck? global,
+    WemustAttendanceBatchProgress? batchProgress,
     Map<String, WemustSessionAttendance>? bySession,
     Set<String>? refreshingSessionIds,
     Set<String>? failedSessionIds,
@@ -91,6 +101,7 @@ class WemustAttendanceState {
     bool manual = false,
   }) => WemustAttendanceState(
     global: global ?? this.global,
+    batchProgress: batchProgress ?? this.batchProgress,
     bySession: bySession == null ? this.bySession : Map.unmodifiable(bySession),
     refreshingSessionIds: refreshingSessionIds == null
         ? this.refreshingSessionIds
@@ -119,36 +130,59 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
   Future<void>? _globalRefresh;
   bool _manual = false;
   WemustAttendanceService? _service;
+  SchoolSyncRequest? _batch;
+  late WemustAttendanceCache _cache;
+  String? _owner;
+  Timer? _saveTimer;
+  Map<String, WemustSessionAttendance>? _pendingSave;
+  Future<Map<String, WemustSessionAttendance>>? _loadingCache;
+  int _cacheGeneration = 0;
+
+  WemustAttendanceBatchProgress? get batchProgress => state.batchProgress;
 
   @override
   WemustAttendanceState build() {
     final binding = WidgetsBinding.instance;
     binding.addObserver(this);
     _resumed = binding.lifecycleState == AppLifecycleState.resumed;
+    _cache = ref.read(wemustAttendanceCacheProvider);
     ref.onDispose(() {
       binding.removeObserver(this);
       _stop();
+      _loadingCache = null;
     });
 
     final account = wemustSyncProvider.select((value) {
       final sync = value.valueOrNull;
-      if (sync == null ||
-          !sync.isSignedIn ||
-          !sync.settings.attendanceMonitoringEnabled) {
-        return null;
-      }
-      return (student: sync.settings.studentNo);
+      if (sync == null || !sync.isSignedIn) return null;
+      return (
+        student: sync.settings.studentNo?.trim(),
+        enabled: sync.settings.attendanceMonitoringEnabled,
+      );
     });
-    ref.listen(account, (_, next) {
-      clear();
-      _enabled = next != null;
+    ref.listen(account, (previous, next) {
+      if (previous != null &&
+          (next == null || previous.student != next.student)) {
+        // Invalidate delayed writes before queuing the next account's load.
+        _discardCache();
+        unawaited(_cache.clear().catchError((Object _) {}));
+      }
+      _stop();
+      state = const WemustAttendanceState();
+      _owner = next?.student;
+      _enabled = next?.enabled == true;
+      _loadingCache = null;
+      if (_enabled) _hydrate();
       if (_enabled && _resumed) _start();
     });
     ref.listen(sessionsProvider, (_, next) {
       if (next.hasValue && state.isMonitoring) _schedule();
     });
 
-    _enabled = ref.read(account) != null;
+    final current = ref.read(account);
+    _owner = current?.student;
+    _enabled = current?.enabled == true;
+    if (_enabled) _hydrate();
     final generation = _generation;
     if (_enabled && _resumed) {
       _service = ref.read(wemustAttendanceServiceProvider);
@@ -162,6 +196,63 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     return const WemustAttendanceState();
   }
 
+  void _hydrate() {
+    final owner = _owner;
+    if (owner == null || owner.isEmpty) return;
+    final load = _loadingCache = _cache
+        .load(owner)
+        .onError((_, _) => const <String, WemustSessionAttendance>{});
+    unawaited(
+      load.then((rows) {
+        if (_loadingCache != load) return;
+        _loadingCache = null;
+        if (rows.isEmpty) return;
+        // Today's first live read can win the race with disk I/O.
+        state = state._copyWith(bySession: {...rows, ...state.bySession});
+        if (_pendingSave != null) _pendingSave = state.bySession;
+      }),
+    );
+  }
+
+  void _queueSave() {
+    if (_owner?.isNotEmpty != true) return;
+    _pendingSave = state.bySession;
+    _saveTimer?.cancel();
+    if (_batch != null) return;
+    _saveTimer = Timer(const Duration(milliseconds: 400), () {
+      unawaited(_flushCache());
+    });
+  }
+
+  Future<bool> _flushCache() async {
+    _saveTimer?.cancel();
+    final snapshot = _pendingSave;
+    final owner = _owner;
+    if (snapshot == null || owner == null) return true;
+    _pendingSave = null;
+    final generation = _cacheGeneration;
+    final load = _loadingCache;
+    final previous = load == null ? null : await load;
+    if (_cacheGeneration != generation) return false;
+    try {
+      await _cache.save(
+        owner,
+        previous == null ? snapshot : {...previous, ...snapshot},
+      );
+      return true;
+    } catch (_) {
+      // Disk or secure storage may be unavailable. Keep the in-memory results.
+      return false;
+    }
+  }
+
+  void _discardCache() {
+    _cacheGeneration++;
+    _loadingCache = null;
+    _saveTimer?.cancel();
+    _pendingSave = null;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final resumed = state == AppLifecycleState.resumed;
@@ -173,6 +264,9 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     } else {
       _stop();
       this.state = this.state._copyWith(
+        batchProgress: batchProgress?.running == true
+            ? batchProgress!.finish(cancelled: true)
+            : null,
         isMonitoring: false,
         isRefreshingGlobal: false,
         refreshingSessionIds: {},
@@ -182,6 +276,9 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
 
   void _stop() {
     _generation++;
+    cancelBatchCheck();
+    _batch = null;
+    unawaited(_flushCache());
     _timer?.cancel();
     _expiry?.cancel();
     _timer = null;
@@ -192,8 +289,21 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
   }
 
   void clear() {
+    _discardCache();
     _stop();
     state = const WemustAttendanceState();
+    unawaited(_cache.clear().catchError((Object _) {}));
+  }
+
+  Future<void> clearCache() async {
+    _discardCache();
+    _stop();
+    state = WemustAttendanceState(isMonitoring: _enabled && _resumed);
+    if (state.isMonitoring) {
+      _service = ref.read(wemustAttendanceServiceProvider);
+      _schedule();
+    }
+    await _cache.clear();
   }
 
   void _start() {
@@ -231,7 +341,10 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
             ? null
             : {...state.bySession, session.id: closed},
       );
-      if (session != null) unawaited(refreshSession(session));
+      if (session != null) {
+        _queueSave();
+        unawaited(refreshSession(session));
+      }
     });
   }
 
@@ -323,6 +436,7 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
             : state.failedSessionIds.difference({match.id}),
         lastRefreshedAt: _now(),
       );
+      if (closed || match != null) _queueSave();
       _scheduleExpiry();
       // The global endpoint stops reporting a roll call once it is closed.
       // Reconcile the last matched meeting once to pick up the final result.
@@ -386,24 +500,7 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
               forceRefresh: force,
             );
       if (generation != _generation) return;
-      final match =
-          state.matchedSession ??
-          pending.where((session) {
-            final result = results[session.id];
-            return result?.kind == WemustAttendanceKind.active &&
-                (state.activeSign == null ||
-                    state.activeSign?.lessonId == result?.lessonId);
-          }).singleOrNull;
-      final current = results[match?.id];
-      state = state._copyWith(
-        bySession: {...state.bySession, ...results},
-        failedSessionIds: state.failedSessionIds.difference(ids),
-        global: current == null
-            ? null
-            : (attendance: current, matchedSession: match),
-        lastRefreshedAt: _now(),
-      );
-      if (current != null) _scheduleExpiry();
+      _merge(pending, results);
     } catch (error) {
       if (generation == _generation) _failed(error, manual ?? force, ids);
     } finally {
@@ -414,6 +511,117 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
         _schedule();
       }
     }
+  }
+
+  void _merge(
+    List<CourseSession> sessions,
+    Map<String, WemustSessionAttendance> results,
+  ) {
+    if (results.isEmpty) return;
+    final match =
+        state.matchedSession ??
+        sessions.where((session) {
+          final result = results[session.id];
+          return result?.kind == WemustAttendanceKind.active &&
+              (state.activeSign == null ||
+                  state.activeSign?.lessonId == result?.lessonId);
+        }).singleOrNull;
+    final current = results[match?.id];
+    state = state._copyWith(
+      bySession: {...state.bySession, ...results},
+      failedSessionIds: state.failedSessionIds.difference(results.keys.toSet()),
+      global: current == null
+          ? null
+          : (attendance: current, matchedSession: match),
+      lastRefreshedAt: _now(),
+    );
+    _queueSave();
+    if (current != null) _scheduleExpiry();
+  }
+
+  void cancelBatchCheck() => _batch?.cancel();
+
+  Future<WemustAttendanceBatchProgress?> runBatchCheck({
+    required WemustAttendanceBatchScope scope,
+    DateTime? displayedWeekStart,
+    String? termCode,
+  }) async {
+    if (!state.isMonitoring || batchProgress?.running == true) return null;
+    final generation = _generation;
+    final token = _batch = SchoolSyncRequest();
+    var progress = WemustAttendanceBatchProgress(scope: scope, total: 0);
+    state = state._copyWith(batchProgress: progress);
+    try {
+      final sessions = await token.waitFor(ref.read(sessionsProvider.future));
+      if (generation != _generation) return null;
+      Iterable<CourseSession> targets = sessions;
+      if (scope == WemustAttendanceBatchScope.week) {
+        final start = displayedWeekStart == null
+            ? weekStartFor(_now(), startWeekday: ref.read(weekStartDayProvider))
+            : dateOnly(displayedWeekStart);
+        final end = DateTime(start.year, start.month, start.day + 7);
+        targets = sessions.where(
+          (session) =>
+              !session.date.isBefore(start) && session.date.isBefore(end),
+        );
+      } else {
+        final settings = ref.read(wemustSyncProvider).valueOrNull?.settings;
+        final term = (termCode ?? settings?.selectedTerm)?.trim();
+        if (term != null && term.isNotEmpty) {
+          final source = wemustSourceForTerm(term);
+          targets = sessions.where(
+            (session) =>
+                session.semester == term ||
+                session.sourceFile == source ||
+                session.sourceFile?.startsWith('$source:') == true,
+          );
+        }
+      }
+      await _service!.checkSessionsAttendanceBatch(
+        targets.toList(),
+        scope: scope,
+        cancelToken: token,
+        onResult: (session, attendance) {
+          if (generation != _generation || token.isCancelled) return;
+          if (attendance == null) {
+            state = state._copyWith(
+              failedSessionIds: {...state.failedSessionIds, session.id},
+            );
+          } else {
+            _merge([session], {session.id: attendance});
+          }
+        },
+        onProgress: (value) {
+          progress = value;
+          if (generation == _generation && value.running) {
+            state = state._copyWith(batchProgress: value);
+          }
+        },
+      );
+    } catch (error) {
+      if (generation != _generation) return null;
+      if (!token.isCancelled) {
+        _failed(error, true);
+        rethrow;
+      }
+    } finally {
+      if (generation == _generation) {
+        _batch = null;
+        final cancelled = token.isCancelled;
+        final wrote = await _flushCache();
+        if (generation == _generation) {
+          progress = progress.finish(
+            cancelled: cancelled,
+            cacheSaved:
+                wrote &&
+                (_owner?.isNotEmpty == true ||
+                    progress.processed == progress.failedCount),
+          );
+          state = state._copyWith(batchProgress: progress);
+        }
+      }
+    }
+    return generation == _generation ? progress : null;
   }
 
   void _failed(Object error, bool manual, [Set<String>? ids]) {

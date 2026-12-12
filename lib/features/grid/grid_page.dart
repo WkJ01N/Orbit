@@ -16,10 +16,12 @@ import 'package:orbit/features/grid/grid_batch_delete_dialog.dart';
 import 'package:orbit/features/search/session_search_page.dart';
 import 'package:orbit/features/session/session_add_action.dart';
 import 'package:orbit/features/session/wemust_active_checkin_banner.dart';
+import 'package:orbit/features/session/wemust_attendance_batch.dart';
 import 'package:orbit/features/grid/grid_week_view.dart';
 import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/core/motion/launch_motion.dart';
 import 'package:orbit/core/motion/page_module.dart';
 
@@ -202,7 +204,7 @@ class GridPage extends ConsumerWidget {
   }
 }
 
-enum _GridMenuAction { search, batchDelete }
+enum _GridMenuAction { search, attendance, batchDelete }
 
 class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
   const _GridAppBar({
@@ -231,6 +233,11 @@ class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
     );
     final l10n = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
+    final (showAttendance, checking) = ref.watch(
+      wemustAttendanceProvider.select(
+        (state) => (state.isMonitoring, state.batchProgress?.running == true),
+      ),
+    );
     final surface = BackgroundPageScope.color(
       context,
       BackgroundRegionId.header,
@@ -304,6 +311,12 @@ class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
               switch (value) {
                 case _GridMenuAction.search:
                   onSearch();
+                case _GridMenuAction.attendance:
+                  showWemustAttendanceBatch(
+                    context,
+                    ref,
+                    displayedWeekStart: ref.read(weekGridProvider)?.weekStart,
+                  );
                 case _GridMenuAction.batchDelete:
                   onBatchDelete?.call();
               }
@@ -319,6 +332,18 @@ class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
                   ],
                 ),
               ),
+              if (showAttendance)
+                PopupMenuItem(
+                  value: _GridMenuAction.attendance,
+                  enabled: !checking,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.fact_check_outlined),
+                      const SizedBox(width: 12),
+                      Flexible(child: Text(l10n.attendanceCheck)),
+                    ],
+                  ),
+                ),
               if (onBatchDelete != null)
                 PopupMenuItem(
                   value: _GridMenuAction.batchDelete,
@@ -353,6 +378,7 @@ class _GridFallbackEntrance extends StatelessWidget {
             primary: false,
             slivers: [
               const SliverToBoxAdapter(child: WemustActiveCheckInBanner()),
+              const SliverToBoxAdapter(child: WemustAttendanceBatchBar()),
               SliverFillRemaining(hasScrollBody: false, child: child),
             ],
           ),

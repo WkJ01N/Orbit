@@ -9,6 +9,7 @@ import 'package:orbit/services/moodle_deadline_client.dart';
 import 'package:orbit/services/moodle_deadline_sync_service.dart';
 import 'package:orbit/services/must_cas_client.dart' show SchoolSyncRequest;
 import 'package:orbit/services/secure_key_value_store.dart';
+import 'package:orbit/services/wemust_attendance_cache.dart';
 import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/wemust_schedule_sync_service.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
@@ -29,6 +30,11 @@ final wemustCredentialStoreProvider = Provider<WemustCredentialStore>(
 
 final wemustOwnershipStorageProvider = Provider<SecureKeyValueStore>(
   (ref) => FlutterSecureKeyValueStore(),
+);
+
+final wemustAttendanceCacheProvider = Provider<WemustAttendanceCache>(
+  (ref) =>
+      WemustAttendanceCache(storage: ref.watch(wemustOwnershipStorageProvider)),
 );
 
 final wemustTimetableClientProvider = Provider<WemustTimetableClient>((ref) {
@@ -373,6 +379,11 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
                 if (previous?.username.trim() != credentials.username.trim() ||
                     (previousIdentity?.studentNo != null &&
                         previousIdentity?.studentNo != number)) {
+                  if (previous != null) {
+                    // The attendance monitor may not have been opened yet.
+                    await ref.read(wemustAttendanceCacheProvider).clear();
+                    request.checkActive();
+                  }
                   settings = settings.copyWith(
                     moodleLastCheckedAt: null,
                     moodleLastUpdatedAt: null,
@@ -689,6 +700,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       );
       final settingsService = ref.read(settingsServiceProvider);
       final store = ref.read(wemustCredentialStoreProvider);
+      final attendanceCache = ref.read(wemustAttendanceCacheProvider);
       var incomplete = false;
       try {
         await store.clearAll();
@@ -718,7 +730,10 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
           ),
         );
       }
-      await settingsService.saveWemustSyncSettings(next);
+      await Future.wait([
+        attendanceCache.clear(),
+        settingsService.saveWemustSyncSettings(next),
+      ]);
       if (incomplete) throw StateError('Incomplete WeMUST sign-out.');
     });
     _signOut = operation.whenComplete(() => _signOut = null);

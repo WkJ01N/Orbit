@@ -1438,6 +1438,96 @@ abstract class AppLocalizations {
   /// **'Class attendance'**
   String get attendanceTitle;
 
+  /// No description provided for @attendanceCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check attendance'**
+  String get attendanceCheck;
+
+  /// No description provided for @attendanceCheckHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Check attendance history'**
+  String get attendanceCheckHistory;
+
+  /// No description provided for @attendanceCheckWeek.
+  ///
+  /// In en, this message translates to:
+  /// **'Check past classes this week'**
+  String get attendanceCheckWeek;
+
+  /// No description provided for @attendanceCheckTerm.
+  ///
+  /// In en, this message translates to:
+  /// **'Check past classes this term'**
+  String get attendanceCheckTerm;
+
+  /// No description provided for @attendanceChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking attendance {processed}/{total}'**
+  String attendanceChecking(int processed, int total);
+
+  /// No description provided for @attendanceCheckDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Check complete. {completed} checked in, {missed} missed, {none} with no roll call.'**
+  String attendanceCheckDone(int completed, int missed, int none);
+
+  /// No description provided for @attendanceCheckActive.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 check-in in progress} other{{count} check-ins in progress}}'**
+  String attendanceCheckActive(int count);
+
+  /// No description provided for @attendanceCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 check failed} other{{count} checks failed}}'**
+  String attendanceCheckFailed(int count);
+
+  /// No description provided for @attendanceCheckCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled. Saved results for {count, plural, one{1 class} other{{count} classes}}.'**
+  String attendanceCheckCancelled(int count);
+
+  /// No description provided for @attendanceCheckEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No classes have started in this period.'**
+  String get attendanceCheckEmpty;
+
+  /// No description provided for @attendanceCacheClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear attendance cache'**
+  String get attendanceCacheClear;
+
+  /// No description provided for @attendanceCacheConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear attendance records saved on this device?'**
+  String get attendanceCacheConfirm;
+
+  /// No description provided for @attendanceCacheCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Attendance cache cleared.'**
+  String get attendanceCacheCleared;
+
+  /// No description provided for @attendanceCacheClearFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t clear the attendance cache. Try again.'**
+  String get attendanceCacheClearFailed;
+
+  /// No description provided for @attendanceCacheSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Attendance results are only available until you close the app.'**
+  String get attendanceCacheSaveFailed;
+
   /// No description provided for @attendanceRefresh.
   ///
   /// In en, this message translates to:

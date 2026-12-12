@@ -12,6 +12,7 @@ import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/notification_copy.dart';
 import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/models/schedule_import.dart';
+import 'package:orbit/models/wemust_attendance.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
@@ -25,6 +26,8 @@ import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/wemust_schedule_sync_service.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/memory_attendance_cache.dart';
 
 const _term = '2609';
 const _source = 'wemust:2609';
@@ -299,6 +302,7 @@ class _SyncHarness {
   final reminders = _Reminders();
   final secure = _MemorySecureStore();
   final owners = _MemorySecureStore();
+  final attendance = MemoryAttendanceCache();
   DateTime now = _day;
   List<ConnectivityResult> network = [ConnectivityResult.wifi];
   Future<List<ConnectivityResult>>? connectivity;
@@ -316,6 +320,7 @@ class _SyncHarness {
         reminderSchedulerProvider.overrideWithValue(scheduler!),
       ],
       wemustOwnershipStorageProvider.overrideWithValue(owners),
+      wemustAttendanceCacheProvider.overrideWithValue(attendance),
       localeProvider.overrideWith(_Locale.new),
       wemustCredentialStoreProvider.overrideWithValue(credentials),
       wemustTimetableClientProvider.overrideWithValue(client),
@@ -1176,7 +1181,9 @@ void main() {
         final notifier = await harness.start();
         await notifier.syncNow();
         final original = harness.repository.sessions[a.id]!;
+        harness.attendance.rows['old'] = resolveWemustAttendance(nowMillis: 1);
         await notifier.signOut();
+        expect(harness.attendance.rows, isEmpty);
         expect(harness.secure.values, isEmpty);
         expect(harness.owners.values, isNotEmpty);
         for (final value in [_username, _studentNo, _studentName]) {
@@ -1563,6 +1570,7 @@ void main() {
       final notifier = await harness.start();
       final first = notifier.syncNow();
       await client.termsStarted!.future;
+      harness.attendance.rows['old'] = resolveWemustAttendance(nowMillis: 1);
       final next = notifier.signInAndImport(
         username: 'other-account',
         password: _password,
@@ -1572,6 +1580,7 @@ void main() {
       expect(client.loginCalls, 1);
       gate.complete();
       await Future.wait([first, next]);
+      expect(harness.attendance.rows, isEmpty);
       expect(client.termRequests, [_term, '2602']);
       expect(
         (await harness.credentials.readCredentials())?.username,
