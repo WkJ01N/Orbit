@@ -26,10 +26,14 @@ object OrbitWemustLauncher {
                 return@setMethodCallHandler
             }
             if (call.method != "open") { result.notImplemented(); return@setMethodCallHandler }
+            // The live banner and session action also acknowledge an alert
+            // when Orbit was already in front and there is no resume event.
+            val checkIn = call.argument<Boolean>("fallbackToApp") == true
+            if (checkIn) runCatching { OrbitAttendanceNotifications.withdraw(activity) }
             result.success(open(
                 activity,
                 timetable = call.argument<Boolean>("timetable") != false,
-                fallbackToApp = call.argument<Boolean>("fallbackToApp") == true,
+                fallbackToApp = checkIn,
             ))
         }
     }

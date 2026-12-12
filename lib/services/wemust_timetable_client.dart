@@ -547,6 +547,7 @@ WemustSignRecord _signRecord(Object? model, {int? lessonId}) {
   final lesson = data['lessonVO'];
   return WemustSignRecord(
     id: _nonemptyText(data['id']),
+    open: data['open'] == null || _flag(data['open']),
     lessonId:
         _positiveId(data['lessonId']) ??
         (lesson is Map ? _positiveId(lesson['id']) : null) ??

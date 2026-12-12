@@ -1429,8 +1429,74 @@ abstract class AppLocalizations {
   /// No description provided for @attendanceMonitoringHint.
   ///
   /// In en, this message translates to:
-  /// **'Orbit checks for roll calls only in the foreground and shows attendance in your timetable and class details. No automatic check-ins or Bluetooth access.'**
+  /// **'Show attendance in Orbit and choose background alerts below. No automatic check-ins or Bluetooth access.'**
   String get attendanceMonitoringHint;
+
+  /// No description provided for @attendanceBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'Background roll call alerts'**
+  String get attendanceBackground;
+
+  /// No description provided for @attendanceBackgroundHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Only during class. Get a reminder if you haven’t checked in with 5 minutes left on the first roll call, and immediately for later ones.'**
+  String get attendanceBackgroundHint;
+
+  /// No description provided for @attendanceStrongFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Strong alert for the first roll call'**
+  String get attendanceStrongFirst;
+
+  /// No description provided for @attendanceStrongLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Strong alerts from the second roll call'**
+  String get attendanceStrongLater;
+
+  /// No description provided for @attendanceStrongLaterHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Includes the third roll call and all later ones. Open the app to silence the alert.'**
+  String get attendanceStrongLaterHint;
+
+  /// No description provided for @attendanceMonitoringNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking for roll calls until class ends'**
+  String get attendanceMonitoringNow;
+
+  /// No description provided for @attendanceFirstDue.
+  ///
+  /// In en, this message translates to:
+  /// **'First roll call closes in {minutes, plural, one{1 minute} other{{minutes} minutes}}'**
+  String attendanceFirstDue(int minutes);
+
+  /// No description provided for @attendanceFirstOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'First roll call is open'**
+  String get attendanceFirstOpen;
+
+  /// No description provided for @attendanceNth.
+  ///
+  /// In en, this message translates to:
+  /// **'Roll call #{number} is open'**
+  String attendanceNth(String number);
+
+  /// No description provided for @attendanceGoSign.
+  ///
+  /// In en, this message translates to:
+  /// **'Check in with WeMUST'**
+  String get attendanceGoSign;
+
+  /// No description provided for @attendanceExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'WeMUST sign-in expired. Open Orbit to refresh.'**
+  String get attendanceExpired;
 
   /// No description provided for @attendanceTitle.
   ///

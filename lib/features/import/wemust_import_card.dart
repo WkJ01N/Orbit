@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
 import 'package:orbit/features/session/wemust_attendance_batch.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -486,8 +487,51 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                     _save((s) => s.copyWith(attendanceMonitoringEnabled: value))
               : null,
         ),
-        if (settings.attendanceMonitoringEnabled)
-          WemustAttendanceHistoryActions(enabled: enabled),
+        SettingsSubpanel(
+          expanded: settings.attendanceMonitoringEnabled,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                key: const Key('wemust-background-checkin'),
+                title: Text(l.attendanceBackground),
+                subtitle: Text(l.attendanceBackgroundHint),
+                value: settings.backgroundCheckInAlertEnabled,
+                onChanged: enabled
+                    ? (value) => _save(
+                        (s) => s.copyWith(backgroundCheckInAlertEnabled: value),
+                      )
+                    : null,
+              ),
+              if (settings.backgroundCheckInAlertEnabled) ...[
+                SwitchListTile(
+                  key: const Key('wemust-strong-first'),
+                  title: Text(l.attendanceStrongFirst),
+                  value: settings.strongAlertFirstCheckIn,
+                  onChanged: enabled
+                      ? (value) => _save(
+                          (s) => s.copyWith(strongAlertFirstCheckIn: value),
+                        )
+                      : null,
+                ),
+                SwitchListTile(
+                  key: const Key('wemust-strong-later'),
+                  title: Text(l.attendanceStrongLater),
+                  subtitle: Text(l.attendanceStrongLaterHint),
+                  value: settings.strongAlertSubsequentCheckIn,
+                  onChanged: enabled
+                      ? (value) => _save(
+                          (s) =>
+                              s.copyWith(strongAlertSubsequentCheckIn: value),
+                        )
+                      : null,
+                ),
+              ],
+              if (settings.attendanceMonitoringEnabled)
+                WemustAttendanceHistoryActions(enabled: enabled),
+            ],
+          ),
+        ),
       ],
     );
   }

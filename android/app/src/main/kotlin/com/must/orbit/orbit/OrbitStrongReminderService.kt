@@ -279,7 +279,7 @@ class OrbitStrongReminderService : Service() {
             val round = if (coursePlaying) activeCourse.getInt("round") else playingDeadline?.getInt("round")
             val identity = "${effective.alarmId}:${effective.fireAtMillis}:$round"
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (round == null || !OrbitReminderManager.notificationsAllowed(this) ||
+            if (round == null || !OrbitReminderManager.notificationsAllowed(this, playbackChannel(effective)) ||
                 manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) {
                 mute()
             } else if (attemptedKey != identity) {
@@ -404,10 +404,15 @@ class OrbitStrongReminderService : Service() {
         recover(record)
     }
 
+    private fun playbackChannel(record: OrbitReminderRecord) =
+        if (record.notificationId == OrbitAttendanceNotifications.alertId && JSONObject(record.metadata).optBoolean("attendance"))
+            OrbitAttendanceNotifications.alertChannel else OrbitReminderManager.channelId
+
     private fun play(record: OrbitReminderRecord) {
         val settings = JSONObject(record.metadata).optJSONObject("strong") ?: JSONObject()
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = if (Build.VERSION.SDK_INT >= 26) manager.getNotificationChannel(OrbitReminderManager.channelId) else null
+        val channelId = playbackChannel(record)
+        val channel = if (Build.VERSION.SDK_INT >= 26) manager.getNotificationChannel(channelId) else null
         val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if (settings.optBoolean("soundEnabled", true) && (channel == null || channel.sound != null) &&
             audio.getStreamVolume(AudioManager.STREAM_ALARM) > 0) {

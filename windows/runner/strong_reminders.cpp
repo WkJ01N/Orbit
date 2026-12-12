@@ -669,8 +669,91 @@ void PrepareOpen(JsonObject root, JsonObject session) {
   root.SetNamedValue(L"reposts", reposts);
 }
 }
+// One immediate toast, with optional audio in the existing native worker.
+// Keep it out of the course challenge and the deadline receipt queue.
+static JsonObject NewAttendanceSession(JsonObject record) {
+  JsonObject session, identity;
+  JsonArray records;
+  auto settings = record.GetNamedObject(L"strong");
+  auto duration = std::clamp(N(settings, L"durationSeconds", 30), 5LL, 300LL) * 1000;
+  auto end = (std::min)(N(record, L"until"), N(record, L"fireAtMillis") + duration);
+  identity.SetNamedValue(L"key", record.GetNamedValue(L"key"));
+  records.Append(identity);
+  session.SetNamedValue(L"records", records);
+  session.SetNamedValue(L"id", record.GetNamedValue(L"key"));
+  session.SetNamedValue(L"settings", settings);
+  session.SetNamedValue(L"attendance", JsonValue::CreateBooleanValue(true));
+  session.SetNamedValue(L"expiresAt", Num(end));
+  session.SetNamedValue(L"roundEnd", Num(end));
+  session.SetNamedValue(L"round", Num(1));
+  Put(session, L"phase", L"ringing");
+  return session;
+}
+
+static void AttendanceCommand(const std::string& argument) {
+  constexpr wchar_t tag[] = L"attendance";
+  constexpr wchar_t group[] = L"orbit_attendance";
+  if (argument.empty()) {
+    {
+      Lock lock;
+      auto root = Read();
+      if (root.HasKey(L"attendanceSession")) {
+        root.Remove(L"attendanceSession");
+        Write(root);
+      }
+    }
+    ToastNotificationManager::History().Remove(tag, group, appId);
+    return;
+  }
+  auto record = JsonObject::Parse(winrt::to_hstring(argument));
+  const auto until = N(record, L"until");
+  if (until <= Now()) return;
+  winrt::check_hresult(EnsureNotificationRegistration());
+  auto notifier = ToastNotificationManager::CreateToastNotifier(appId);
+  if (notifier.Setting() != NotificationSetting::Enabled) throw winrt::hresult_error(E_ACCESSDENIED);
+  bool strong = record.GetNamedObject(L"strong").GetNamedBoolean(L"enabled");
+  if (strong) {
+    auto session = NewAttendanceSession(record);
+    {
+      Lock lock;
+      auto root = Read();
+      root.SetNamedValue(L"attendanceSession", session);
+      Write(root);
+    }
+    if (FAILED(StartWorker())) {
+      Lock lock;
+      auto root = Read();
+      if (root.HasKey(L"attendanceSession")) root.Remove(L"attendanceSession");
+      Write(root);
+      strong = false;
+    }
+  }
+  winrt::Windows::Data::Xml::Dom::XmlDocument document;
+  document.LoadXml(record.GetNamedString(strong ? L"silentXml" : L"xml"));
+  ToastNotification toast(document);
+  toast.Tag(tag);
+  toast.Group(group);
+  toast.Priority(ToastNotificationPriority::High);
+  toast.ExpirationTime(winrt::clock::now() + std::chrono::milliseconds(until - Now()));
+  try {
+    notifier.Show(toast);
+  } catch (...) {
+    if (strong) {
+      Lock lock;
+      auto root = Read();
+      if (root.HasKey(L"attendanceSession")) root.Remove(L"attendanceSession");
+      Write(root);
+    }
+    throw;
+  }
+}
+
 std::string StrongCommand(const std::string& command, const std::string& argument,
                           const std::optional<std::string>& session_id) {
+  if (command == "strongAttendanceShow" || command == "strongAttendanceCancel") {
+    AttendanceCommand(command == "strongAttendanceShow" ? argument : std::string());
+    return {};
+  }
   bool start = false, finished = false, refresh = false;
   std::vector<JsonObject> hide;
   std::string output;
@@ -758,6 +841,7 @@ void ApplyWindowRequest(std::vector<JsonObject>& hide) {
   root.SetNamedValue(L"appWindow", Num(reinterpret_cast<intptr_t>(window)));
   root.SetNamedValue(L"appPid", Num(pid));
   if (activate && OrbitVisible(root, true)) {
+    if (root.HasKey(L"attendanceSession")) root.Remove(L"attendanceSession");
     ConfirmDeadlines(root, &hide);
     auto session = root.GetNamedObject(L"session", JsonObject());
     if (session.HasKey(L"phase")) {
@@ -835,6 +919,11 @@ int RunStrongReminderWorker(){
         }
         root.SetNamedValue(L"deadlineSessions",deadlines);root.SetNamedValue(L"pending",retained);if(OrbitVisible(root,true))ConfirmDeadlines(root, &hide);
         if(course.HasKey(L"phase")){Advance(course);root.SetNamedValue(L"session",course);sessions.push_back(course);}for(auto raw:deadlines)sessions.push_back(raw.GetObject());
+        if (root.HasKey(L"attendanceSession")) {
+          auto attendance = root.GetNamedObject(L"attendanceSession");
+          if (Now() >= N(attendance, L"expiresAt")) root.Remove(L"attendanceSession");
+          else sessions.insert(sessions.begin(), attendance);
+        }
         for (auto session : sessions) {
           if (Active(session)) active = true;
           else if (ClaimFinalNotification(session)) finals.push_back(session);
@@ -859,7 +948,7 @@ int RunStrongReminderWorker(){
       if(!soundKey.empty()&&FAILED(player.Error()))Report(L"audio",player.Error(),recordKey);
       if(!soundKey.empty()&&player.Playing()&&!reportedPlaying){Report(L"audio",S_OK,recordKey);reportedPlaying=true;}
       // Forget toasts hidden by strongOpen so timeout/leave can post them again.
-      std::map<int,JsonObject> records;for(auto session:sessions)if(NeedsToast(session))for(auto raw:session.GetNamedArray(L"records")){auto r=raw.GetObject();records.emplace(static_cast<int>(N(r,L"notificationId")),r);}
+      std::map<int,JsonObject> records;for(auto session:sessions)if(!session.GetNamedBoolean(L"attendance",false) && NeedsToast(session))for(auto raw:session.GetNamedArray(L"records")){auto r=raw.GetObject();records.emplace(static_cast<int>(N(r,L"notificationId")),r);}
       for(auto it=shown.begin();it!=shown.end();){if(!records.count(it->first)){try{if(notifier)notifier.Hide(it->second);}catch(...) {}retries.erase(it->first);it=shown.erase(it);}else ++it;}
       for(auto& item:records){auto id=item.first;if(shown.count(id)||retries[id]>Now())continue;auto r=item.second;auto key=std::wstring(r.GetNamedString(L"key").c_str());
         try{if(failToast)throw winrt::hresult_error(E_FAIL);if(!notifier)notifier=ToastNotificationManager::CreateToastNotifier(appId);if(notifier.Setting()!=NotificationSetting::Enabled)throw winrt::hresult_error(E_ACCESSDENIED);
@@ -1212,6 +1301,12 @@ int RunStrongReminderSelfTest(){
     testClock=100000;
     JsonObject root,r,settings;settings.SetNamedValue(L"durationSeconds",Num(30));r.SetNamedValue(L"strong",settings);r.SetNamedValue(L"fireAtMillis",Num(testClock));r.SetNamedValue(L"leadMinutes",Num(60));Put(r,L"key",L"ddl-key");Put(r,L"deadlineId",L"ddl");Put(r,L"acknowledgementMode",L"openApp");
     auto ddl=NewDeadlineSession(r);check(!ddl.HasKey(L"questions")&&!ddl.HasKey(L"tasks"));check(DeadlineRecord(r));check(Ringing(ddl));
+    r.SetNamedValue(L"until", Num(testClock + 8000));
+    auto attendance = NewAttendanceSession(r);
+    check(Ringing(attendance) && !attendance.HasKey(L"tasks") && !attendance.HasKey(L"questions"));
+    testClock += 8000;
+    check(!Active(attendance));
+    testClock -= 8000;
     auto course=fresh();OpenSession(course);BeginSession(course);root.SetNamedValue(L"session",course);JsonArray sessions;sessions.Append(ddl);root.SetNamedValue(L"deadlineSessions",sessions);
     auto courseBefore=course.Stringify();auto expiry=N(ddl,L"expiresAt");
     testClock=130000;AdvanceDeadline(ddl);check(!Ringing(ddl));check(N(ddl,L"round")==1);

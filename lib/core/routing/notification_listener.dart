@@ -10,6 +10,7 @@ import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/notification_providers.dart';
+import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/reminder_scheduler.dart';
 import 'package:orbit/features/reminder/strong_confirmation.dart';
 import 'package:orbit/services/tray_service.dart';
@@ -191,6 +192,11 @@ class _OrbitNotificationListenerState
     }
 
     if (!context.mounted) return;
+    if (payload == 'wemust_attendance') {
+      navigateToAppTab(ref, AppTab.grid, context: context);
+      await ref.read(wemustCheckInAlertsProvider).dismiss();
+      return;
+    }
     if (payload.startsWith('deadline:')) {
       final deadline = await ref
           .read(appDatabaseProvider)

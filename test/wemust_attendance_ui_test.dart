@@ -24,6 +24,7 @@ import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/settings_service.dart';
+import 'package:orbit/services/wemust_checkin_alerts.dart';
 import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/wemust_launcher.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
@@ -306,6 +307,72 @@ void main() {
     final progress = find.byKey(const Key('attendance-check-progress'));
     const importPage = Scaffold(
       body: SingleChildScrollView(child: WemustImportCard()),
+    );
+
+    testWidgets(
+      'background and strong options expand, persist and update the Android monitor',
+      (tester) async {
+        final calls = <MethodCall>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          WemustCheckInAlerts.android,
+          (call) async {
+            calls.add(call);
+            return null;
+          },
+        );
+        final f = _Fixture();
+        f.client.active = false;
+        await f.show(
+          tester,
+          importPage,
+          size: const Size(600, 1280),
+          sessions: [
+            _course,
+            _course.copyWith(id: 'exam', kind: SessionKind.exam),
+          ],
+        );
+        final background = find.byKey(const Key('wemust-background-checkin'));
+        final first = find.byKey(const Key('wemust-strong-first'));
+        final later = find.byKey(const Key('wemust-strong-later'));
+        bool value(Finder finder) =>
+            tester.widget<SwitchListTile>(finder).value;
+        Map<dynamic, dynamic> configuration() =>
+            calls.lastWhere((c) => c.method == 'configure').arguments
+                as Map<dynamic, dynamic>;
+        expect(value(background), isTrue);
+        expect(value(first), isFalse);
+        expect(value(later), isFalse);
+        expect(configuration()['windows'], [
+          {
+            'start': _course.startAt.millisecondsSinceEpoch,
+            'end': _course.endAt.millisecondsSinceEpoch,
+          },
+        ]);
+        expect(configuration()['token'], 'fixture');
+        expect(configuration().keys, isNot(contains('studentNo')));
+        expect(configuration().keys, isNot(contains('password')));
+        await _tap(tester, first);
+        expect(configuration()['strongAlertFirstCheckIn'], isTrue);
+        expect(configuration()['strongAlertSubsequentCheckIn'], isFalse);
+        await _tap(tester, later);
+        expect(configuration()['strongAlertSubsequentCheckIn'], isTrue);
+        await _tap(tester, background);
+        expect(first, findsNothing);
+        expect(later, findsNothing);
+        expect(calls.last.method, 'disable');
+        final saved = await SettingsService().loadWemustSyncSettings();
+        expect(saved.backgroundCheckInAlertEnabled, isFalse);
+        expect(saved.strongAlertFirstCheckIn, isTrue);
+        expect(saved.strongAlertSubsequentCheckIn, isTrue);
+        await _tap(tester, background);
+        expect(value(first), isTrue);
+        expect(value(later), isTrue);
+        await _tap(tester, _toggle);
+        expect(background.hitTestable(), findsNothing);
+        expect(calls.last.method, 'disable');
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
     );
 
     testWidgets(

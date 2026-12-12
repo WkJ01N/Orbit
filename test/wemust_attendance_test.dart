@@ -14,6 +14,8 @@ import 'package:orbit/services/must_cas_client.dart'
     show MustCasClient, SchoolSyncRequest;
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/wemust_attendance_service.dart';
+import 'package:orbit/services/wemust_checkin_alerts.dart';
+import 'package:orbit/services/strong_session_service.dart';
 import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/wemust_signature.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
@@ -105,6 +107,7 @@ class _Transport implements WemustHttpTransport {
 
 class _Store extends Fake implements WemustCredentialStore {
   String? token = 'cached';
+  Duration tokenAge = Duration.zero;
   bool signedIn = true;
 
   @override
@@ -118,10 +121,13 @@ class _Store extends Fake implements WemustCredentialStore {
   @override
   Future<String?> readCachedToken({
     Duration ttl = const Duration(minutes: 25),
-  }) async => token;
+  }) async => tokenAge < ttl ? token : null;
 
   @override
-  Future<void> saveToken(String token) async => this.token = token;
+  Future<void> saveToken(String token) async {
+    this.token = token;
+    tokenAge = Duration.zero;
+  }
 
   @override
   Future<void> clearToken() async => token = null;
@@ -146,12 +152,22 @@ class _Fixture {
     now: () => now,
   );
 
-  ProviderContainer monitor(List<CourseSession> sessions) {
+  ProviderContainer monitor(
+    List<CourseSession> sessions, {
+    WemustCheckInAlerts? alerts,
+  }) {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          WemustCheckInAlerts.android,
+          (_) async => null,
+        );
     final container = ProviderContainer(
       overrides: [
         wemustClockProvider.overrideWithValue(() => now),
         wemustCredentialStoreProvider.overrideWithValue(store),
         wemustAttendanceCacheProvider.overrideWithValue(cache),
+        if (alerts != null)
+          wemustCheckInAlertsProvider.overrideWithValue(alerts),
         wemustTimetableClientProvider.overrideWith((ref) {
           ref.onDispose(client.close);
           return client;
@@ -1272,6 +1288,82 @@ var warning = "请输入验证码";
   });
 
   group('settings and foreground polling', () {
+    test(
+      'pre-class token refresh is shared and skipped for a fresh login',
+      () async {
+        final f = _Fixture((_) => _newToken);
+        f.store.tokenAge = const Duration(minutes: 18);
+        expect(await f.service.monitorToken(renewIfOld: false), 'cached');
+        expect(f.transport.paths, isEmpty);
+        final tokens = await Future.wait([
+          f.service.monitorToken(renewIfOld: true),
+          f.service.monitorToken(renewIfOld: true),
+        ]);
+        expect(tokens, ['new-token', 'new-token']);
+        expect(await f.service.monitorToken(renewIfOld: true), 'new-token');
+        expect(f.transport.paths, ['/']);
+      },
+    );
+    testWidgets(
+      'hidden Windows tray checks every 25 seconds only in class and releases timers at the end',
+      (tester) async {
+        final calls = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          StrongSessionService.windows,
+          (call) async {
+            calls.add(call.method);
+            return null;
+          },
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        late final _Fixture f;
+        f = _Fixture(
+          (r) => _model(switch (r.uri.path) {
+            _global => f.now.isBefore(_start) ? null : _pending,
+            _primary => _history,
+            _teacher => false,
+            _ => throw StateError('Unexpected tray request'),
+          }),
+        )..now = _start.subtract(const Duration(minutes: 1));
+        final alerts = WemustCheckInAlerts(
+          storage: MemoryCheckInStorage(),
+          platform: TargetPlatform.windows,
+        );
+        final container = f.monitor([_session()], alerts: alerts);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        await tester.pump();
+        Future<void> tick(Duration delta) async {
+          f.now = f.now.add(delta);
+          await tester.pump(delta);
+        }
+
+        final initial = f.transport.requests.length;
+        await tick(const Duration(seconds: 59));
+        expect(f.transport.requests, hasLength(initial));
+        await tick(const Duration(seconds: 1));
+        expect(f.transport.paths.skip(initial), [_global, _primary, _teacher]);
+        expect(calls.where((c) => c == 'strongAttendanceShow'), hasLength(1));
+        await tick(const Duration(seconds: 24));
+        expect(f.transport.requests, hasLength(initial + 3));
+        await tick(const Duration(seconds: 1));
+        expect(f.transport.requests, hasLength(initial + 4));
+        expect(f.transport.paths.last, _global);
+        expect(calls.where((c) => c == 'strongAttendanceShow'), hasLength(1));
+        await tick(_session().endAt.difference(f.now));
+        expect(container.read(wemustAttendanceProvider).isMonitoring, isFalse);
+        expect(calls.last, 'strongAttendanceCancel');
+        await tick(const Duration(hours: 8));
+        expect(f.transport.requests, hasLength(initial + 4));
+        container.dispose();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+      },
+    );
     testWidgets(
       'late hydration loses to refresh, debounced writes survive restart and clear on account change',
       (tester) async {

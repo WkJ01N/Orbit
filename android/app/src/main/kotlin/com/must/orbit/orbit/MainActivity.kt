@@ -70,6 +70,7 @@ class MainActivity : FlutterActivity() {
         handMotion = OrbitHandMotion(this, flutterEngine.dartExecutor.binaryMessenger)
         OrbitComponents.attach(this, flutterEngine.dartExecutor.binaryMessenger)
         OrbitWemustLauncher.attach(this, flutterEngine.dartExecutor.binaryMessenger)
+        OrbitAttendanceScheduler.attach(this, flutterEngine.dartExecutor.binaryMessenger)
         OrbitWidgets.attach(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.must.orbit.orbit/files").setMethodCallHandler { call, result ->
             if (call.method != "exportFile") { result.notImplemented() }

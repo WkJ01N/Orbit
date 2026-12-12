@@ -3,14 +3,18 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart' show weekStartFor;
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/wemust_attendance.dart';
+import 'package:orbit/providers/reminder_providers.dart' show localeProvider;
 import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/must_cas_client.dart' show SchoolSyncRequest;
 import 'package:orbit/services/schedule_layout_engine.dart' show dateOnly;
 import 'package:orbit/services/wemust_attendance_cache.dart';
 import 'package:orbit/services/wemust_attendance_service.dart';
+import 'package:orbit/services/wemust_checkin_alert_policy.dart';
+import 'package:orbit/services/wemust_checkin_alerts.dart';
 import 'package:orbit/services/wemust_lesson_mapper.dart'
     show wemustSourceForTerm;
 import 'package:orbit/services/wemust_timetable_client.dart';
@@ -34,6 +38,8 @@ final wemustAttendanceProvider =
         sessionsProvider,
         wemustSyncProvider,
         wemustAttendanceCacheProvider,
+        wemustCheckInAlertsProvider,
+        localeProvider,
         wemustAttendanceServiceProvider,
       ],
     );
@@ -123,6 +129,13 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     with WidgetsBindingObserver {
   Timer? _timer;
   Timer? _expiry;
+  Timer? _boundary;
+  late WemustCheckInAlerts _alerts;
+  int _planRevision = 0;
+  bool _disposed = false;
+  Future<void>? _planReady;
+  AttendanceWindow? _window;
+  int _tokenRevision = 0;
   int _generation = 0;
   bool _enabled = false;
   bool _resumed = false;
@@ -146,7 +159,12 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     binding.addObserver(this);
     _resumed = binding.lifecycleState == AppLifecycleState.resumed;
     _cache = ref.read(wemustAttendanceCacheProvider);
+    _disposed = false;
+    _alerts = ref.read(wemustCheckInAlertsProvider);
     ref.onDispose(() {
+      _disposed = true;
+      _planRevision++;
+      _boundary?.cancel();
       binding.removeObserver(this);
       _stop();
       _loadingCache = null;
@@ -166,6 +184,7 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
         // Invalidate delayed writes before queuing the next account's load.
         _discardCache();
         unawaited(_cache.clear().catchError((Object _) {}));
+        unawaited(_alerts.clear(logout: true).catchError((Object _) {}));
       }
       _stop();
       state = const WemustAttendanceState();
@@ -177,6 +196,28 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     });
     ref.listen(sessionsProvider, (_, next) {
       if (next.hasValue && state.isMonitoring) _schedule();
+      if (next.hasValue) _planAlerts();
+    });
+    ref.listen(localeProvider, (_, _) => _planAlerts());
+    ref.listen(
+      wemustSyncProvider.select((value) {
+        final sync = value.valueOrNull;
+        final settings = sync?.settings;
+        return (
+          sync?.isSignedIn,
+          settings?.studentNo,
+          settings?.attendanceMonitoringEnabled,
+          settings?.backgroundCheckInAlertEnabled,
+          settings?.strongAlertFirstCheckIn,
+          settings?.strongAlertSubsequentCheckIn,
+          settings?.lastCheckedAt,
+          sync?.isSyncing,
+        );
+      }),
+      (_, _) => _planAlerts(),
+    );
+    scheduleMicrotask(() {
+      if (!_disposed) _planAlerts();
     });
 
     final current = ref.read(account);
@@ -194,6 +235,121 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
       return const WemustAttendanceState(isMonitoring: true);
     }
     return const WemustAttendanceState();
+  }
+
+  // Only a one-shot boundary timer is armed while Windows is hidden between
+  // classes. Android owns its alarms independently of the Flutter engine.
+  void _planAlerts() {
+    if (_disposed) return;
+    final sync = ref.read(wemustSyncProvider).valueOrNull;
+    if (sync == null) return;
+    final settings = sync.settings;
+    final owner = settings.studentNo?.trim();
+    final now = _now();
+    final enabled =
+        sync.isSignedIn &&
+        settings.checkInAlertsEnabled &&
+        owner != null &&
+        owner.isNotEmpty;
+    final sessions = ref.read(sessionsProvider).valueOrNull;
+    if (enabled && sessions == null) return;
+    final windows = enabled
+        ? attendanceWindows(sessions!, now: now)
+        : const <AttendanceWindow>[];
+    final next = windows.firstOrNull;
+    final previous = _window;
+    _window = next != null && next.contains(now) ? next : null;
+    _boundary?.cancel();
+    if (next != null && (_alerts.windows || (_alerts.native && _resumed))) {
+      final warm = next.start.subtract(const Duration(minutes: 10));
+      final at = _window != null
+          ? next.end
+          : _alerts.native && warm.isAfter(now)
+          ? warm
+          : next.start;
+      _boundary = Timer(at.difference(now), _planAlerts);
+    }
+    if (_alerts.windows && !_resumed) {
+      if (_window != null && !state.isMonitoring) {
+        _start();
+      } else if (_window == null && state.isMonitoring) {
+        _pause();
+      }
+    }
+    final revision = ++_planRevision;
+    final labels = lookupAppLocalizations(ref.read(localeProvider));
+    final service = _service;
+    Future<void> publish() async {
+      if (!enabled || next == null) {
+        await _alerts.clear(logout: !sync.isSignedIn);
+        return;
+      }
+      if (_alerts.windows && previous != null && _window == null) {
+        await _alerts.dismiss();
+      }
+      final tag = await _cache.ownerTag(owner);
+      if (_planRevision != revision) return;
+      String? token;
+      if (_alerts.native) {
+        final monitor =
+            service ??
+            ref.read<WemustAttendanceService>(wemustAttendanceServiceProvider);
+        token = await monitor.monitorToken(
+          renewIfOld:
+              _resumed &&
+              !sync.isSyncing &&
+              next.start.difference(now) <= const Duration(minutes: 10),
+        );
+        if (_planRevision != revision) return;
+        _tokenRevision = monitor.tokenRevision;
+      }
+      await _alerts.configure(
+        owner: tag,
+        token: token,
+        settings: settings,
+        windows: windows,
+        labels: labels,
+      );
+    }
+
+    _planReady = publish().catchError((Object _) {
+      // Secure storage/channel errors must never expose credentials or
+      // interrupt foreground attendance.
+    });
+    if (_alerts.windows &&
+        _resumed &&
+        previous == null &&
+        _window != null &&
+        state.isMonitoring &&
+        _lastCheck != null &&
+        _globalRefresh == null) {
+      unawaited(refreshGlobal());
+    }
+  }
+
+  Future<void> _observeAlert(
+    WemustSessionAttendance attendance,
+    int generation,
+  ) async {
+    if (_alerts.native && _tokenRevision != _service?.tokenRevision) {
+      // A foreground read can refresh a rejected token before the next class.
+      _planAlerts();
+    }
+    if (_window == null) return;
+    await _planReady;
+    if (generation != _generation) return;
+    final window = _window;
+    final sync = ref.read(wemustSyncProvider).valueOrNull;
+    if (window == null || sync == null || !sync.isSignedIn) return;
+    await _alerts
+        .observe(
+          attendance: attendance,
+          window: window,
+          now: _now(),
+          settings: sync.settings,
+          labels: lookupAppLocalizations(ref.read(localeProvider)),
+        )
+        .catchError((Object _) {});
   }
 
   void _hydrate() {
@@ -255,23 +411,38 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      _resumed = false;
+      _planRevision++;
+      _boundary?.cancel();
+      _pause();
+      return;
+    }
     final resumed = state == AppLifecycleState.resumed;
     if (_resumed == resumed) return;
     _resumed = resumed;
     if (!_enabled) return;
     if (resumed) {
+      if (_alerts.windows) {
+        unawaited(_alerts.dismiss().catchError((Object _) {}));
+      }
       _start();
-    } else {
-      _stop();
-      this.state = this.state._copyWith(
-        batchProgress: batchProgress?.running == true
-            ? batchProgress!.finish(cancelled: true)
-            : null,
-        isMonitoring: false,
-        isRefreshingGlobal: false,
-        refreshingSessionIds: {},
-      );
+    } else if (!_alerts.windows || _window?.contains(_now()) != true) {
+      _pause();
     }
+    _planAlerts();
+  }
+
+  void _pause() {
+    _stop();
+    state = state._copyWith(
+      batchProgress: batchProgress?.running == true
+          ? batchProgress!.finish(cancelled: true)
+          : null,
+      isMonitoring: false,
+      isRefreshingGlobal: false,
+      refreshingSessionIds: {},
+    );
   }
 
   void _stop() {
@@ -289,6 +460,8 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
   }
 
   void clear() {
+    _boundary?.cancel();
+    _planRevision++;
     _discardCache();
     _stop();
     state = const WemustAttendanceState();
@@ -343,7 +516,7 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
       );
       if (session != null) {
         _queueSave();
-        unawaited(refreshSession(session));
+        if (_resumed) unawaited(refreshSession(session));
       }
     });
   }
@@ -352,6 +525,12 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
     _timer?.cancel();
     if (!state.isMonitoring || state.isRefreshingGlobal) return;
     final now = _now();
+    if (_alerts.windows && _window?.contains(now) == true) {
+      final next = (_lastCheck ?? now).add(const Duration(seconds: 25));
+      _timer = Timer(next.difference(now), () => unawaited(refreshGlobal()));
+      return;
+    }
+    if (!_resumed) return;
     final sessions = ref.read(sessionsProvider).valueOrNull ?? const [];
     final today = wemustDaySessions(now, sessions);
     DateTime? start;
@@ -389,6 +568,7 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
 
   Future<void> refreshGlobal({bool manual = false}) {
     if (!state.isMonitoring) return Future.value();
+    if (!_resumed && _window?.contains(_now()) != true) return Future.value();
     if (_globalRefresh != null) {
       _manual |= manual;
       return _globalRefresh!;
@@ -414,8 +594,9 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
           .onError((_, _) => const <CourseSession>[]);
       if (_generation != generation) return;
       final check = await _service!.checkActiveSign(
-        sessions: sessions,
+        sessions: _resumed ? sessions : const [],
         refreshMappings: _manual,
+        reuseHistory: !_resumed && !_manual,
       );
       if (_generation != generation) return;
       final previous = state.matchedSession;
@@ -438,9 +619,10 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
       );
       if (closed || match != null) _queueSave();
       _scheduleExpiry();
+      unawaited(_observeAlert(check.attendance, generation));
       // The global endpoint stops reporting a roll call once it is closed.
       // Reconcile the last matched meeting once to pick up the final result.
-      if (closed) {
+      if (closed && _resumed) {
         await _refresh([previous], true, manual: _manual);
       }
     } catch (error) {
@@ -449,7 +631,7 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
   }
 
   Future<void> refreshTodayAttendances({bool force = false}) async {
-    if (!state.isMonitoring) return;
+    if (!state.isMonitoring || !_resumed) return;
     final generation = _generation;
     try {
       if (_globalRefresh != null) await _globalRefresh;
@@ -536,7 +718,12 @@ class WemustAttendanceNotifier extends Notifier<WemustAttendanceState>
       lastRefreshedAt: _now(),
     );
     _queueSave();
-    if (current != null) _scheduleExpiry();
+    if (current != null) {
+      _scheduleExpiry();
+      if (current.record != null) {
+        unawaited(_observeAlert(current, _generation));
+      }
+    }
   }
 
   void cancelBatchCheck() => _batch?.cancel();

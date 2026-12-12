@@ -109,6 +109,9 @@ class WemustSyncSettings {
     this.hideStudentIdentity = false,
     this.moodleSyncEnabled = true,
     this.attendanceMonitoringEnabled = true,
+    this.backgroundCheckInAlertEnabled = true,
+    this.strongAlertFirstCheckIn = false,
+    this.strongAlertSubsequentCheckIn = false,
     this.shiftMidnightDeadlines = false,
     this.moodleLastCheckedAt,
     this.moodleLastUpdatedAt,
@@ -132,6 +135,12 @@ class WemustSyncSettings {
   final bool hideStudentIdentity;
   final bool moodleSyncEnabled;
   final bool attendanceMonitoringEnabled;
+  final bool backgroundCheckInAlertEnabled;
+  final bool strongAlertFirstCheckIn;
+  final bool strongAlertSubsequentCheckIn;
+
+  bool get checkInAlertsEnabled =>
+      attendanceMonitoringEnabled && backgroundCheckInAlertEnabled;
   final bool shiftMidnightDeadlines;
   final DateTime? moodleLastCheckedAt;
   final DateTime? moodleLastUpdatedAt;
@@ -152,6 +161,9 @@ class WemustSyncSettings {
     bool? hideStudentIdentity,
     bool? moodleSyncEnabled,
     bool? attendanceMonitoringEnabled,
+    bool? backgroundCheckInAlertEnabled,
+    bool? strongAlertFirstCheckIn,
+    bool? strongAlertSubsequentCheckIn,
     bool? shiftMidnightDeadlines,
     Object? moodleLastCheckedAt = _unchanged,
     Object? moodleLastUpdatedAt = _unchanged,
@@ -177,6 +189,12 @@ class WemustSyncSettings {
     moodleSyncEnabled: moodleSyncEnabled ?? this.moodleSyncEnabled,
     attendanceMonitoringEnabled:
         attendanceMonitoringEnabled ?? this.attendanceMonitoringEnabled,
+    backgroundCheckInAlertEnabled:
+        backgroundCheckInAlertEnabled ?? this.backgroundCheckInAlertEnabled,
+    strongAlertFirstCheckIn:
+        strongAlertFirstCheckIn ?? this.strongAlertFirstCheckIn,
+    strongAlertSubsequentCheckIn:
+        strongAlertSubsequentCheckIn ?? this.strongAlertSubsequentCheckIn,
     shiftMidnightDeadlines:
         shiftMidnightDeadlines ?? this.shiftMidnightDeadlines,
     moodleLastCheckedAt: _replaceNullable(
@@ -212,6 +230,9 @@ class WemustSyncSettings {
     'hideStudentIdentity': hideStudentIdentity,
     'moodleSyncEnabled': moodleSyncEnabled,
     'attendanceMonitoringEnabled': attendanceMonitoringEnabled,
+    'backgroundCheckInAlertEnabled': backgroundCheckInAlertEnabled,
+    'strongAlertFirstCheckIn': strongAlertFirstCheckIn,
+    'strongAlertSubsequentCheckIn': strongAlertSubsequentCheckIn,
     'shiftMidnightDeadlines': shiftMidnightDeadlines,
     'moodleLastCheckedAt': moodleLastCheckedAt?.toIso8601String(),
     'moodleLastUpdatedAt': moodleLastUpdatedAt?.toIso8601String(),
@@ -247,6 +268,11 @@ class WemustSyncSettings {
       hideStudentIdentity: json['hideStudentIdentity'] == true,
       moodleSyncEnabled: json['moodleSyncEnabled'] != false,
       attendanceMonitoringEnabled: json['attendanceMonitoringEnabled'] != false,
+      backgroundCheckInAlertEnabled:
+          json['backgroundCheckInAlertEnabled'] != false,
+      strongAlertFirstCheckIn: json['strongAlertFirstCheckIn'] == true,
+      strongAlertSubsequentCheckIn:
+          json['strongAlertSubsequentCheckIn'] == true,
       shiftMidnightDeadlines: json['shiftMidnightDeadlines'] == true,
       moodleLastCheckedAt: _dateTime(json['moodleLastCheckedAt']),
       moodleLastUpdatedAt: _dateTime(json['moodleLastUpdatedAt']),

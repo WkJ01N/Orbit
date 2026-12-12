@@ -30,6 +30,7 @@ import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
 import 'package:orbit/providers/quick_action_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/models/auto_sync_settings.dart';
 import 'package:orbit/core/widgets/notification_permission_banner.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
@@ -213,6 +214,7 @@ class _WemustAutoSyncLifecycleHostState
       if (!mounted) return;
       _startupTimer = Timer(const Duration(milliseconds: 1500), () {
         _startupReady = true;
+        ref.read(wemustAttendanceProvider);
         final lifecycle = binding.lifecycleState;
         if (lifecycle == null || lifecycle == AppLifecycleState.resumed) {
           _maybeAutoSync();

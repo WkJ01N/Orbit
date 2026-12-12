@@ -765,7 +765,54 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get attendanceMonitoringHint =>
-      'Orbit checks for roll calls only in the foreground and shows attendance in your timetable and class details. No automatic check-ins or Bluetooth access.';
+      'Show attendance in Orbit and choose background alerts below. No automatic check-ins or Bluetooth access.';
+
+  @override
+  String get attendanceBackground => 'Background roll call alerts';
+
+  @override
+  String get attendanceBackgroundHint =>
+      'Only during class. Get a reminder if you haven’t checked in with 5 minutes left on the first roll call, and immediately for later ones.';
+
+  @override
+  String get attendanceStrongFirst => 'Strong alert for the first roll call';
+
+  @override
+  String get attendanceStrongLater => 'Strong alerts from the second roll call';
+
+  @override
+  String get attendanceStrongLaterHint =>
+      'Includes the third roll call and all later ones. Open the app to silence the alert.';
+
+  @override
+  String get attendanceMonitoringNow =>
+      'Checking for roll calls until class ends';
+
+  @override
+  String attendanceFirstDue(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes minutes',
+      one: '1 minute',
+    );
+    return 'First roll call closes in $_temp0';
+  }
+
+  @override
+  String get attendanceFirstOpen => 'First roll call is open';
+
+  @override
+  String attendanceNth(String number) {
+    return 'Roll call #$number is open';
+  }
+
+  @override
+  String get attendanceGoSign => 'Check in with WeMUST';
+
+  @override
+  String get attendanceExpired =>
+      'WeMUST sign-in expired. Open Orbit to refresh.';
 
   @override
   String get attendanceTitle => 'Class attendance';

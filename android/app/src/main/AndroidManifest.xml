@@ -65,6 +65,23 @@
             android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
 
         <!-- Orbit native delivery path: posts notifications without starting Flutter. -->
+        <activity android:name=".OrbitAttendanceOpenActivity" android:exported="false"
+            android:noHistory="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <service android:name=".OrbitAttendanceMonitorService" android:exported="false"
+            android:process=":attendance" android:stopWithTask="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled read-only roll call checks during scheduled classes only. Alerts students to short check-in windows and stops automatically at class end." />
+        </service>
+        <receiver android:name=".OrbitAttendanceReceiver" android:exported="false" android:process=":attendance">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <service android:name=".OrbitStrongReminderService" android:exported="false"
             android:process=":reminders" android:foregroundServiceType="mediaPlayback" />
         <service

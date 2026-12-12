@@ -100,6 +100,7 @@ WemustCompletedSubType? _completion(String status) =>
 class WemustSignRecord {
   const WemustSignRecord({
     this.id,
+    this.open = true,
     this.lessonId,
     this.status = '',
     this.currTimestamp = 0,
@@ -111,6 +112,7 @@ class WemustSignRecord {
   });
 
   final String? id;
+  final bool open;
   final int? lessonId;
   final String status;
   final int currTimestamp;
@@ -121,6 +123,7 @@ class WemustSignRecord {
   final String room;
 
   bool get isPendingSign =>
+      open &&
       !const {
         '',
         '-1',

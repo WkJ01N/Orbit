@@ -91,15 +91,36 @@ class WemustAttendanceService {
   final _refreshing = <_LessonKey, Future<WemustSessionAttendance>>{};
   SchoolSyncRequest _scope = SchoolSyncRequest();
   Future<String>? _login;
+  String? _historySign;
+  WemustLessonAttendanceSummary? _signSummary;
+  int _tokenRevision = 0;
+  int get tokenRevision => _tokenRevision;
 
   void clear() {
     _scope.cancel();
     _scope = SchoolSyncRequest();
     _login = null;
+    _historySign = null;
+    _signSummary = null;
     _days.clear();
     _loading.clear();
     _results.clear();
     _refreshing.clear();
+  }
+
+  /// Only the foreground can pre-warm a short-lived token for the native monitor.
+  Future<String?> monitorToken({required bool renewIfOld}) async {
+    final scope = _scope;
+    final token = await _store.readCachedToken();
+    scope.checkActive();
+    if (!renewIfOld) return token;
+    if (token != null &&
+        await _store.readCachedToken(ttl: const Duration(minutes: 15)) !=
+            null) {
+      scope.checkActive();
+      return token;
+    }
+    return _renew(scope, token);
   }
 
   Future<String> _renew(SchoolSyncRequest scope, String? rejected) {
@@ -138,6 +159,8 @@ class WemustAttendanceService {
     }
     scope.checkActive();
     await _store.saveToken(token);
+    scope.checkActive();
+    _tokenRevision++;
     return token;
   }
 
@@ -256,6 +279,7 @@ class WemustAttendanceService {
   Future<WemustActiveSignCheck> checkActiveSign({
     List<CourseSession> sessions = const [],
     bool refreshMappings = false,
+    bool reuseHistory = false,
   }) async {
     final scope = _scope;
     final record = await _withToken(scope, _client.fetchActiveSignRecord);
@@ -269,7 +293,15 @@ class WemustAttendanceService {
     final key = active && lessonId != null
         ? (dateOnly(received), lessonId)
         : null;
-    final summary = key == null ? null : await _history(scope, key, record);
+    final sign = key == null ? null : '$lessonId:${record.id}';
+    final summary = key == null
+        ? null
+        : reuseHistory && _historySign == sign && _signSummary != null
+        ? _signSummary
+        : await _history(scope, key, record);
+    scope.checkActive();
+    _historySign = sign;
+    _signSummary = summary;
     final today = wemustDaySessions(received, sessions);
     if (refreshMappings || (active && lessonId != null && today.isNotEmpty)) {
       scope.checkActive();

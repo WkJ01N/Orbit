@@ -298,6 +298,11 @@ object OrbitReminderManager {
     }
 
     fun buildNotification(context: Context, record: OrbitReminderRecord, terminal: Boolean = false): Notification? {
+        val meta = JSONObject(record.metadata)
+        if (meta.optBoolean("attendance")) {
+            if (!notificationsAllowed(context, OrbitAttendanceNotifications.alertChannel)) return null
+            return if (terminal) null else OrbitAttendanceNotifications.build(context, record, meta)
+        }
         if (!notificationsAllowed(context)) return null
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(channelId) == null) {
@@ -325,7 +330,6 @@ object OrbitReminderManager {
             .setShowWhen(false)
             .build()
         val builder = notificationBuilder()
-        val meta = JSONObject(record.metadata)
         val strong = meta.optJSONObject("strong")?.optBoolean("enabled") == true
         val deadline = strong && OrbitDeadlineStrongSession.isDeadline(record)
         // Even a tap before the service has persisted its first state must not
@@ -421,11 +425,11 @@ object OrbitReminderManager {
         return !strong || OrbitStrongReminderService.start(context, record)
     }
 
-    fun notificationsAllowed(context: Context): Boolean = try {
+    fun notificationsAllowed(context: Context, channel: String = channelId): Boolean = try {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             manager.areNotificationsEnabled() &&
-            (Build.VERSION.SDK_INT < 26 || manager.getNotificationChannel(channelId)?.importance != NotificationManager.IMPORTANCE_NONE)
+            (Build.VERSION.SDK_INT < 26 || manager.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE)
     } catch (_: RuntimeException) {
         false
     }

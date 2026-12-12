@@ -43,6 +43,8 @@ class WemustAttendanceCache {
     ).convert(utf8.encode(account.trim())).toString();
   }
 
+  Future<String> ownerTag(String account) => _queue.run(() => _owner(account));
+
   Future<void> _delete(File file) async {
     if (await file.exists()) await file.delete();
   }

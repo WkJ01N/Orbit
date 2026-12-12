@@ -25,7 +25,8 @@ object OrbitDeadlineStrongSession {
         return try {
             val record = OrbitReminderRecord.fromJson(session.getJSONObject("record"))
             val metadata = JSONObject(record.metadata)
-            metadata.opt("deadlineId") is String && metadata.opt("leadMinutes") is Number
+            metadata.optBoolean("attendance") ||
+                (metadata.opt("deadlineId") is String && metadata.opt("leadMinutes") is Number)
         } catch (_: org.json.JSONException) {
             false
         }
@@ -74,7 +75,10 @@ object OrbitDeadlineStrongSession {
         OrbitStrongReminderService.correctClock(s, now)
         val started = s.getLong("startedAt")
         val length = s.getLong("duration")
-        if (now >= s.getLong("expiresAt")) { s.put("phase", "unconfirmed"); return }
+        if (now >= s.getLong("expiresAt")) {
+            s.put("phase", if (s.optBoolean("attendance")) "cancelled" else "unconfirmed")
+            return
+        }
         val round = ((now - started) / (length + 15000)).toInt().coerceIn(0,2) + 1
         s.put("round", round).put("roundEnd", started + (round - 1) * (length + 15000) + length)
     }
@@ -83,6 +87,7 @@ object OrbitDeadlineStrongSession {
     private fun confirm(root: JSONObject, s: JSONObject) {
         if (!active(s)) return
         s.put("phase", "completed")
+        if (s.optBoolean("attendance")) return
         val r = s.getJSONObject("record")
         val meta = JSONObject(r.getString("metadata"))
         root.getJSONArray("events").put(JSONObject().put("id", s.getString("id"))
@@ -90,7 +95,9 @@ object OrbitDeadlineStrongSession {
             .put("fireAtMillis", s.optLong("originalFireAtMillis", r.getLong("fireAtMillis"))))
     }
     fun start(context: Context, record: OrbitReminderRecord): JSONObject {
-        val visible = foreground(context)
+        val meta = JSONObject(record.metadata)
+        val attendance = meta.optBoolean("attendance")
+        val visible = !attendance && foreground(context)
         val id = key(record)
         var selected: JSONObject? = null
         mutate(context) { root ->
@@ -109,6 +116,8 @@ object OrbitDeadlineStrongSession {
                     .put("originalFireAtMillis", record.originalFireAtMillis())
                     .put("expiresAt",record.fireAtMillis + length * 3 + 30000).put("duration",length)
                     .put("round",1).put("roundEnd",record.fireAtMillis+length).put("phase","ringing").put("record",record.toJson())
+                if (attendance) selected!!.put("attendance", true)
+                    .put("expiresAt", minOf(meta.getLong("until"), record.fireAtMillis + length))
                 sessions.put(selected)
             }
             advance(selected!!,System.currentTimeMillis())
@@ -146,6 +155,22 @@ object OrbitDeadlineStrongSession {
         return (0 until sessions.length()).map { sessions.getJSONObject(it) }
     }
     fun anyActive(context: Context) = states(context).any(::active)
+    // Attendance shares the open-app player, never DDL receipts or reconciliation.
+    fun dismissAttendance(context: Context, occurrence: Long?) {
+        var changed = false
+        mutate(context) { root ->
+            val sessions = root.getJSONArray("sessions")
+            for (i in 0 until sessions.length()) {
+                val s = sessions.getJSONObject(i)
+                if (s.optBoolean("attendance") && s.optString("phase") == "ringing" &&
+                    (occurrence == null || s.optLong("originalFireAtMillis") == occurrence)) {
+                    s.put("phase", "cancelled")
+                    changed = true
+                }
+            }
+        }
+        if (changed) OrbitStrongReminderService.stop(context)
+    }
     fun open(context: Context, refreshPlayer: Boolean = true): JSONObject {
         val removed = mutableListOf<Int>()
         val root = mutate(context) { root ->
@@ -153,6 +178,7 @@ object OrbitDeadlineStrongSession {
             for (i in 0 until sessions.length()) {
                 val s = sessions.getJSONObject(i)
                 advance(s, System.currentTimeMillis())
+                if (s.optBoolean("attendance") && !refreshPlayer) continue
                 if (active(s)) { removed.add(s.getJSONObject("record").getInt("notificationId")); confirm(root,s) }
             }
         }
@@ -175,7 +201,7 @@ object OrbitDeadlineStrongSession {
             for(i in 0 until sessions.length()) {
                 val s=sessions.getJSONObject(i)
                 advance(s, System.currentTimeMillis())
-                if(!active(s)) continue
+                if(!active(s) || s.optBoolean("attendance")) continue
                 val record=s.getJSONObject("record"); val meta=JSONObject(record.getString("metadata"))
                 val occurrence = s.optLong("originalFireAtMillis", record.getLong("fireAtMillis"))
                 val identity="${meta.getString("deadlineId")}:${meta.getInt("leadMinutes")}:$occurrence"

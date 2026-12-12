@@ -696,8 +696,44 @@ class AppLocalizationsZh extends AppLocalizations {
   String get attendanceMonitoring => '课堂考勤监测';
 
   @override
-  String get attendanceMonitoringHint =>
-      '仅在前台自动检测点名，在课表和课程详情中展示签到记录。不会自动代签，无需蓝牙权限。';
+  String get attendanceMonitoringHint => '前台显示考勤记录，后台提醒可单独设置。不会自动代签，无需蓝牙权限。';
+
+  @override
+  String get attendanceBackground => '课中后台点名提醒';
+
+  @override
+  String get attendanceBackgroundHint => '仅在上课期间运行。一签截止前 5 分钟仍未签时提醒，二签及以后立即提醒。';
+
+  @override
+  String get attendanceStrongFirst => '一签使用强提醒';
+
+  @override
+  String get attendanceStrongLater => '二签及以后使用强提醒';
+
+  @override
+  String get attendanceStrongLaterHint => '含第三次及之后的所有点名。打开应用即可停铃。';
+
+  @override
+  String get attendanceMonitoringNow => '正在监测本节课点名，下课自动关闭';
+
+  @override
+  String attendanceFirstDue(int minutes) {
+    return '一签即将截止（剩余 $minutes 分钟）';
+  }
+
+  @override
+  String get attendanceFirstOpen => '一签进行中，请及时签到';
+
+  @override
+  String attendanceNth(String number) {
+    return '检测到第 $number 次点名';
+  }
+
+  @override
+  String get attendanceGoSign => '去 WeMUST 签到';
+
+  @override
+  String get attendanceExpired => 'WeMUST 登录已过期，点此打开 Orbit 刷新';
 
   @override
   String get attendanceTitle => '课堂考勤';
@@ -3832,8 +3868,44 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get attendanceMonitoring => '课堂考勤监测';
 
   @override
-  String get attendanceMonitoringHint =>
-      '仅在前台自动检测点名，在课表和课程详情中展示签到记录。不会自动代签，无需蓝牙权限。';
+  String get attendanceMonitoringHint => '前台显示考勤记录，后台提醒可单独设置。不会自动代签，无需蓝牙权限。';
+
+  @override
+  String get attendanceBackground => '课中后台点名提醒';
+
+  @override
+  String get attendanceBackgroundHint => '仅在上课期间运行。一签截止前 5 分钟仍未签时提醒，二签及以后立即提醒。';
+
+  @override
+  String get attendanceStrongFirst => '一签使用强提醒';
+
+  @override
+  String get attendanceStrongLater => '二签及以后使用强提醒';
+
+  @override
+  String get attendanceStrongLaterHint => '含第三次及之后的所有点名。打开应用即可停铃。';
+
+  @override
+  String get attendanceMonitoringNow => '正在监测本节课点名，下课自动关闭';
+
+  @override
+  String attendanceFirstDue(int minutes) {
+    return '一签即将截止（剩余 $minutes 分钟）';
+  }
+
+  @override
+  String get attendanceFirstOpen => '一签进行中，请及时签到';
+
+  @override
+  String attendanceNth(String number) {
+    return '检测到第 $number 次点名';
+  }
+
+  @override
+  String get attendanceGoSign => '去 WeMUST 签到';
+
+  @override
+  String get attendanceExpired => 'WeMUST 登录已过期，点此打开 Orbit 刷新';
 
   @override
   String get attendanceTitle => '课堂考勤';
@@ -6968,8 +7040,45 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get attendanceMonitoring => '課堂考勤監測';
 
   @override
-  String get attendanceMonitoringHint =>
-      '僅在前景自動偵測點名，在課表和課程詳情中顯示簽到紀錄。不會自動代簽，無需藍牙權限。';
+  String get attendanceMonitoringHint => '前景顯示考勤記錄，背景提醒可單獨設定。不會自動代簽，無需藍牙權限。';
+
+  @override
+  String get attendanceBackground => '課堂期間背景點名提醒';
+
+  @override
+  String get attendanceBackgroundHint =>
+      '僅在上課期間執行。首次點名截止前 5 分鐘仍未簽到時提醒，第二次及之後立即提醒。';
+
+  @override
+  String get attendanceStrongFirst => '首次點名使用強提醒';
+
+  @override
+  String get attendanceStrongLater => '第二次及之後使用強提醒';
+
+  @override
+  String get attendanceStrongLaterHint => '包括第三次及之後的所有點名。開啟應用程式即可停止響鈴。';
+
+  @override
+  String get attendanceMonitoringNow => '正在監測本節課點名，下課自動關閉';
+
+  @override
+  String attendanceFirstDue(int minutes) {
+    return '首次點名即將截止（剩餘 $minutes 分鐘）';
+  }
+
+  @override
+  String get attendanceFirstOpen => '首次點名進行中，請及時簽到';
+
+  @override
+  String attendanceNth(String number) {
+    return '偵測到第 $number 次點名';
+  }
+
+  @override
+  String get attendanceGoSign => '前往 WeMUST 簽到';
+
+  @override
+  String get attendanceExpired => 'WeMUST 登入已過期，點此開啟 Orbit 更新';
 
   @override
   String get attendanceTitle => '課堂考勤';
