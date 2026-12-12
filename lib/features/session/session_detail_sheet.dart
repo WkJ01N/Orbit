@@ -11,6 +11,7 @@ import 'package:orbit/features/reminder/strong_badge.dart';
 import 'package:orbit/features/session/session_action_menu.dart';
 import 'package:orbit/features/session/session_edit_sheet.dart';
 import 'package:orbit/features/session/session_note_sheet.dart';
+import 'package:orbit/features/session/session_pill_label.dart';
 import 'package:orbit/features/session/wemust_check_in_action.dart';
 import 'package:orbit/features/session/wemust_session_attendance_card.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -57,7 +58,7 @@ class SessionDetailSheet extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context)!;
     final bottomSheet = ModalRoute.of(context) is ModalBottomSheetRoute;
-    final showTeachers = !session.isExam && session.teachers.isNotEmpty;
+    final showTeachers = session.teachers.isNotEmpty;
     final faculty = session.faculty.trim();
     final note = session.isExam ? visibleExamNote(session.note) : session.note;
     final minutes = session.endAt.difference(session.startAt).inMinutes;
@@ -322,16 +323,11 @@ class _SessionTag extends StatelessWidget {
               : colors.surfaceContainerHighest,
           shape: const StadiumBorder(),
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          child: Text(
-            text,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: highlighted
-                  ? colors.onTertiaryContainer
-                  : colors.onSurfaceVariant,
-            ),
-          ),
+        child: SessionPillLabel(
+          text,
+          color: highlighted
+              ? colors.onTertiaryContainer
+              : colors.onSurfaceVariant,
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/formatters/date_time_formatters.dart';
+import 'package:orbit/features/session/session_pill_label.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/wemust_attendance.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
@@ -108,15 +109,10 @@ class AttendancePill extends StatelessWidget {
         color: colors.fill,
         shape: const StadiumBorder(),
       ),
-      child: Padding(
-        padding: iconOnly
-            ? const EdgeInsets.all(1)
-            : EdgeInsets.symmetric(
-                horizontal: compact ? 4 : 8,
-                vertical: compact ? 1 : 3,
-              ),
-        child: iconOnly
-            ? Icon(
+      child: iconOnly
+          ? Padding(
+              padding: const EdgeInsets.all(1),
+              child: Icon(
                 switch (kind) {
                   WemustAttendanceKind.active => Icons.circle,
                   WemustAttendanceKind.completed => Icons.check_rounded,
@@ -128,17 +124,15 @@ class AttendancePill extends StatelessWidget {
                 size: 11,
                 applyTextScaling: false,
                 semanticLabel: semanticLabel ?? label,
-              )
-            : Text(
-                label,
-                semanticsLabel: semanticLabel,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  height: compact ? 1.15 : null,
-                  color: colors.ink,
-                ),
               ),
-      ),
+            )
+          : SessionPillLabel(
+              label,
+              semanticLabel: semanticLabel,
+              fontWeight: FontWeight.w700,
+              compact: compact,
+              color: colors.ink,
+            ),
     );
   }
 }
@@ -148,15 +142,25 @@ class AttendanceRefreshButton extends StatelessWidget {
     super.key,
     required this.busy,
     required this.onRefresh,
+    this.compact = false,
   });
 
   final bool busy;
   final VoidCallback onRefresh;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) => IconButton(
     tooltip: AppLocalizations.of(context)!.attendanceRefresh,
     onPressed: busy ? null : onRefresh,
+    style: compact
+        ? IconButton.styleFrom(
+            minimumSize: const Size(40, 20),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+          )
+        : null,
     icon: busy
         ? const SizedBox.square(
             dimension: 18,

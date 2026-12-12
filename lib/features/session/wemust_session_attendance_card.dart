@@ -77,13 +77,11 @@ class _WemustSessionAttendanceCardState
                 ],
               ),
             ),
-            SizedBox(
-              height: 36,
-              child: AttendanceRefreshButton(
-                key: const Key('wemust-session-refresh'),
-                busy: busy || (attendance == null && !failed),
-                onRefresh: () => _refresh(force: true),
-              ),
+            AttendanceRefreshButton(
+              key: const Key('wemust-session-refresh'),
+              compact: true,
+              busy: busy || (attendance == null && !failed),
+              onRefresh: () => _refresh(force: true),
             ),
           ],
         ),

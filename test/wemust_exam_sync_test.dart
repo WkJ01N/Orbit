@@ -111,6 +111,27 @@ void main() {
     },
   );
 
+  test('exam teachers are trimmed and unique in source order', () {
+    final row = {
+      ..._exam,
+      'teacherList': [
+        {'teacherName': ' 林老师 ', 'teacherEnName': ' Dr Lin '},
+        {'teacherName': '陈老师', 'teacherEnName': 'Dr Chan'},
+        {'teacherName': '林老师', 'teacherEnName': 'Dr Lin'},
+      ],
+    };
+    expect(_map(row).teachers, ['林老师', '陈老师']);
+    expect(_map(row, english: true).teachers, ['Dr Lin', 'Dr Chan']);
+    expect(
+      _map({
+        ..._exam,
+        'teacherList': [],
+        'teacherName': ' 林老师，陈老师、林老师',
+      }).teachers,
+      ['林老师', '陈老师'],
+    );
+  });
+
   test('maps localized exam details and default strong reminders', () {
     final exam = _map(_exam);
     expect(exam.id, 'wemust_exam:42');

@@ -267,7 +267,7 @@ void main() {
       detail: session.copyWith(kind: SessionKind.exam),
     );
     expect(find.text('Exam'), findsOneWidget);
-    expect(find.textContaining('Ada Lovelace'), findsNothing);
+    expect(find.text('Ada Lovelace, Emmy Noether'), findsOneWidget);
     expect(
       tester
           .widget<Icon>(find.byKey(const Key('session-detail-course-icon')))

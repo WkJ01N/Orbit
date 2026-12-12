@@ -321,6 +321,83 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('attendance card layout', () {
+    setUpAll(() async {
+      final latin = FontLoader('AttendanceLatin')
+        ..addFont(rootBundle.load('assets/fonts/Nunito.ttf'));
+      await latin.load();
+      final bytes = await File(
+        'resources/fonts/ResourceHanRoundedCN-Regular.ttf',
+      ).readAsBytes();
+      final cjk = FontLoader('AttendanceCjk')
+        ..addFont(Future.value(ByteData.sublistView(bytes)));
+      await cjk.load();
+    });
+
+    ThemeData mixedFonts() => AppTheme.dark(
+      fontFamily: 'AttendanceLatin',
+      fontFallback: const ['AttendanceCjk'],
+    );
+
+    Rect expectCenteredLabel(WidgetTester tester, Finder label) {
+      final text = tester.widget<Text>(label);
+      expect(text.style!.height, 1.2);
+      expect(text.style!.leadingDistribution, TextLeadingDistribution.even);
+      expect(text.textHeightBehavior!.applyHeightToFirstAscent, isFalse);
+      expect(text.textHeightBehavior!.applyHeightToLastDescent, isFalse);
+      final pill = find.ancestor(
+        of: label,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is ShapeDecoration &&
+              (widget.decoration as ShapeDecoration).shape is StadiumBorder,
+        ),
+      );
+      final rect = tester.getRect(pill);
+      expect(tester.getCenter(label).dy, closeTo(rect.center.dy, .01));
+      return rect;
+    }
+
+    for (final scale in [1.0, 1.8]) {
+      testWidgets(
+        'exam tags align across scripts and show teachers at ${scale}x',
+        (tester) async {
+          final exam = _course.copyWith(
+            kind: SessionKind.exam,
+            courseCode: 'CS120',
+            section: 'EX1',
+            teachers: const ['林老师', '陈老师'],
+          );
+          await _Fixture().show(
+            tester,
+            Theme(data: mixedFonts(), child: _sheet(exam)),
+            size: const Size(430, 850),
+            scale: scale,
+          );
+          final code = expectCenteredLabel(tester, find.text('CS120'));
+          for (final label in ['EX1', '考试']) {
+            final rect = expectCenteredLabel(tester, find.text(label));
+            expect(rect.top, code.top);
+            expect(rect.height, code.height);
+          }
+          expect(code.height, scale == 1 ? 20 : greaterThan(20));
+          expect(find.byIcon(Icons.person_outline_rounded), findsOneWidget);
+          expect(find.text('林老师、陈老师'), findsOneWidget);
+          expect(_detail, findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets('exam without teachers or faculty omits the staff card', (
+      tester,
+    ) async {
+      final exam = _course.copyWith(kind: SessionKind.exam, teachers: const []);
+      await _Fixture().show(tester, _sheet(exam));
+      expect(find.byIcon(Icons.person_outline_rounded), findsNothing);
+      expect(_cards, findsOneWidget);
+    });
+
     test('five distinct high-contrast palettes in both themes', () {
       for (final theme in [AppTheme.light(), AppTheme.dark()]) {
         final scheme = theme.colorScheme;
@@ -442,13 +519,27 @@ void main() {
               expect(after.width, before.width);
             }
             final refresh = tester.getRect(_refresh);
-            expect(refresh.height, 36);
+            expect(refresh.height, 20);
             expect(refresh.width, greaterThanOrEqualTo(36));
-            expect(refresh.top - tester.getTopLeft(_cards.last).dy, 10);
-            expect(
-              refresh.center.dy,
-              tester.getCenter(_in(_detail, '课堂考勤')).dy,
-            );
+            final title = _in(_detail, '课堂考勤');
+            final inset =
+                tester.getTopLeft(title).dy - tester.getTopLeft(_cards.last).dy;
+            expect(inset, 10);
+            for (final (index, label) in ['2026-12-07', 'Lee'].indexed) {
+              final card = _cards.at(index);
+              final row = find.ancestor(
+                of: _in(card, label),
+                matching: find.byType(OrbitDetailRow),
+              );
+              expect(
+                tester.getTopLeft(row).dy - tester.getTopLeft(card).dy,
+                inset,
+              );
+              // The baseline-aligned 18dp icon can offset the text slightly.
+              final top = tester.getTopLeft(_in(card, label)).dy;
+              expect(inset, closeTo(top - tester.getTopLeft(card).dy, .5));
+            }
+            expect(refresh.center.dy, tester.getCenter(title).dy);
             expect(_refresh.hitTestable(), findsOneWidget);
             expect(_detailOpen, findsNothing);
             _expectActionGap(tester, _edit);
@@ -461,17 +552,6 @@ void main() {
     testWidgets('roll calls share one alphabetic line across fallback fonts', (
       tester,
     ) async {
-      await tester.runAsync(() async {
-        final latin = FontLoader('AttendanceLatin')
-          ..addFont(rootBundle.load('assets/fonts/Nunito.ttf'));
-        await latin.load();
-        final bytes = await File(
-          'resources/fonts/ResourceHanRoundedCN-Regular.ttf',
-        ).readAsBytes();
-        final cjk = FontLoader('AttendanceCjk')
-          ..addFont(Future.value(ByteData.sublistView(bytes)));
-        await cjk.load();
-      });
       final f = _Fixture();
       f.client
         ..active = false
@@ -479,10 +559,7 @@ void main() {
           WemustSignHistoryEntry(status: 'SIGNED', signTime: _time(15, 22)),
           WemustSignHistoryEntry(status: 'SIGNED', signTime: _time(18, 18)),
         ]);
-      final theme = AppTheme.dark(
-        fontFamily: 'AttendanceLatin',
-        fontFallback: const ['AttendanceCjk'],
-      );
+      final theme = mixedFonts();
       await f.show(
         tester,
         Theme(
@@ -490,6 +567,11 @@ void main() {
           child: _sheet(_course.copyWith(endAt: _time(11, 20))),
         ),
         size: const Size(390, 850),
+      );
+      final status = expectCenteredLabel(tester, _in(_detail, '已签 2/2 次'));
+      expect(
+        status.height,
+        expectCenteredLabel(tester, find.text('MATH101')).height,
       );
       expect(
         _baseline(tester, find.text('170 分钟')),
