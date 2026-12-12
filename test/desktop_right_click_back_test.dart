@@ -27,8 +27,11 @@ import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/launch_providers.dart';
+import 'package:orbit/providers/permission_providers.dart';
 import 'package:orbit/providers/statistics_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/notification_permission_service.dart';
+import 'package:orbit/services/reminder_scheduler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _home = Text('Home');
@@ -415,6 +418,10 @@ void main() {
           ..._scheduleOverrides(),
           accountSyncProvider.overrideWith(_DisabledSync.new),
           launchAnimationsEnabledProvider.overrideWithValue(false),
+          notificationPermissionProvider.overrideWith(
+            (_) async => NotificationPermissionState.allowed,
+          ),
+          reminderSchedulerProvider.overrideWithValue(_IdleScheduler()),
           scheduleRepositoryProvider.overrideWithValue(_IdleRepository()),
           statisticsSnapshotProvider.overrideWith(_IdleStatistics.new),
           weekGridProvider.overrideWith((_) => null),
@@ -467,6 +474,13 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     },
   );
+}
+
+class _IdleScheduler extends ReminderScheduler {
+  _IdleScheduler() : super.forTesting();
+
+  @override
+  Future<String?> getLaunchNotificationPayload() async => null;
 }
 
 class _NoReminders extends ReminderSettingsNotifier {

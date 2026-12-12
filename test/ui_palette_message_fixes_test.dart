@@ -17,6 +17,8 @@ import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/models/custom_reminder_rule.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/providers/permission_providers.dart';
+import 'package:orbit/services/notification_permission_service.dart';
 
 class _FixedReminders extends ReminderSettingsNotifier {
   @override
@@ -456,6 +458,9 @@ void main() {
             await tester.pumpWidget(
               ProviderScope(
                 overrides: [
+                  notificationPermissionProvider.overrideWith(
+                    (_) async => NotificationPermissionState.allowed,
+                  ),
                   reminderSettingsProvider.overrideWith(_FixedReminders.new),
                   sessionsProvider.overrideWith((ref) async => []),
                 ],

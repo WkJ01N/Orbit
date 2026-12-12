@@ -10,8 +10,9 @@ import 'package:orbit/features/grid/grid_batch_delete_dialog.dart';
 import 'package:orbit/features/grid/session_range_utils.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
 import 'package:orbit/l10n/app_localizations.dart';
-import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/account_sync.dart';
+import 'package:orbit/models/course_operation.dart';
+import 'package:orbit/models/course_session.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/services/xlsx_parser.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -264,13 +265,13 @@ void main() {
         for (var i = 0; i < 1205; i++)
           _session(
             id: 'large-$i',
-            startAt: start,
-            endAt: start.add(const Duration(hours: 1)),
+            startAt: start.add(Duration(days: i)),
+            endAt: start.add(Duration(days: i, hours: 1)),
           ),
         _session(
           id: 'keep',
-          startAt: start.add(const Duration(days: 1)),
-          endAt: start.add(const Duration(days: 1, hours: 1)),
+          startAt: start.add(const Duration(hours: 2)),
+          endAt: start.add(const Duration(hours: 3)),
         ),
       ]);
       final ids = [for (var i = 0; i < 1205; i++) 'large-$i'];
@@ -299,4 +300,30 @@ void main() {
       expect(pending.every((m) => m.operation == SyncOperation.upsert), isTrue);
     },
   );
+
+  test('batch restore accepts only one session in the same slot', () async {
+    final start = DateTime(2026, 6, 3, 9);
+    const ids = ['c', 'b', 'a'];
+    await database.upsertSessions([
+      for (final id in ids)
+        _session(
+          id: id,
+          startAt: start,
+          endAt: start.add(const Duration(hours: 1)),
+        ),
+    ]);
+    expect(await repository.deleteSessionIds(ids), 3);
+
+    final result = await repository.restoreDeletedSessions(ids);
+    expect(result.restored, 1);
+    expect(result.skippedById, {
+      'b': RestoreSkipReason.timeConflict,
+      'c': RestoreSkipReason.timeConflict,
+    });
+    expect((await repository.getAllSessions()).single.id, 'a');
+    expect((await database.getDeletedSessions()).map((s) => s.id).toSet(), {
+      'b',
+      'c',
+    });
+  });
 }

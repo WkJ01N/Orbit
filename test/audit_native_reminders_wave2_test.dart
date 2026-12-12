@@ -130,12 +130,16 @@ void main() {
       ]);
     });
 
-    test('dispose during spawn rejects current and future requests', () async {
-      final pending = expectLater(worker.pendingIds(), throwsStateError);
-      worker.dispose();
-      await pending;
-      await expectLater(worker.initialize(), throwsStateError);
-    });
+    testWidgets(
+      'dispose during spawn rejects callers and leaves no handshake timer',
+      (tester) async {
+        final initializing = expectLater(worker.initialize(), throwsStateError);
+        final pending = expectLater(worker.pendingIds(), throwsStateError);
+        worker.dispose();
+        await Future.wait([initializing, pending]);
+        await expectLater(worker.initialize(), throwsStateError);
+      },
+    );
   });
 
   testWidgets(

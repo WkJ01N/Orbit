@@ -23,23 +23,25 @@ class WindowsNotificationWorker {
   bool _disposed = false;
   void Function(String?)? onNotificationTap;
 
-  Future<void> initialize() async => _ensureStarted().ready.future;
+  Future<void> initialize() async => _ensureStarted().ready;
 
   _WorkerGeneration _ensureStarted() {
     if (_disposed) throw StateError('Notification worker disposed');
     if (_current != null) return _current!;
     final worker = _current = _WorkerGeneration();
-    worker.startupTimer = Timer(startupTimeout, () {
+    final startupTimer = Timer(startupTimeout, () {
       _fail(
         worker,
         TimeoutException('Notification worker startup', startupTimeout),
       );
     });
+    // All callers share the handshake, including its cleanup on failure or
+    // disposal before Isolate.spawn returns.
+    worker.ready = worker.handshake.future.whenComplete(startupTimer.cancel);
     worker.messages.listen((message) {
       if (worker != _current) return;
       if (message is SendPort) {
-        worker.startupTimer.cancel();
-        worker.ready.complete(message);
+        worker.handshake.complete(message);
       } else if (message is _NotificationTap) {
         onNotificationTap?.call(message.payload);
       } else if (message is _Reply) {
@@ -92,12 +94,13 @@ class WindowsNotificationWorker {
   void _fail(_WorkerGeneration worker, Object error, [StackTrace? stack]) {
     if (worker != _current) return;
     _current = null;
-    worker.startupTimer.cancel();
     worker.isolate?.kill(priority: Isolate.immediate);
     worker.messages.close();
     worker.errors.close();
     worker.exits.close();
-    if (!worker.ready.isCompleted) worker.ready.completeError(error, stack);
+    if (!worker.handshake.isCompleted) {
+      worker.handshake.completeError(error, stack);
+    }
     // An interrupted schedule may already have reached Windows. Leave the
     // pending-ID check and replacement to the scheduler, never replay here.
     for (final pending in worker.pending.values) {
@@ -109,7 +112,7 @@ class WindowsNotificationWorker {
 
   Future<Object?> _request(String operation, [Object? data]) async {
     final worker = _ensureStarted();
-    final commands = await worker.ready.future;
+    final commands = await worker.ready;
     if (worker != _current) throw StateError('Notification worker stopped');
     final id = ++worker.nextId;
     final result = Completer<Object?>();
@@ -160,8 +163,8 @@ class _WorkerGeneration {
   final messages = ReceivePort();
   final errors = ReceivePort();
   final exits = ReceivePort();
-  final ready = Completer<SendPort>();
-  late final Timer startupTimer;
+  final handshake = Completer<SendPort>();
+  late final Future<SendPort> ready;
   Isolate? isolate;
   int nextId = 0;
   final pending = <int, ({Completer<Object?> result, Timer timer})>{};
