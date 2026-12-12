@@ -1,17 +1,22 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/orbit_page_body.dart';
 import 'package:orbit/features/reminder/emergency_hold_button.dart';
-import 'dart:io';
-import 'package:window_manager/window_manager.dart';
-import 'package:orbit/providers/reminder_providers.dart';
-import 'package:orbit/providers/database_providers.dart';
-import 'dart:convert';
-import 'dart:async';
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/models/wake_text.dart';
 import 'package:orbit/models/windows_reminder_text.dart';
+import 'package:orbit/providers/database_providers.dart';
+import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/services/strong_session_service.dart';
+import 'package:window_manager/window_manager.dart';
+
+part 'strong_confirmation_page.dart';
 
 final strongConfirmationVisibleProvider = StateProvider<bool>((ref) => false);
 
@@ -22,6 +27,71 @@ final strongSessionProvider = StateProvider<Map<String, dynamic>?>(
 final strongSessionActionProvider = Provider(
   (ref) => StrongSessionService.call,
 );
+
+final strongConfirmationWindowsProvider = Provider((_) => Platform.isWindows);
+
+final _requestsProvider = Provider(
+  (ref) => _SessionRequests(ref),
+  dependencies: [strongSessionProvider, strongSessionActionProvider],
+);
+
+/// A notification tap is an explicit open, including when the Android activity
+/// is already resumed and there won't be another lifecycle callback.
+Future<void> openStrongConfirmation(WidgetRef ref) async {
+  try {
+    await ref.read(_requestsProvider).change('strongOpen');
+  } catch (error) {
+    debugPrint('Strong reminder open failed: $error');
+  }
+}
+
+class _SessionRequests {
+  _SessionRequests(this.ref) {
+    ref.onDispose(() => _disposed = true);
+  }
+  final Ref ref;
+  bool _disposed = false, _reading = false;
+  int _epoch = 0;
+  Future<void>? _pending;
+
+  Future<void> poll() async {
+    if (_reading || _pending != null) return;
+    _reading = true;
+    final epoch = _epoch;
+    try {
+      final state = await ref.read(strongSessionActionProvider)('strongState');
+      if (!_disposed && epoch == _epoch) {
+        ref.read(strongSessionProvider.notifier).state = state;
+      }
+    } catch (error) {
+      debugPrint('Strong confirmation unavailable: $error');
+    } finally {
+      _reading = false;
+    }
+  }
+
+  // Invalidate reads synchronously. Serialize writes as Windows dispatches
+  // channel calls on separate threads (e.g. answer followed by minimize).
+  Future<void> change(String method, [Map<String, dynamic>? args]) async {
+    _epoch++;
+    final previous = _pending;
+    final done = Completer<void>();
+    _pending = done.future;
+    try {
+      if (previous != null) await previous;
+      if (_disposed) return;
+      final state = await ref.read(strongSessionActionProvider)(method, args);
+      if (_disposed) return;
+      if (state == null && args != null) {
+        throw StateError('Strong reminder did not return a state');
+      }
+      ref.read(strongSessionProvider.notifier).state = state;
+    } finally {
+      if (identical(_pending, done.future)) _pending = null;
+      done.complete();
+    }
+  }
+}
 
 class StrongReminderHost extends ConsumerStatefulWidget {
   const StrongReminderHost({
@@ -38,49 +108,57 @@ class StrongReminderHost extends ConsumerStatefulWidget {
 class _StrongReminderHostState extends ConsumerState<StrongReminderHost>
     with WidgetsBindingObserver, WindowListener {
   Timer? _timer;
-  bool _running = false, _showing = false;
-  String? _lastStored, _lastAcknowledged, _lastPresented;
+  late final bool _windows;
+  MaterialPageRoute<void>? _route;
   bool _opening = false;
+  String? _lastPresented, _lastStored;
+  final _acknowledged = <(String, String)>{};
+  String? _ackSession;
+
   @override
   void initState() {
     super.initState();
+    _windows = ref.read(strongConfirmationWindowsProvider);
     WidgetsBinding.instance.addObserver(this);
-    if (Platform.isWindows) windowManager.addListener(this);
-    _timer = Timer.periodic(
-      const Duration(seconds: 1),
-      (_) => unawaited(_poll()),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_poll()));
+    if (_windows) windowManager.addListener(this);
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _poll());
+  }
+
+  void _poll() {
+    if (mounted) unawaited(ref.read(_requestsProvider).poll());
+  }
+
+  Future<void> _leave() async {
+    try {
+      await ref.read(_requestsProvider).change('strongLeave');
+    } catch (error) {
+      debugPrint('Strong reminder leave failed: $error');
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_poll());
+    if (state == AppLifecycleState.resumed) _poll();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      unawaited(StrongSessionService.call('strongLeave'));
+      unawaited(_leave());
     }
   }
 
   @override
-  void onWindowFocus() {
-    unawaited(_poll());
-  }
+  void onWindowFocus() => _poll();
 
   @override
   void onWindowEvent(String eventName) {
-    if (eventName == 'hide' || eventName == 'close') {
-      unawaited(StrongSessionService.call('strongLeave'));
-    }
+    if (eventName == 'hide' || eventName == 'close') unawaited(_leave());
   }
 
   @override
-  void onWindowMinimize() {
-    unawaited(StrongSessionService.call('strongLeave'));
-  }
+  void onWindowMinimize() => unawaited(_leave());
 
   Future<bool> _visible() async {
-    if (!Platform.isWindows) return true;
+    if (!_windows) return true;
     try {
       return await windowManager.isVisible() &&
           !await windowManager.isMinimized();
@@ -89,88 +167,139 @@ class _StrongReminderHostState extends ConsumerState<StrongReminderHost>
     }
   }
 
-  Future<void> _poll() async {
-    if (_running || !mounted) return;
-    _running = true;
+  // The native state is authoritative. Local writes must never delay opening
+  // the challenge or prevent other merged occurrences from being handled.
+  Future<void> _store(Map<String, dynamic> state) async {
+    final encoded = jsonEncode(state);
+    if (_lastStored == encoded) return;
+    _lastStored = encoded;
     try {
-      var state = await StrongSessionService.call('strongState');
-      if (!mounted) return;
-      ref.read(strongSessionProvider.notifier).state = state;
-      if (state != null && jsonEncode(state) != _lastStored) {
-        try {
-          await ref
-              .read(appDatabaseProvider)
-              .saveStrongSession(
-                state['id'] as String,
-                (state['expiresAt'] as num).toInt(),
-                state,
-              );
-          _lastStored = jsonEncode(state);
-        } catch (_) {
-          /* Native state remains authoritative. */
-        }
-      }
-      if (state != null &&
-          ['completed', 'emergency'].contains(state['phase']) &&
-          _lastAcknowledged != state['id']) {
-        for (final raw in state['records'] as List? ?? []) {
-          final record = raw as Map;
-          final meta = record['metadata'] is String
-              ? jsonDecode(record['metadata']) as Map
-              : record;
-          if (meta['ruleId'] is String && meta['sessionId'] is String) {
-            await ref
-                .read(reminderSchedulerProvider)
-                .acknowledgeOccurrence(
-                  ref.read(appDatabaseProvider),
-                  meta['ruleId'],
-                  meta['sessionId'],
-                );
-          }
-        }
-        _lastAcknowledged = state['id'] as String;
-      }
-      final request =
-          '${state?['id']}:${state?['openRequest'] ?? (state?['opened'] == true ? 1 : 0)}';
-      final requested =
-          ((state?['openRequest'] as num?)?.toInt() ??
-              (state?['opened'] == true ? 1 : 0)) >
-          0;
-      if (_showing && Platform.isWindows) _lastPresented = request;
-      if ((!Platform.isWindows || (requested && request != _lastPresented)) &&
-          await _visible() &&
-          StrongSessionService.active(state) &&
-          !_showing &&
-          WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused &&
-          widget.navigatorKey.currentState != null) {
-        if (!Platform.isWindows) {
-          state = await StrongSessionService.call('strongOpen');
-        }
-        _lastPresented = request;
-        if (!mounted) return;
-        ref.read(strongSessionProvider.notifier).state = state;
-        setState(() => _showing = true);
-        ref.read(strongConfirmationVisibleProvider.notifier).state = true;
-        unawaited(
-          widget.navigatorKey.currentState!
-              .push<void>(
-                MaterialPageRoute(
-                  builder: (_) => const StrongConfirmationPage(),
-                ),
-              )
-              .whenComplete(() {
-                if (mounted) {
-                  setState(() => _showing = false);
-                  ref.read(strongConfirmationVisibleProvider.notifier).state =
-                      false;
-                }
-              }),
-        );
-      }
+      await ref
+          .read(appDatabaseProvider)
+          .saveStrongSession(
+            state['id'] as String,
+            (state['expiresAt'] as num).toInt(),
+            state,
+          );
     } catch (error) {
-      debugPrint('Strong confirmation unavailable: $error');
+      if (_lastStored == encoded) _lastStored = null;
+      debugPrint('Saving strong reminder failed: $error');
+    }
+  }
+
+  Future<void> _acknowledge(String rule, String session) async {
+    final key = (rule, session);
+    if (!_acknowledged.add(key)) return;
+    final id = _ackSession;
+    try {
+      await ref
+          .read(reminderSchedulerProvider)
+          .acknowledgeOccurrence(ref.read(appDatabaseProvider), rule, session);
+    } catch (error) {
+      if (id == _ackSession) _acknowledged.remove(key);
+      debugPrint('Strong reminder acknowledgement failed: $error');
+    }
+  }
+
+  Future<void> _open() async {
+    if (_opening) return;
+    setState(() => _opening = true);
+    try {
+      await openStrongConfirmation(ref);
     } finally {
-      _running = false;
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  void _received(Map<String, dynamic>? state) {
+    if (state == null) return;
+    unawaited(_store(state));
+    if (state['phase'] == 'completed' || state['phase'] == 'emergency') {
+      if (_ackSession != state['id']) {
+        _ackSession = state['id'] as String?;
+        _acknowledged.clear();
+      }
+      for (final record in _records(state)) {
+        final meta = _recordMetadata(record);
+        final rule = meta['ruleId'], session = meta['sessionId'];
+        if (rule is String &&
+            rule.isNotEmpty &&
+            session is String &&
+            session.isNotEmpty) {
+          unawaited(_acknowledge(rule, session));
+        }
+      }
+      _closeChallenge();
+      return;
+    }
+    if (StrongSessionService.active(state)) unawaited(_present(state));
+  }
+
+  void _closeChallenge() {
+    final route = _route;
+    if (route == null || !route.isActive) return;
+    final nav = route.navigator!;
+    if (route.isCurrent) {
+      nav.pop();
+    } else {
+      nav.removeRoute(route);
+    }
+  }
+
+  Future<void> _present(Map<String, dynamic> state) async {
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life != null &&
+        life != AppLifecycleState.resumed &&
+        !(_windows && life == AppLifecycleState.inactive)) {
+      return;
+    }
+    // A new session may arrive while an expired challenge is still visible.
+    if (!_windows && state['phase'] == 'ringing') {
+      await _open();
+      return;
+    }
+    final count =
+        (state['openRequest'] as num?)?.toInt() ??
+        (state['opened'] == true ? 1 : 0);
+    final request = '${state['id']}:$count';
+    if (_windows && count <= 0) {
+      // A previous unconfirmed result can still be on screen when a new
+      // reminder starts. It must not count as a request to open this one.
+      _closeChallenge();
+      return;
+    }
+    if (_route != null) {
+      _lastPresented = request;
+      return;
+    }
+    if (_windows && request == _lastPresented) return;
+    if (!await _visible() ||
+        !mounted ||
+        _route != null ||
+        !identical(ref.read(strongSessionProvider), state) ||
+        !StrongSessionService.active(state)) {
+      return;
+    }
+    final nav = widget.navigatorKey.currentState;
+    if (nav == null) return;
+    _lastPresented = request;
+    final route = MaterialPageRoute<void>(
+      builder: (_) => const StrongConfirmationPage(),
+    );
+    setState(() => _route = route);
+    ref.read(strongConfirmationVisibleProvider.notifier).state = true;
+    try {
+      await nav.push<void>(route);
+    } finally {
+      if (mounted) {
+        setState(() => _route = null);
+        ref.read(strongConfirmationVisibleProvider.notifier).state = false;
+        final latest = ref.read(strongSessionProvider);
+        if (latest?['id'] == state['id'] &&
+            StrongSessionService.active(latest)) {
+          unawaited(_leave());
+        }
+      }
     }
   }
 
@@ -178,15 +307,16 @@ class _StrongReminderHostState extends ConsumerState<StrongReminderHost>
   void dispose() {
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    if (Platform.isWindows) windowManager.removeListener(this);
+    if (_windows) windowManager.removeListener(this);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(strongSessionProvider, (_, state) => _received(state));
     final state = ref.watch(strongSessionProvider);
     final show =
-        Platform.isWindows && StrongSessionService.active(state) && !_showing;
+        _windows && StrongSessionService.active(state) && _route == null;
     final t = WindowsReminderText.of(context);
     return Column(
       children: [
@@ -209,25 +339,7 @@ class _StrongReminderHostState extends ConsumerState<StrongReminderHost>
                           const SizedBox(width: 8),
                           Flexible(
                             child: FilledButton(
-                              onPressed: _opening
-                                  ? null
-                                  : () async {
-                                      setState(() => _opening = true);
-                                      try {
-                                        await StrongSessionService.call(
-                                          'strongOpen',
-                                        );
-                                        await _poll();
-                                      } catch (error) {
-                                        debugPrint(
-                                          'Strong reminder open failed: $error',
-                                        );
-                                      } finally {
-                                        if (mounted) {
-                                          setState(() => _opening = false);
-                                        }
-                                      }
-                                    },
+                              onPressed: _opening ? null : _open,
                               child: Text(t.open),
                             ),
                           ),
@@ -244,374 +356,22 @@ class _StrongReminderHostState extends ConsumerState<StrongReminderHost>
   }
 }
 
-class StrongConfirmationPage extends ConsumerStatefulWidget {
-  const StrongConfirmationPage({super.key});
-  @override
-  ConsumerState<StrongConfirmationPage> createState() =>
-      _StrongConfirmationState();
-}
-
-class _StrongConfirmationState extends ConsumerState<StrongConfirmationPage> {
-  String _input = '';
-  bool _busy = false;
-  Future<void> _action(String action, [int? answer]) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final next = await ref.read(strongSessionActionProvider)(
-        action,
-        answer == null ? null : {'answer': answer},
-      );
-      if (!mounted) return;
-      if (next == null) {
-        throw StateError('Strong reminder did not return a state');
-      }
-      ref.read(strongSessionProvider.notifier).state = next;
-      setState(() => _input = '');
-      if (['completed', 'emergency'].contains(next['phase'])) {
-        // Stop repeat-until-confirmed custom occurrences on Windows as well.
-        for (final raw in next['records'] as List? ?? []) {
-          final record = Map<String, dynamic>.from(raw as Map);
-          final meta = record['metadata'] is String
-              ? jsonDecode(record['metadata']) as Map
-              : record;
-          final rule = meta['ruleId'] as String?,
-              session = meta['sessionId'] as String?;
-          if (rule != null && session != null) {
-            await ref
-                .read(reminderSchedulerProvider)
-                .acknowledgeOccurrence(
-                  ref.read(appDatabaseProvider),
-                  rule,
-                  session,
-                );
-          }
-        }
-        if (mounted) Navigator.pop(context);
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showAppSnackBar(SnackBar(content: Text(WakeText.of(context).failed)));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = WakeText.of(context);
-    final s = ref.watch(strongSessionProvider);
-    final phase = s?['phase'];
-    final done = !StrongSessionService.active(s);
-    final progress = (s?['progress'] as num?)?.toInt() ?? 0;
-    final tasks = s?['tasks'] as List?;
-    final modern = tasks != null && tasks.isNotEmpty;
-    final taskIndex = (s?['taskIndex'] as num?)?.toInt() ?? 0;
-    final settings = s?['settings'] as Map?;
-    final questions = s?['questions'] as List? ?? [];
-    final currentTask = modern
-        ? tasks[taskIndex.clamp(0, tasks.length - 1)] as Map
-        : settings?['dismissTask'] == 'sequence'
-        ? {'type': 'sequence', 'numbers': s?['numbers'] ?? []}
-        : questions.isEmpty
-        ? <String, dynamic>{}
-        : questions[progress.clamp(0, questions.length - 1)] as Map;
-    final seq = currentTask['type'] == 'sequence';
-    final numbers = currentTask['numbers'] as List? ?? [];
-    final numberCount = numbers.isEmpty ? 6 : numbers.length;
-    final rounds =
-        ((settings?[seq ? 'sequenceRounds' : 'arithmeticRounds'] as num?)
-                    ?.toInt() ??
-                2)
-            .clamp(1, 10);
-    final total = modern
-        ? tasks.length
-        : seq
-        ? rounds
-        : questions.length;
-    final roundIndex = modern
-        ? taskIndex
-        : seq
-        ? progress ~/ numberCount
-        : progress;
-    final step = modern
-        ? (s?['taskProgress'] as num?)?.toInt() ?? 0
-        : progress % numberCount;
-    final choices = currentTask['choices'] as List? ?? [];
-    final operation = switch (currentTask['operator']) {
-      'multiply' => '×',
-      'subtract' => '−',
-      'add' => '+',
-      _ => currentTask['subtract'] == true ? '−' : '+',
-    };
-    final deadline =
-        (phase == 'task' ? (s?['answerDeadline']) : (s?['prepareDeadline']))
-            as num?;
-    final seconds = deadline == null
-        ? 0
-        : ((deadline.toInt() - DateTime.now().millisecondsSinceEpoch) / 1000)
-              .ceil()
-              .clamp(0, 120);
-    final records = (s?['records'] as List?) ?? [];
-    final record = records.isEmpty ? null : records.first as Map;
-    return PopScope(
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop && !done) {
-          unawaited(StrongSessionService.call('strongLeave'));
-        }
-      },
-      child: Scaffold(
-        appBar: AppBar(title: Text(t.strong)),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (record != null) ...[
-                Text(
-                  _recordName(record),
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _recordDescription(context, record),
-                  maxLines: 5,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-              for (final extra in records.skip(1))
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(_recordName(extra as Map)),
-                  subtitle: Text(_recordDescription(context, extra)),
-                ),
-              const SizedBox(height: 20),
-              Text(
-                done ? t.unconfirmed : t.seconds(seconds),
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 12),
-              if (!done && phase != 'task') ...[
-                if (phase == 'timeout') Text(t.timeout),
-                FilledButton(
-                  onPressed: _busy ? null : () => _action('strongBegin'),
-                  child: Text(phase == 'timeout' ? t.retry : t.ready),
-                ),
-              ],
-              if (!done && phase == 'task') ...[
-                Text(t.round(roundIndex + 1, total)),
-                const SizedBox(height: 12),
-                AnimatedSwitcher(
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 180),
-                  child: Column(
-                    key: ValueKey('$roundIndex-$seq'),
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (seq) ...[
-                        Text(t.sequenceHint(numberCount)),
-                        Text(t.step(step + 1, numberCount)),
-                        Text(
-                          '${step + 1}',
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.displaySmall,
-                        ),
-                        _answerGrid(
-                          numbers,
-                          keyPrefix: 'strong-number',
-                          onAnswer: (n) => _action('strongAnswer', n),
-                        ),
-                      ] else ...[
-                        Text(
-                          "${currentTask['a']} $operation ${currentTask['b']} = ?",
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.headlineMedium,
-                        ),
-                        if (choices.isNotEmpty) ...[
-                          const SizedBox(height: 16),
-                          _answerGrid(
-                            choices,
-                            keyPrefix: 'strong-choice',
-                            preferredColumns: 3,
-                            onAnswer: (n) => _action('strongAnswer', n),
-                          ),
-                        ] else ...[
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: Text(
-                              _input.isEmpty ? '—' : _input,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.headlineLarge,
-                            ),
-                          ),
-                          LayoutBuilder(
-                            builder: (context, constraints) => GridView.count(
-                              crossAxisCount: 3,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                              childAspectRatio:
-                                  (constraints.maxWidth - 16) / 3 / 64,
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              children: [
-                                for (final key in [
-                                  '1',
-                                  '2',
-                                  '3',
-                                  '4',
-                                  '5',
-                                  '6',
-                                  '7',
-                                  '8',
-                                  '9',
-                                  '⌫',
-                                  '0',
-                                  '✓',
-                                ])
-                                  FilledButton.tonal(
-                                    key: ValueKey('strong-key-$key'),
-                                    style: AppTheme.tonalButtonStyle(
-                                      context,
-                                      padding: const EdgeInsets.all(8),
-                                    ),
-                                    onPressed: _busy
-                                        ? null
-                                        : () {
-                                            if (key == '✓') {
-                                              final n = int.tryParse(_input);
-                                              if (n != null) {
-                                                unawaited(
-                                                  _action('strongAnswer', n),
-                                                );
-                                              }
-                                            } else {
-                                              setState(
-                                                () => _input = key == '⌫'
-                                                    ? (_input.isEmpty
-                                                          ? ''
-                                                          : _input.substring(
-                                                              0,
-                                                              _input.length - 1,
-                                                            ))
-                                                    : (_input.length < 5
-                                                          ? _input + key
-                                                          : _input),
-                                              );
-                                            }
-                                          },
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        key,
-                                        style: const TextStyle(fontSize: 24),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ],
-                  ),
-                ),
-                if (s?['wrong'] == true)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(t.wrong),
-                  ),
-              ],
-              const SizedBox(height: 24),
-              Text(t.timing),
-              if (!done)
-                EmergencyHoldButton(
-                  enabled: !_busy,
-                  onComplete: () => _action('strongEmergency'),
-                ),
-              if (done)
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(
-                    MaterialLocalizations.of(context).closeButtonLabel,
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _answerGrid(
-    List values, {
-    required String keyPrefix,
-    required Future<void> Function(int) onAnswer,
-    int? preferredColumns,
-  }) => LayoutBuilder(
-    builder: (context, constraints) {
-      final desired =
-          preferredColumns ??
-          (values.length <= 4
-              ? 2
-              : values.length <= 9
-              ? 3
-              : values.length <= 16
-              ? 4
-              : 5);
-      final columns = desired.clamp(
-        2,
-        ((constraints.maxWidth + 8) / 64).floor().clamp(2, 5),
-      );
-      final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
-      return Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final value in values)
-            SizedBox(
-              width: width,
-              height: 64,
-              child: FilledButton.tonal(
-                key: ValueKey('$keyPrefix-$value'),
-                style: AppTheme.tonalButtonStyle(
-                  context,
-                  padding: const EdgeInsets.all(8),
-                ),
-                onPressed: _busy
-                    ? null
-                    : () => onAnswer((value as num).toInt()),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text('$value', style: const TextStyle(fontSize: 24)),
-                ),
-              ),
-            ),
-        ],
-      );
-    },
-  );
+Iterable<Map> _records(Map? state) {
+  final records = state?['records'];
+  return records is List ? records.whereType<Map>() : const [];
 }
 
 Map _recordMetadata(Map record) {
   final raw = record['metadata'];
   if (raw is String) {
     try {
-      return jsonDecode(raw) as Map;
+      final metadata = jsonDecode(raw);
+      if (metadata is Map) return {...record, ...metadata};
     } catch (_) {
       return record;
     }
   }
-  return record;
+  return raw is Map ? {...record, ...raw} : record;
 }
 
 String _recordName(Map record) =>

@@ -241,20 +241,24 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final preview = find.text('Preview (up to 10 seconds)').hitTestable();
       await tester.scrollUntilVisible(
-        find.text('Preview (up to 10 seconds)'),
+        preview,
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('Preview (up to 10 seconds)'));
+      await tester.pumpAndSettle();
+      await tester.tap(preview);
       await tester.pumpAndSettle();
       expect(find.text('Stop preview'), findsOneWidget);
+      expect(calls.last.method, 'previewSound');
       expect((calls.last.arguments as Map)['sound']['value'], '中文 sound.mp3');
       await tester.tap(find.text('Stop preview'));
       await tester.pumpAndSettle();
       expect(calls.last.method, 'stopPreview');
-      await tester.tap(find.text('Preview (up to 10 seconds)'));
+      await tester.tap(preview);
       await tester.pumpAndSettle();
+      expect(calls.last.method, 'previewSound');
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
       expect(calls.last.method, 'stopPreview');

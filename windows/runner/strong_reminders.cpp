@@ -14,6 +14,8 @@
 #include <fstream>
 #include <filesystem>
 #include <chrono>
+#include <charconv>
+#include <cmath>
 #include <random>
 #include <thread>
 #include <algorithm>
@@ -39,10 +41,41 @@ void Write(JsonObject s){auto path=StatePath();auto text=winrt::to_string(s.Stri
 struct Lock {HANDLE mutex;Lock(){mutex=CreateMutexW(nullptr,FALSE,testStatePath.empty()?L"Local\\OrbitStrongState":L"Local\\OrbitStrongStateSelfTest");if(!mutex)throw std::runtime_error("Strong state mutex failed");DWORD r=WaitForSingleObject(mutex,10000);if(r!=WAIT_OBJECT_0&&r!=WAIT_ABANDONED){CloseHandle(mutex);throw std::runtime_error("Strong state busy");}}~Lock(){ReleaseMutex(mutex);CloseHandle(mutex);}};
 bool Active(JsonObject s){auto p=s.GetNamedString(L"phase",L"");return !p.empty()&&p!=L"completed"&&p!=L"emergency"&&p!=L"unconfirmed"&&p!=L"cancelled"&&Now()<N(s,L"expiresAt");}
 JsonArray Numbers(int count=6){std::vector<int> v;for(int i=1;i<=count;++i)v.push_back(i);std::mt19937 rng(std::random_device{}());std::shuffle(v.begin(),v.end(),rng);JsonArray a;for(int n:v)a.Append(Num(n));return a;}
+// WinRT's typed GetNamed* defaults handle missing keys but throw on JSON
+// null. ReminderAlarmSpec writes explicit nulls for optional fields.
+winrt::hstring OptionalString(JsonObject obj, const wchar_t* key) {
+  auto value = obj.GetNamedValue(key, JsonValue::CreateNullValue());
+  return value.ValueType() == JsonValueType::String ? value.GetString() : winrt::hstring{};
+}
+JsonArray OptionalArray(JsonObject obj, const wchar_t* key) {
+  auto value = obj.GetNamedValue(key, JsonValue::CreateNullValue());
+  return value.ValueType() == JsonValueType::Array ? value.GetArray() : JsonArray();
+}
+// JSON numbers are doubles. Never truncate a fractional choice or wrap a bad
+// index when loading a previous version's persisted challenge.
+int Natural(IJsonValue value) {
+  if (value.ValueType() != JsonValueType::Number) return -1;
+  const double n = value.GetNumber();
+  return n >= 0 && n <= INT_MAX && n == std::trunc(n) ? static_cast<int>(n) : -1;
+}
+int Natural(JsonObject obj, const wchar_t* key, int fallback = -1) {
+  return obj.HasKey(key) ? Natural(obj.GetNamedValue(key)) : fallback;
+}
+std::optional<int> ParseInt(const std::string& text) {
+  int value = 0;
+  const auto end = text.data() + text.size();
+  const auto result = std::from_chars(text.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
+  return value;
+}
 long long ArithmeticAnswer(JsonObject q) {
-  auto op=q.GetNamedString(L"operator",q.GetNamedBoolean(L"subtract",false)?L"subtract":L"add");
-  if(op==L"multiply")return N(q,L"a")*N(q,L"b");
-  return N(q,L"a")+(op==L"subtract"?-N(q,L"b"):N(q,L"b"));
+  const long long a = Natural(q, L"a"), b = Natural(q, L"b");
+  if (a < 0 || b < 0) return -1;
+  auto op = OptionalString(q, L"operator");
+  if (op.empty()) op = q.GetNamedBoolean(L"subtract", false) ? L"subtract" : L"add";
+  if(op==L"multiply")return a*b;
+  if(op==L"subtract")return a-b;
+  return op==L"add" ? a+b : -1;
 }
 JsonArray CreateTasks(JsonObject settings) {
   std::mt19937 rng(std::random_device{}());
@@ -88,35 +121,162 @@ JsonObject NewSession(JsonObject r){auto settings=r.GetNamedObject(L"strong");au
   JsonArray questions;for(auto raw:tasks){auto task=raw.GetObject();if(task.GetNamedString(L"type")==L"arithmetic")questions.Append(task);}
   s.SetNamedValue(L"questions",questions);s.SetNamedValue(L"numbers",tasks.GetObjectAt(0).GetNamedArray(L"numbers",JsonArray()));return s;
 }
-void AnswerSession(JsonObject s,int input){
-  if(s.HasKey(L"tasks")) {
-    auto tasks=s.GetNamedArray(L"tasks");auto index=static_cast<uint32_t>(N(s,L"taskIndex"));if(index>=tasks.Size())return;
-    auto q=tasks.GetObjectAt(index);bool sequence=q.GetNamedString(L"type")==L"sequence";auto step=N(s,L"taskProgress");
-    auto expected=sequence?step+1:ArithmeticAnswer(q);bool offered=true;auto choices=q.GetNamedArray(L"choices",JsonArray());
-    if(!sequence&&choices.Size()>0){offered=false;for(auto v:choices)if(v.GetNumber()==input)offered=true;}
-    bool correct=input==expected&&offered;s.SetNamedValue(L"wrong",JsonValue::CreateBooleanValue(!correct));if(!correct)return;
-    s.SetNamedValue(L"progress",Num(N(s,L"progress")+1));
-    if(sequence&&step+1<N(q,L"numberCount"))s.SetNamedValue(L"taskProgress",Num(step+1));
-    else {s.SetNamedValue(L"taskIndex",Num(index+1));s.SetNamedValue(L"taskProgress",Num(0));
-      if(index+1==tasks.Size())Put(s,L"phase",L"completed");
-      else s.SetNamedValue(L"numbers",tasks.GetObjectAt(index+1).GetNamedArray(L"numbers",JsonArray()));}
-    return;
-  }
-  // Persisted sessions from earlier versions keep their original task rules.
-  auto progress=N(s,L"progress");bool seq=s.GetNamedObject(L"settings").GetNamedString(L"dismissTask",L"arithmetic")==L"sequence";long long expected=progress%6+1;
-  if(!seq)expected=ArithmeticAnswer(s.GetNamedArray(L"questions").GetObjectAt(static_cast<uint32_t>(progress)));
-  s.SetNamedValue(L"wrong",JsonValue::CreateBooleanValue(input!=expected));if(input==expected){s.SetNamedValue(L"progress",Num(progress+1));if(seq&&(progress+1)%6==0)s.SetNamedValue(L"numbers",Numbers());if(progress+1>=(seq?std::clamp(N(s.GetNamedObject(L"settings"),L"sequenceRounds",2),1LL,10LL)*6:static_cast<long long>(s.GetNamedArray(L"questions").Size())))Put(s,L"phase",L"completed");}
+
+bool Offered(JsonArray options, int input) {
+  for (auto option : options) if (Natural(option) == input) return true;
+  return false;
 }
 
-void Advance(JsonObject s){if(!Active(s)){if(s.GetNamedString(L"phase",L"")!=L"completed"&&s.GetNamedString(L"phase",L"")!=L"emergency")Put(s,L"phase",L"unconfirmed");return;}auto now=Now();if(now>=N(s,L"roundEnd")&&N(s,L"nextRoundAt")==0){if(N(s,L"round")>=3){Put(s,L"phase",L"unconfirmed");return;}s.SetNamedValue(L"nextRoundAt",Num(N(s,L"roundEnd")+15000));}auto phase=s.GetNamedString(L"phase");auto deadline=phase==L"task"?N(s,L"answerDeadline"):phase==L"ready"?N(s,L"prepareDeadline"):0;bool timeout=deadline>0&&now>=deadline;if(timeout)Put(s,L"phase",L"timeout");if(N(s,L"nextRoundAt")>0&&(now>=N(s,L"nextRoundAt")||timeout)){s.SetNamedValue(L"round",Num(N(s,L"round")+1));s.SetNamedValue(L"roundEnd",Num(std::min(now+N(s,L"duration"),N(s,L"expiresAt"))));s.SetNamedValue(L"nextRoundAt",Num(0));}}
-void OpenSession(JsonObject s){
-  if(Active(s))s.SetNamedValue(L"openRequest",Num(N(s,L"openRequest")+1));
-  if(Active(s)&&!s.GetNamedBoolean(L"opened",false)){s.SetNamedValue(L"opened",JsonValue::CreateBooleanValue(true));Put(s,L"phase",L"ready");s.SetNamedValue(L"prepareDeadline",Num(std::min(Now()+std::clamp(N(s.GetNamedObject(L"settings"),L"prepareSeconds",15),5LL,60LL)*1000,N(s,L"expiresAt"))));}
+void AnswerSession(JsonObject s, int input) {
+  if (input < 0 || s.GetNamedString(L"phase") != L"task") return;
+  const auto tasks = OptionalArray(s, L"tasks");
+  const auto progress = Natural(s, L"progress", 0);
+  if (progress < 0) return;
+
+  const bool modern = tasks.Size() != 0;
+  const auto settings = s.GetNamedObject(L"settings", JsonObject());
+  JsonObject task;
+  bool sequence;
+  const int index = Natural(s, L"taskIndex", 0);
+  long long legacyTotal = 0;
+  if (modern) {
+    if (index < 0 || static_cast<uint32_t>(index) >= tasks.Size()) return;
+    auto raw = tasks.GetAt(static_cast<uint32_t>(index));
+    if (raw.ValueType() != JsonValueType::Object) return;
+    task = raw.GetObject();
+    sequence = OptionalString(task, L"type") == L"sequence";
+  } else {
+    // Legacy sessions store cumulative progress and one shuffled grid.
+    sequence = OptionalString(settings, L"dismissTask") == L"sequence";
+    if (!sequence) {
+      auto questions = OptionalArray(s, L"questions");
+      legacyTotal = questions.Size();
+      if (static_cast<uint32_t>(progress) >= questions.Size()) return;
+      auto raw = questions.GetAt(static_cast<uint32_t>(progress));
+      if (raw.ValueType() != JsonValueType::Object) return;
+      task = raw.GetObject();
+    }
+  }
+
+  int count = 1, step = 0;
+  bool correct;
+  if (sequence) {
+    auto numbers = OptionalArray(modern ? task : s, L"numbers");
+    const auto size = !modern && numbers.Size() == 0 ? 6u : numbers.Size();
+    if (size < 4 || size > 25) return;
+    count = static_cast<int>(size);
+    if (!modern) {
+      legacyTotal = std::clamp(N(settings, L"sequenceRounds", 2), 1LL, 10LL) * count;
+      if (progress >= legacyTotal) return;
+    }
+    step = modern ? Natural(s, L"taskProgress", 0) : progress % count;
+    if (step < 0 || step >= count || (input > 0 && input <= step)) return;
+    correct = input == step + 1 && (!numbers.Size() || Offered(numbers, input));
+  } else {
+    auto choices = OptionalArray(task, L"choices");
+    correct = ArithmeticAnswer(task) == input && (!choices.Size() || Offered(choices, input));
+  }
+  s.SetNamedValue(L"wrong", JsonValue::CreateBooleanValue(!correct));
+  if (!correct) return;
+
+  const long long next = progress + 1LL;
+  s.SetNamedValue(L"progress", Num(next));
+  if (!modern) {
+    if (next == legacyTotal) Put(s, L"phase", L"completed");
+    else if (sequence && next % count == 0) s.SetNamedValue(L"numbers", Numbers(count));
+  } else if (step + 1 < count) {
+    s.SetNamedValue(L"taskProgress", Num(step + 1));
+  } else {
+    const auto nextIndex = static_cast<uint32_t>(index) + 1;
+    s.SetNamedValue(L"taskIndex", Num(nextIndex));
+    s.SetNamedValue(L"taskProgress", Num(0));
+    JsonArray numbers;
+    if (nextIndex == tasks.Size()) Put(s, L"phase", L"completed");
+    else if (tasks.GetAt(nextIndex).ValueType() == JsonValueType::Object) {
+      numbers = OptionalArray(tasks.GetObjectAt(nextIndex), L"numbers");
+    }
+    s.SetNamedValue(L"numbers", numbers);
+  }
 }
-void BeginSession(JsonObject s){
-  if(Active(s)&&s.GetNamedString(L"phase")!=L"task"){Put(s,L"phase",L"task");s.SetNamedValue(L"answerDeadline",Num(std::min(Now()+std::clamp(N(s.GetNamedObject(L"settings"),L"answerSeconds",30),10LL,120LL)*1000,N(s,L"expiresAt"))));}
+
+void Advance(JsonObject s, bool leaving = false) {
+  const auto phase = s.GetNamedString(L"phase", L"");
+  if (phase == L"completed" || phase == L"emergency" || phase == L"unconfirmed" || phase == L"cancelled") return;
+  const auto now = Now();
+  const auto expiry = N(s, L"expiresAt");
+  if (now >= expiry) {
+    Put(s, L"phase", L"unconfirmed");
+    return;
+  }
+
+  // Only the absolute session cap and active challenge deadline can interrupt
+  // an attempt. Keep roundEnd unchanged and defer consuming rounds until exit.
+  const bool challenge = phase == L"ready" || phase == L"task";
+  if (challenge) {
+    auto deadline = N(s, phase == L"ready" ? L"prepareDeadline" : L"answerDeadline");
+    if (!leaving && now < deadline) return;
+    Put(s, L"phase", L"timeout");
+  }
+  const auto end = N(s, L"roundEnd");
+  const auto pending = N(s, L"nextRoundAt");
+  if (now < end && pending == 0) return;
+  const auto round = N(s, L"round");
+  if (round >= 3) {
+    Put(s, L"phase", L"unconfirmed");
+    return;
+  }
+  // Timeout/leave resumes ringing immediately, including during a quiet gap.
+  const auto next = pending > 0 ? pending : end + 15000;
+  if (!challenge && now < next) {
+    s.SetNamedValue(L"nextRoundAt", Num(next));
+    return;
+  }
+  s.SetNamedValue(L"round", Num(round + 1));
+  s.SetNamedValue(L"roundEnd", Num(std::min(now + N(s, L"duration"), expiry)));
+  s.SetNamedValue(L"nextRoundAt", Num(0));
 }
-bool DeadlineRecord(JsonObject r){return r.GetNamedString(L"acknowledgementMode",L"")==L"openApp";}
+
+void OpenSession(JsonObject s) {
+  if (!Active(s)) return;
+  s.SetNamedValue(L"openRequest", Num(N(s, L"openRequest") + 1));
+  if (!s.GetNamedBoolean(L"opened", false) && s.GetNamedString(L"phase") == L"ringing") {
+    s.SetNamedValue(L"opened", JsonValue::CreateBooleanValue(true));
+    Put(s, L"phase", L"ready");
+    auto seconds = std::clamp(N(s.GetNamedObject(L"settings", JsonObject()), L"prepareSeconds", 15), 5LL, 60LL);
+    s.SetNamedValue(L"prepareDeadline", Num(std::min(Now() + seconds * 1000, N(s, L"expiresAt"))));
+  }
+}
+
+void BeginSession(JsonObject s) {
+  if (!Active(s) || s.GetNamedString(L"phase") == L"task") return;
+  Put(s, L"phase", L"task");
+  s.SetNamedValue(L"opened", JsonValue::CreateBooleanValue(true));
+  s.SetNamedValue(L"wrong", JsonValue::CreateBooleanValue(false));
+  auto seconds = std::clamp(N(s.GetNamedObject(L"settings", JsonObject()), L"answerSeconds", 30), 10LL, 120LL);
+  s.SetNamedValue(L"answerDeadline", Num(std::min(Now() + seconds * 1000, N(s, L"expiresAt"))));
+}
+
+// Called under the state mutex. A late answer or hold must never affect the
+// next reminder. The returned flag limits cleanup to the completing action.
+bool ApplyChallengeCommand(JsonObject s, const std::string& command, const std::string& argument,
+                           const std::optional<std::string>& session_id = std::nullopt) {
+  const bool current = !session_id || *session_id == winrt::to_string(s.GetNamedString(L"id", L""));
+  Advance(s, current && command == "strongLeave");
+  if (!current || !Active(s)) return false;
+  if (command == "strongOpen") OpenSession(s);
+  if (command == "strongBegin") BeginSession(s);
+  if (command == "strongEmergency") {
+    Put(s, L"phase", L"emergency");
+    return true;
+  }
+  if (command == "strongAnswer") {
+    auto answer = ParseInt(argument);
+    if (answer) AnswerSession(s, *answer);
+    return s.GetNamedString(L"phase") == L"completed";
+  }
+  return false;
+}
+bool DeadlineRecord(JsonObject r){return OptionalString(r,L"acknowledgementMode")==L"openApp";}
 std::wstring DeadlineIdentity(JsonObject r){return std::wstring(r.GetNamedString(L"deadlineId").c_str())+L":"+std::to_wstring(N(r,L"leadMinutes"))+L":"+std::to_wstring(N(r,L"fireAtMillis"));}
 JsonObject NewDeadlineSession(JsonObject r){auto s=NewSession(r);s.Remove(L"questions");s.Remove(L"numbers");s.Remove(L"tasks");s.Remove(L"taskIndex");s.Remove(L"taskProgress");return s;}
 void AdvanceDeadline(JsonObject s){
@@ -125,7 +285,41 @@ void AdvanceDeadline(JsonObject s){
   auto duration=N(s,L"duration");auto round=std::clamp((Now()-N(s,L"startedAt"))/(duration+15000)+1,1LL,3LL);
   s.SetNamedValue(L"round",Num(round));s.SetNamedValue(L"roundEnd",Num(N(s,L"startedAt")+(round-1)*(duration+15000)+duration));
 }
-bool Ringing(JsonObject s){auto phase=s.GetNamedString(L"phase",L"");return Active(s)&&phase!=L"ready"&&phase!=L"task"&&Now()<N(s,L"roundEnd");}
+bool NeedsToast(JsonObject s) {
+  auto phase = s.GetNamedString(L"phase", L"");
+  return Active(s) && phase != L"ready" && phase != L"task";
+}
+bool Ringing(JsonObject s){return NeedsToast(s)&&Now()<N(s,L"roundEnd");}
+
+void MergeRecord(JsonObject session, JsonObject record) {
+  auto records = OptionalArray(session, L"records");
+  for (auto raw : records) {
+    if (raw.ValueType() == JsonValueType::Object &&
+        raw.GetObject().GetNamedString(L"key", L"") == record.GetNamedString(L"key")) return;
+  }
+  records.Append(record);
+  session.SetNamedValue(L"records", records);
+}
+
+JsonArray UnacknowledgedJobs(JsonArray jobs, JsonObject session) {
+  // One challenge can represent several different repeating occurrences.
+  std::set<std::pair<winrt::hstring, winrt::hstring>> confirmed;
+  for (auto raw : OptionalArray(session, L"records")) {
+    if (raw.ValueType() != JsonValueType::Object) continue;
+    auto record = raw.GetObject();
+    auto rule = OptionalString(record, L"ruleId");
+    auto occurrence = OptionalString(record, L"sessionId");
+    if (!rule.empty() && !occurrence.empty()) confirmed.emplace(rule, occurrence);
+  }
+  JsonArray retained;
+  for (auto value : jobs) {
+    auto job = value.GetObject();
+    if (!confirmed.count({OptionalString(job, L"ruleId"), OptionalString(job, L"sessionId")})) {
+      retained.Append(job);
+    }
+  }
+  return retained;
+}
 bool OrbitVisible(JsonObject root,bool focused){
   auto window=reinterpret_cast<HWND>(static_cast<intptr_t>(N(root,L"appWindow")));DWORD pid=0;
   if(!window||!IsWindow(window)||!IsWindowVisible(window)||IsIconic(window))return false;
@@ -183,9 +377,13 @@ HRESULT ScheduleWorker(long long at){
 HRESULT StartWorker(){auto exe=ExecutablePath();std::wstring command=L"\""+exe+L"\" --strong-worker";if(!testStatePath.empty())command=L"\""+exe+L"\" --strong-worker-test \""+testStatePath+L"\"";STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi))return HRESULT_FROM_WIN32(GetLastError());{Lock lock;auto root=Read();auto diagnostics=root.GetNamedObject(L"diagnostics",JsonObject());diagnostics.SetNamedValue(L"workerPid",Num(pi.dwProcessId));root.SetNamedValue(L"diagnostics",diagnostics);Diagnostic(root,L"workerStart",S_OK);Write(root);}CloseHandle(pi.hProcess);CloseHandle(pi.hThread);return S_OK;}
 long long Earliest(JsonArray jobs){long long at=0;for(auto j:jobs){auto n=N(j.GetObject(),L"fireAtMillis");if(at==0||n<at)at=n;}return at;}
 }
-std::string StrongCommand(const std::string& command,const std::string& argument){
-  bool start=false;std::string output;
-  {Lock lock;auto root=Read();auto before=root.Stringify();auto s=root.GetNamedObject(L"session",JsonObject());if(s.HasKey(L"phase"))Advance(s);auto pending=root.GetNamedArray(L"pending",JsonArray());auto deadlines=DeadlineSessions(root);
+std::string StrongCommand(const std::string& command, const std::string& argument,
+                          const std::optional<std::string>& session_id) {
+  bool start = false, finished = false;
+  std::string output;
+  {Lock lock;auto root=Read();auto before=root.Stringify();auto s=root.GetNamedObject(L"session",JsonObject());
+  if (s.HasKey(L"phase")) finished = ApplyChallengeCommand(s, command, argument, session_id);
+  auto pending=root.GetNamedArray(L"pending",JsonArray());auto deadlines=DeadlineSessions(root);
   if(command=="strongDiagnostics") {auto diagnostics=root.GetNamedObject(L"diagnostics",JsonObject());diagnostics.SetNamedValue(L"pendingCount",Num(pending.Size()));bool alive=false;auto pid=static_cast<DWORD>(N(diagnostics,L"workerPid"));if(pid){auto process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(process){DWORD exitCode=0;alive=GetExitCodeProcess(process,&exitCode)&&exitCode==STILL_ACTIVE;CloseHandle(process);}}diagnostics.SetNamedValue(L"workerAlive",JsonValue::CreateBooleanValue(alive));return winrt::to_string(diagnostics.Stringify());}
   if(command=="scheduleStrong"||command=="scheduleStrongBatch"){
     JsonArray incoming;
@@ -197,7 +395,13 @@ std::string StrongCommand(const std::string& command,const std::string& argument
     for(auto v:incoming){auto r=v.GetObject();auto key=std::wstring(r.GetNamedString(L"key").c_str());if(keys.insert(key).second){pending.Append(r);if(N(r,L"fireAtMillis")<=Now()+1000)start=true;}}
     root.SetNamedValue(L"pending",pending);if(previous!=Earliest(pending)||!root.GetNamedObject(L"diagnostics",JsonObject()).GetNamedObject(L"task",JsonObject()).GetNamedBoolean(L"ok",false)){auto hr=ScheduleWorker(Earliest(pending));Diagnostic(root,L"task",hr);if(FAILED(hr)){Write(root);throw std::runtime_error("Windows reminder task registration failed: "+std::to_string(hr));}}
   }else if(command=="strongPendingIds") {JsonArray ids;for(auto r:pending)ids.Append(Num(N(r.GetObject(),L"notificationId")));return winrt::to_string(ids.Stringify());}
-  else if(command=="strongCancel") {JsonArray retained;auto id=std::stoi(argument);for(auto r:pending)if(N(r.GetObject(),L"notificationId")!=id)retained.Append(r);if(Earliest(pending)!=Earliest(retained))ScheduleWorker(Earliest(retained));root.SetNamedValue(L"pending",retained);
+  else if(command=="strongCancel") {
+    auto id = ParseInt(argument);
+    if (!id) return {};
+    JsonArray retained;
+    for(auto r:pending)if(N(r.GetObject(),L"notificationId")!=*id)retained.Append(r);
+    if(Earliest(pending)!=Earliest(retained))ScheduleWorker(Earliest(retained));
+    root.SetNamedValue(L"pending",retained);
   }else if(command=="cancelStrongScheduled"){root.SetNamedValue(L"pending",JsonArray());ScheduleWorker(0);}
   else if(command=="deadlineStrongOpen") {if(OrbitVisible(root,true))ConfirmDeadlines(root);output=winrt::to_string(DeadlineEvents(root).Stringify());}
   else if(command=="deadlineStrongEventsHandled") {
@@ -212,38 +416,23 @@ std::string StrongCommand(const std::string& command,const std::string& argument
   else if(command=="stopStrongTests"){
     JsonArray retained;for(auto r:pending)if(r.GetObject().GetNamedString(L"payload")!=L"test_strong_reminder")retained.Append(r);root.SetNamedValue(L"pending",retained);ScheduleWorker(Earliest(retained));
     if(Active(s)){JsonArray formal;for(auto r:s.GetNamedArray(L"records"))if(r.GetObject().GetNamedString(L"payload")!=L"test_strong_reminder")formal.Append(r);s.SetNamedValue(L"records",formal);if(formal.Size()==0)Put(s,L"phase",L"emergency");}
-  }else if(Active(s)){
-    if(command=="strongOpen"){
-      OpenSession(s);
-      if(s.GetNamedString(L"phase")==L"timeout"){
-        auto reposts=root.GetNamedArray(L"reposts",JsonArray());
-        for(auto raw:s.GetNamedArray(L"records",JsonArray()))reposts.Append(raw.GetObject().GetNamedValue(L"notificationId"));
-        root.SetNamedValue(L"reposts",reposts);
-      }
-    }
-    if(command=="strongBegin")BeginSession(s);
-    if(command=="strongLeave"&&(s.GetNamedString(L"phase")==L"ready"||s.GetNamedString(L"phase")==L"task")){
-      Put(s,L"phase",L"timeout");if(N(s,L"nextRoundAt")>0){s.SetNamedValue(L"round",Num(N(s,L"round")+1));s.SetNamedValue(L"roundEnd",Num(std::min(Now()+N(s,L"duration"),N(s,L"expiresAt"))));s.SetNamedValue(L"nextRoundAt",Num(0));}
-    }
-    if(command=="strongEmergency")Put(s,L"phase",L"emergency");
-    if(command=="strongAnswer"&&s.GetNamedString(L"phase")==L"task")AnswerSession(s,std::stoi(argument));
   }
-  if((command=="strongAnswer"||command=="strongEmergency")&&s.HasKey(L"phase")&&(s.GetNamedString(L"phase")==L"completed"||s.GetNamedString(L"phase")==L"emergency")){
-    JsonArray retained;auto jobs=root.GetNamedArray(L"pending",JsonArray());
-    for(auto job:jobs){auto r=job.GetObject();bool same=false;
-      for(auto raw:s.GetNamedArray(L"records",JsonArray())){auto record=raw.GetObject();
-        auto rule=record.GetNamedValue(L"ruleId",JsonValue::CreateNullValue());auto session=record.GetNamedValue(L"sessionId",JsonValue::CreateNullValue());
-        if(rule.ValueType()==JsonValueType::String && session.ValueType()==JsonValueType::String &&
-          r.GetNamedValue(L"ruleId",JsonValue::CreateNullValue()).Stringify()==rule.Stringify() &&
-          r.GetNamedValue(L"sessionId",JsonValue::CreateNullValue()).Stringify()==session.Stringify())same=true;
-      }if(!same)retained.Append(r);
+  if (command == "strongOpen" && s.GetNamedString(L"phase", L"") == L"timeout") {
+    auto reposts = root.GetNamedArray(L"reposts", JsonArray());
+    for (auto raw : s.GetNamedArray(L"records", JsonArray())) {
+      reposts.Append(raw.GetObject().GetNamedValue(L"notificationId"));
     }
-    if(Earliest(jobs)!=Earliest(retained))ScheduleWorker(Earliest(retained));root.SetNamedValue(L"pending",retained);
+    root.SetNamedValue(L"reposts", reposts);
+  }
+  if (finished) {
+    auto retained = UnacknowledgedJobs(pending, s);
+    if (Earliest(pending) != Earliest(retained)) ScheduleWorker(Earliest(retained));
+    root.SetNamedValue(L"pending", retained);
   }
   if(s.HasKey(L"phase")){root.SetNamedValue(L"session",s);if(command.rfind("deadline",0)!=0)output=winrt::to_string(s.Stringify());}if(before!=root.Stringify())Write(root);}
-  if(command=="strongOpen" && !output.empty()){auto state=JsonObject::Parse(winrt::to_hstring(output));auto phase=state.GetNamedString(L"phase");if(Active(state))HideRecords(state);}
-  if(!output.empty()&&(command=="strongEmergency"||command=="strongAnswer")){
-    auto state=JsonObject::Parse(winrt::to_hstring(output));if(!Active(state))HideRecords(state);
+  if (finished || (command == "strongOpen" && !output.empty())) {
+    auto state = JsonObject::Parse(winrt::to_hstring(output));
+    if (finished || Active(state)) HideRecords(state);
   }
   if(start){auto hr=StartWorker();if(FAILED(hr)){Report(L"workerStart",hr);throw std::runtime_error("Windows reminder worker could not start: "+std::to_string(hr));}}return output;
 }
@@ -266,7 +455,7 @@ int RunStrongReminderWorker(){
         for(auto v:pending){auto r=v.GetObject();auto at=N(r,L"fireAtMillis");if(at>Now()){retained.Append(r);continue;}
           auto length=std::clamp(N(r.GetNamedObject(L"strong"),L"durationSeconds",30),5LL,300LL)*1000;if(Now()>=at+length*3+30000)continue;
           if(DeadlineRecord(r)){bool exists=false;for(auto raw:deadlines)if(raw.GetObject().GetNamedString(L"id")==r.GetNamedString(L"key"))exists=true;if(!exists){auto ddl=NewDeadlineSession(r);AdvanceDeadline(ddl);deadlines.Append(ddl);}}
-          else if(!Active(course))course=NewSession(r);else {bool exists=false;for(auto raw:course.GetNamedArray(L"records"))if(raw.GetObject().GetNamedString(L"key")==r.GetNamedString(L"key"))exists=true;if(!exists)course.GetNamedArray(L"records").Append(r);}
+          else if(!Active(course))course=NewSession(r);else MergeRecord(course, r);
           Diagnostic(root,L"trigger",S_OK,r.GetNamedString(L"key").c_str());
         }
         root.SetNamedValue(L"deadlineSessions",deadlines);root.SetNamedValue(L"pending",retained);if(OrbitVisible(root,true))ConfirmDeadlines(root);
@@ -289,7 +478,8 @@ int RunStrongReminderWorker(){
       if(!soundKey.empty()&&fallback&&FAILED(player.Error())&&!waveFallback&&!failAudio){waveFallback=true;Report(L"audioFallback",player.Error(),recordKey);player.StartWave(SystemReminderSound(static_cast<int>(N(sound.GetNamedObject(L"settings"),L"windowsSound",1))),true);}
       if(!soundKey.empty()&&FAILED(player.Error()))Report(L"audio",player.Error(),recordKey);
       if(!soundKey.empty()&&player.Playing()&&!reportedPlaying){Report(L"audio",S_OK,recordKey);reportedPlaying=true;}
-      std::map<int,JsonObject> records;for(auto session:sessions)if(Active(session))for(auto raw:session.GetNamedArray(L"records")){auto r=raw.GetObject();records.emplace(static_cast<int>(N(r,L"notificationId")),r);}
+      // Forget toasts hidden by strongOpen so timeout/leave can post them again.
+      std::map<int,JsonObject> records;for(auto session:sessions)if(NeedsToast(session))for(auto raw:session.GetNamedArray(L"records")){auto r=raw.GetObject();records.emplace(static_cast<int>(N(r,L"notificationId")),r);}
       for(auto it=shown.begin();it!=shown.end();){if(!records.count(it->first)){try{if(notifier)notifier.Hide(it->second);}catch(...) {}retries.erase(it->first);it=shown.erase(it);}else ++it;}
       for(auto& item:records){auto id=item.first;if(shown.count(id)||retries[id]>Now())continue;auto r=item.second;auto key=std::wstring(r.GetNamedString(L"key").c_str());
         try{if(failToast)throw winrt::hresult_error(E_FAIL);if(!notifier)notifier=ToastNotificationManager::CreateToastNotifier(appId);if(notifier.Setting()!=NotificationSetting::Enabled)throw winrt::hresult_error(E_ACCESSDENIED);
@@ -321,10 +511,135 @@ int RunStrongReminderSelfTest(){
     testClock=100000;auto s=fresh();check(N(s,L"expiresAt")==220000);OpenSession(s);check(N(s,L"prepareDeadline")==115000);
     testClock=110000;OpenSession(s);check(N(s,L"prepareDeadline")==115000);check(N(s,L"expiresAt")==220000);
     BeginSession(s);check(N(s,L"answerDeadline")==140000);testClock=120000;BeginSession(s);check(N(s,L"answerDeadline")==140000);
-    testClock=139999;Advance(s);check(s.GetNamedString(L"phase")==L"task");check(N(s,L"nextRoundAt")==145000);
+    // A live attempt consumes no ring rounds. The clock and absolute cap
+    // continue to run, but no 15s gap is scheduled until ringing resumes.
+    testClock=139999;Advance(s);check(s.GetNamedString(L"phase")==L"task");check(N(s,L"nextRoundAt")==0);
     testClock=140000;Advance(s);check(s.GetNamedString(L"phase")==L"timeout");check(N(s,L"round")==2);check(N(s,L"roundEnd")==170000);
     testClock=219000;BeginSession(s);check(N(s,L"answerDeadline")==220000);testClock=220000;Advance(s);check(s.GetNamedString(L"phase")==L"unconfirmed");check(!Active(s));
     testClock=100000;s=fresh();for(auto time:{130000LL,145000LL,175000LL,190000LL}){testClock=time;Advance(s);}check(N(s,L"round")==3);testClock=220000;Advance(s);check(!Active(s));
+    {
+      // Immediate retries can reach ring 3 before the absolute cap. Crossing
+      // its end in a valid attempt must not interrupt that attempt.
+      testClock = 100000;
+      auto challenge = NewSession(JsonObject::Parse(LR"({
+        "key":"short", "fireAtMillis":100000,
+        "strong":{"durationSeconds":5,"prepareSeconds":10,"answerSeconds":10}
+      })"));
+      OpenSession(challenge);
+      testClock = 109999;
+      Advance(challenge);
+      check(challenge.GetNamedString(L"phase") == L"ready" && !NeedsToast(challenge));
+      check(N(challenge, L"round") == 1 && N(challenge, L"nextRoundAt") == 0);
+      testClock = 110000;
+      Advance(challenge);
+      check(challenge.GetNamedString(L"phase") == L"timeout" && Ringing(challenge));
+      check(N(challenge, L"round") == 2);
+      BeginSession(challenge);
+      auto expected = ArithmeticAnswer(challenge.GetNamedArray(L"tasks").GetObjectAt(0));
+      ApplyChallengeCommand(challenge, "strongAnswer", std::to_string(expected + 1));
+      check(challenge.GetNamedBoolean(L"wrong"));
+      testClock = 120000;
+      ApplyChallengeCommand(challenge, "strongAnswer", std::to_string(expected));
+      check(N(challenge, L"progress") == 0 && N(challenge, L"round") == 3);
+      check(challenge.GetNamedString(L"phase") == L"timeout" && NeedsToast(challenge));
+      BeginSession(challenge);
+      check(!challenge.GetNamedBoolean(L"wrong") && N(challenge, L"answerDeadline") == 130000);
+      testClock = 129999;
+      ApplyChallengeCommand(challenge, "strongAnswer", std::to_string(expected), "short");
+      check(N(challenge, L"progress") == 1 && challenge.GetNamedString(L"phase") == L"task");
+      testClock = 130000;
+      Advance(challenge);
+      check(challenge.GetNamedString(L"phase") == L"unconfirmed" && N(challenge, L"expiresAt") == 145000);
+      check(!ApplyChallengeCommand(challenge, "strongEmergency", ""));
+
+      testClock = 130000;
+      auto gap = fresh();
+      Advance(gap);
+      check(N(gap, L"nextRoundAt") == 145000);
+      OpenSession(gap);
+      BeginSession(gap);
+      testClock = 145001;
+      Advance(gap);
+      check(N(gap, L"round") == 1 && !Ringing(gap));
+      ApplyChallengeCommand(gap, "strongLeave", "");
+      check(N(gap, L"round") == 2 && Ringing(gap) && N(gap, L"expiresAt") == 220000);
+      ApplyChallengeCommand(gap, "strongLeave", "");
+      check(N(gap, L"round") == 2);
+    }
+    {
+      testClock = 100000;
+      auto mixed = fresh();
+      auto tasks = JsonArray::Parse(LR"([
+        {"type":"arithmetic","a":7,"b":3,"choices":[10.5,"10",1e40]},
+        {"type":"sequence","numbers":[4,3,1,2]},
+        {"type":"arithmetic","a":8,"b":8,"subtract":true,"choices":null,"numbers":null}
+      ])");
+      mixed.SetNamedValue(L"tasks", tasks);
+      ApplyChallengeCommand(mixed, "strongBegin", "", "stale");
+      check(mixed.GetNamedString(L"phase") == L"ringing");
+      ApplyChallengeCommand(mixed, "strongBegin", "", "test");
+      for (auto bad : {"","-1","10x"," 10","10.5","2147483648","999999999999999999999"}) {
+        check(!ApplyChallengeCommand(mixed, "strongAnswer", bad));
+        check(N(mixed, L"progress") == 0 && !mixed.GetNamedBoolean(L"wrong"));
+      }
+      ApplyChallengeCommand(mixed, "strongAnswer", "10");
+      check(mixed.GetNamedBoolean(L"wrong") && N(mixed, L"progress") == 0);
+      tasks.GetObjectAt(0).SetNamedValue(L"choices", JsonArray::Parse(L"[10,11,12]"));
+      ApplyChallengeCommand(mixed, "strongAnswer", "10", "stale");
+      check(N(mixed, L"progress") == 0 && !ApplyChallengeCommand(mixed, "strongEmergency", "", "stale"));
+      ApplyChallengeCommand(mixed, "strongAnswer", "10", "test");
+      check(N(mixed, L"taskIndex") == 1 && mixed.GetNamedArray(L"numbers").Size() == 4);
+      AnswerSession(mixed, 1);
+      AnswerSession(mixed, 1);
+      check(N(mixed, L"taskProgress") == 1 && !mixed.GetNamedBoolean(L"wrong"));
+      for (int step = 2; step <= 4; ++step) AnswerSession(mixed, step);
+      check(N(mixed, L"taskIndex") == 2 && N(mixed, L"taskProgress") == 0);
+      check(mixed.GetNamedArray(L"numbers").Size() == 0);
+      check(ApplyChallengeCommand(mixed, "strongAnswer", "0"));
+      check(!ApplyChallengeCommand(mixed, "strongAnswer", "0"));
+    }
+    {
+      auto legacy = fresh();
+      BeginSession(legacy);
+      legacy.SetNamedValue(L"taskIndex", Num(4294967296LL));
+      AnswerSession(legacy, static_cast<int>(ArithmeticAnswer(legacy.GetNamedArray(L"tasks").GetObjectAt(0))));
+      check(N(legacy, L"progress") == 0);
+      legacy.SetNamedValue(L"tasks", JsonArray());
+      legacy.SetNamedValue(L"questions", JsonArray::Parse(LR"([{"a":10,"b":4,"subtract":true}])"));
+      legacy.SetNamedValue(L"progress", Num(3));
+      AnswerSession(legacy, 6);
+      check(N(legacy, L"progress") == 3);
+      legacy.SetNamedValue(L"progress", Num(0));
+      legacy.SetNamedValue(L"tasks", JsonValue::CreateNullValue());
+      check(ApplyChallengeCommand(legacy, "strongAnswer", "6"));
+      legacy = fresh();
+      legacy.Remove(L"tasks");
+      Put(legacy.GetNamedObject(L"settings"), L"dismissTask", L"sequence");
+      legacy.SetNamedValue(L"numbers", JsonArray::Parse(L"[2,4,1,3]"));
+      BeginSession(legacy);
+      for (int round = 0; round < 2; ++round) {
+        for (int i = 1; i <= 4; ++i) AnswerSession(legacy, i);
+        check(legacy.GetNamedArray(L"numbers").Size() == 4);
+      }
+      check(legacy.GetNamedString(L"phase") == L"completed");
+
+      auto merged = fresh();
+      BeginSession(merged);
+      auto original = merged.GetNamedArray(L"tasks").Stringify();
+      auto jobs = JsonArray::Parse(LR"([
+        {"key":"a","ruleId":"R","sessionId":"A"},
+        {"key":"b","ruleId":"R","sessionId":"B"},
+        {"key":"c","ruleId":"S","sessionId":"A"},
+        {"key":"d","ruleId":null,"sessionId":null,"acknowledgementMode":null}
+      ])");
+      check(!DeadlineRecord(jobs.GetObjectAt(3)));
+      for (uint32_t i : {0u,1u,1u,3u}) MergeRecord(merged, jobs.GetObjectAt(i));
+      check(merged.GetNamedArray(L"records").Size() == 4);
+      check(merged.GetNamedArray(L"tasks").Stringify() == original && N(merged, L"expiresAt") == 220000);
+      check(ApplyChallengeCommand(merged, "strongEmergency", "", "test"));
+      auto retained = UnacknowledgedJobs(jobs, merged);
+      check(retained.Size() == 2 && retained.GetObjectAt(0).GetNamedString(L"key") == L"c");
+    }
     for(auto count:{1LL,2LL,10LL})for(bool sequence:{false,true}){
       testClock=100000;JsonObject r,settings;settings.SetNamedValue(L"arithmeticRounds",Num(count));settings.SetNamedValue(L"sequenceRounds",Num(count));Put(settings,L"dismissTask",sequence?L"sequence":L"arithmetic");r.SetNamedValue(L"strong",settings);r.SetNamedValue(L"fireAtMillis",Num(testClock));Put(r,L"key",L"round-test");auto task=NewSession(r);check(task.GetNamedArray(L"tasks").Size()==count);OpenSession(task);BeginSession(task);
       auto total=sequence?count*6:count;

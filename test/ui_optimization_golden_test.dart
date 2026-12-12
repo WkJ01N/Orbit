@@ -409,7 +409,8 @@ void main() {
           'answerDeadline': DateTime(2030).millisecondsSinceEpoch,
           'records': [],
           'taskIndex': 1,
-          'taskProgress': 0,
+          'taskProgress': sequence ? 3 : 0,
+          'wrong': !sequence,
           'tasks': [
             {
               'type': 'arithmetic',

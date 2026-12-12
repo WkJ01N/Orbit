@@ -51,7 +51,14 @@ class WakeText extends OrbitFeatureText {
     '最多响铃三轮，轮间暂停 15 秒。打开 Orbit 暂时静音，请在倒计时内完成任务。',
     '最多響鈴三輪，輪間暫停 15 秒。開啟 Orbit 暫時靜音，請在倒數內完成任務。',
   );
-  String seconds(int n) => pick('$n seconds remaining', '剩余 $n 秒', '剩餘 $n 秒');
+  String seconds(int n) => pick(
+    n == 1 ? '1 second remaining' : '$n seconds remaining',
+    '剩余 $n 秒',
+    '剩餘 $n 秒',
+  );
+  String preparing(int n) =>
+      pick('Get ready · $n s', '准备倒计时 $n 秒', '準備倒數 $n 秒');
+  String numberDone(String n) => pick('$n completed', '已完成 $n', '已完成 $n');
   String get retry => pick('Retry task', '重新答题', '重新答題');
   String get timeout => pick(
     'Time expired. The reminder has resumed.',

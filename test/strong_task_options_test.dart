@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,6 +34,99 @@ Widget app(
 );
 
 void main() {
+  test('saved and scheduled timings use the same native limits', () {
+    for (final (raw, duration, prepare, answer) in [
+      (-1, 5, 5, 10),
+      (999, 300, 60, 120),
+    ]) {
+      final settings = StrongReminderSettings(
+        durationSeconds: raw,
+        prepareSeconds: raw,
+        answerSeconds: raw,
+      );
+      final payload = settings.toJson();
+      expect(payload['durationSeconds'], duration);
+      expect(payload['prepareSeconds'], prepare);
+      expect(payload['answerSeconds'], answer);
+      expect(StrongReminderSettings.fromJson(payload).toJson(), payload);
+      final scheduled = settings.copyWith(enabled: true);
+      expect(scheduled.durationSeconds, duration);
+      expect(scheduled.prepareSeconds, prepare);
+      expect(scheduled.answerSeconds, answer);
+    }
+  });
+
+  testWidgets('offscreen timing edits must validate before Save', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 480));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    StrongReminderSettings? saved;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: app(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                saved = await Navigator.push<StrongReminderSettings>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const StrongReminderPage(
+                      showTargets: false,
+                      initial: StrongReminderSettings(
+                        dismissTask: StrongDismissTask.mixed,
+                        mixedRounds: 10,
+                        sequenceNumberCount: 25,
+                      ),
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    Future<void> edit(int i, String value) async {
+      await tester.ensureVisible(fields.at(i));
+      await tester.enterText(fields.at(i), value);
+      await tester.pumpAndSettle();
+    }
+
+    final hasDuration = Platform.isAndroid || Platform.isWindows;
+    expect(fields, findsNWidgets(hasDuration ? 3 : 2));
+    await edit(0, '0x10');
+    await edit(1, '121');
+    if (hasDuration) await edit(2, '');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(
+      find.byType(DropdownButtonFormField<StrongDismissTask>),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(saved, isNull);
+    expect(find.text('5–60').hitTestable(), findsOneWidget);
+    expect(find.text('10–120'), findsOneWidget);
+    if (hasDuration) expect(find.text('5–300'), findsOneWidget);
+    await edit(0, '60');
+    await edit(1, '120');
+    if (hasDuration) await edit(2, '5');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(saved?.prepareSeconds, 60);
+    expect(saved?.answerSeconds, 120);
+    expect(saved?.durationSeconds, hasDuration ? 5 : 30);
+    expect(saved?.mixedRounds, 10);
+    expect(saved?.sequenceNumberCount, 25);
+    expect(tester.takeException(), isNull);
+  });
+
   test(
     'new task options default, clamp and survive portable backup and sync encoding',
     () {

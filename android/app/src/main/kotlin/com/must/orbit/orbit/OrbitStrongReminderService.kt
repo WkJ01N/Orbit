@@ -125,7 +125,7 @@ class OrbitStrongReminderService : Service() {
     }
     private fun terminalNotice(record: OrbitReminderRecord, identity: String) {
         if (!reportedFinals.add(identity)) return
-        OrbitReminderManager.buildNotification(this,record)?.let {
+        OrbitReminderManager.buildNotification(this, record, terminal = true)?.let {
             val locale=JSONObject(record.metadata).optString("localeTag","en")
             val label=if(locale.startsWith("en")) "Not confirmed" else if(locale.contains("Hans")) "未确认" else "未確認"
             val notice=Notification.Builder.recoverBuilder(this,it)

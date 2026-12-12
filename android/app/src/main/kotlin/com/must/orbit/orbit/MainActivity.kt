@@ -50,9 +50,14 @@ class MainActivity : FlutterActivity() {
 
     private fun openStrongSession(): org.json.JSONObject? {
         val state=OrbitStrongSession.open(this)
-        if(OrbitStrongSession.isActive(state)) {
-            val records=state!!.optJSONArray("records")
-            if(records!=null && records.length()>0) OrbitStrongReminderService.start(this,OrbitReminderRecord.fromJson(records.getJSONObject(0)),opened=true)
+        if (OrbitStrongSession.isActive(state)) {
+            state?.optJSONArray("records")?.optJSONObject(0)?.let { raw ->
+                try {
+                    OrbitStrongReminderService.start(this, OrbitReminderRecord.fromJson(raw), opened = true)
+                } catch (error: Exception) {
+                    OrbitReminderDiagnostics.failure(this, "strong_open", error = error)
+                }
+            }
         }
         return state
     }
@@ -228,9 +233,22 @@ class MainActivity : FlutterActivity() {
                     "strongLeave" -> result.success(OrbitStrongSession.leave(this)?.toString())
                     "strongState" -> result.success(OrbitStrongSession.state(this)?.toString())
                     "strongOpen" -> result.success(openStrongSession()?.toString())
-                    "strongBegin" -> result.success(OrbitStrongSession.begin(this)?.toString())
-                    "strongAnswer" -> result.success(OrbitStrongSession.answer(this,call.argument<Int>("answer") ?: -999)?.toString())
-                    "strongEmergency" -> result.success(OrbitStrongSession.emergency(this)?.toString())
+                    "strongBegin", "strongAnswer", "strongEmergency" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val id = args?.get("sessionId")
+                        if ((call.arguments != null && args == null) || (id != null && id !is String)) {
+                            result.error("strong_arguments", "Invalid challenge arguments", null)
+                        } else {
+                            val sessionId = id as? String
+                            val input = OrbitStrongTasks.parseAnswer(args?.get("answer"))
+                            when {
+                                call.method == "strongBegin" -> result.success(OrbitStrongSession.begin(this, sessionId)?.toString())
+                                call.method == "strongEmergency" -> result.success(OrbitStrongSession.emergency(this, sessionId)?.toString())
+                                input != null -> result.success(OrbitStrongSession.answer(this, input, sessionId)?.toString())
+                                else -> result.error("strong_arguments", "Invalid challenge answer", null)
+                            }
+                        }
+                    }
                     "stopPreview" -> { preview?.release(); preview = null; result.success(null) }
                     "initialize", "ensureMaintenanceAlarm" -> {
                         OrbitReminderManager.ensureMaintenanceAlarm(this)

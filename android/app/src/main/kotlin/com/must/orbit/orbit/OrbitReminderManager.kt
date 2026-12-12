@@ -263,7 +263,7 @@ object OrbitReminderManager {
         pruneExpired(context)
     }
 
-    fun buildNotification(context: Context, record: OrbitReminderRecord): Notification? {
+    fun buildNotification(context: Context, record: OrbitReminderRecord, terminal: Boolean = false): Notification? {
         if(!notificationsAllowed(context))return null
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -293,19 +293,24 @@ object OrbitReminderManager {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
+        val meta = org.json.JSONObject(record.metadata)
+        val strong = meta.optJSONObject("strong")?.optBoolean("enabled") == true
+        val deadline = strong && OrbitDeadlineStrongSession.isDeadline(record)
+        // Even a tap before the service has persisted its first state must not
+        // race the quiz route with a second, asynchronous course detail sheet.
+        val content = contentPendingIntent(context, record, challenge = strong && !deadline && !terminal)
         builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(record.title)
             .setContentText(record.body)
-            .setContentIntent(contentPendingIntent(context, record))
+            .setContentIntent(content)
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(!org.json.JSONObject(record.metadata).optBoolean("fallback"))
+            .setOnlyAlertOnce(!meta.optBoolean("fallback"))
             .setPriority(Notification.PRIORITY_MAX)
         record.bigText?.let { builder.setStyle(Notification.BigTextStyle().bigText(it)) }
-        val meta = org.json.JSONObject(record.metadata)
-        if (Build.VERSION.SDK_INT >= 26 && meta.optJSONObject("strong")?.optBoolean("enabled") == true)
+        if (Build.VERSION.SDK_INT >= 26 && strong)
             builder.setGroup("orbit_strong").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         val rule = meta.optString("ruleId")
         if(rule.isNotEmpty() && rule!="null") builder.setStyle(Notification.BigTextStyle().bigText(record.body))
@@ -317,16 +322,15 @@ object OrbitReminderManager {
             builder.addAction(Notification.Action.Builder(null, label, pending).build())
         }
         val acknowledge = meta.optString("acknowledgeLabel")
-        if (meta.optJSONObject("strong")?.optBoolean("enabled") != true && rule.isNotEmpty() && rule != "null" && acknowledge.isNotEmpty()) action("ack", acknowledge)
-        if (meta.optJSONObject("strong")?.optBoolean("enabled") == true) {
+        if (!strong && rule.isNotEmpty() && rule != "null" && acknowledge.isNotEmpty()) action("ack", acknowledge)
+        if (strong && !terminal) {
             val label=meta.optString("stopLabel","Stop")
             val locale=meta.optString("localeTag")
             val english=if(locale.isNotEmpty()) locale.startsWith("en") else label=="Stop"
             val traditional=if(locale.isNotEmpty()) locale.contains("Hant") || locale=="zh" || locale.contains("TW") else label.contains("停") && record.body.contains("課")
-            val deadline=OrbitDeadlineStrongSession.isDeadline(record)
             val guide=if(deadline) { if(english) "Strong reminder: open Orbit to stop" else if(traditional) "強提醒：開啟 Orbit 即可關閉" else "强提醒：打开 Orbit 即可关闭" } else if(english) "Strong reminder: open Orbit and finish the task to stop" else if(traditional) "強提醒：點擊開啟 Orbit，完成答題後結束提醒" else "强提醒：点击打开 Orbit，完成答题后结束提醒"
             builder.setContentText("${record.body} · $guide").setStyle(Notification.BigTextStyle().bigText("${record.body}\n$guide"))
-            builder.addAction(Notification.Action.Builder(null,if(deadline) meta.optString("acknowledgeLabel","Open Orbit") else if(english) "Open and answer" else if(traditional) "開啟並答題" else "打开并答题",contentPendingIntent(context,record)).build())
+            builder.addAction(Notification.Action.Builder(null,if(deadline) meta.optString("acknowledgeLabel","Open Orbit") else if(english) "Open and answer" else if(traditional) "開啟並答題" else "打开并答题",content).build())
             val dismiss=Intent(context,OrbitReminderActionReceiver::class.java).setAction("strong_dismiss")
             dismiss.data=android.net.Uri.parse("orbit://reminder/${record.notificationId}/dismiss")
             builder.setDeleteIntent(PendingIntent.getBroadcast(context,record.notificationId,dismiss,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
@@ -549,11 +553,14 @@ object OrbitReminderManager {
     private fun contentPendingIntent(
         context: Context,
         record: OrbitReminderRecord,
+        challenge: Boolean = false,
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
-            action = "${context.packageName}.OPEN_REMINDER.${record.notificationId}"
+            // Do not share an updatable PendingIntent with the next alarm's preview.
+            val target = if (challenge) "OPEN_CHALLENGE" else "OPEN_REMINDER"
+            action = "${context.packageName}.$target.${record.notificationId}"
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(payloadExtra, record.payload)
+            putExtra(payloadExtra, if (challenge) """{"action":"strong"}""" else record.payload)
         }
         return PendingIntent.getActivity(
             context,

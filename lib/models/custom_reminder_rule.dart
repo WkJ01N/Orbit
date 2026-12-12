@@ -19,6 +19,20 @@ enum ArithmeticDifficulty { simple, medium, hard }
 
 enum ArithmeticAnswerMode { input, choice3, choice6 }
 
+/// Shared by the editor and the payloads for both test and scheduled alarms.
+enum StrongReminderTiming {
+  prepare(5, 60, 15),
+  answer(10, 120, 30),
+  duration(5, 300, 30);
+
+  const StrongReminderTiming(this.min, this.max, this.fallback);
+  final int min, max, fallback;
+
+  int normalize(Object? seconds) => seconds is num && seconds.isFinite
+      ? seconds.toInt().clamp(min, max)
+      : fallback;
+}
+
 enum FirstClassMode { firstPeriod, beforeTime }
 
 final _reminderRandom = Random.secure();
@@ -129,8 +143,12 @@ class StrongReminderSettings {
     bool clearPeriodPlan = false,
   }) => StrongReminderSettings(
     dismissTask: dismissTask ?? this.dismissTask,
-    prepareSeconds: prepareSeconds ?? this.prepareSeconds,
-    answerSeconds: answerSeconds ?? this.answerSeconds,
+    prepareSeconds: StrongReminderTiming.prepare.normalize(
+      prepareSeconds ?? this.prepareSeconds,
+    ),
+    answerSeconds: StrongReminderTiming.answer.normalize(
+      answerSeconds ?? this.answerSeconds,
+    ),
     arithmeticRounds: (arithmeticRounds ?? this.arithmeticRounds).clamp(1, 10),
     sequenceRounds: (sequenceRounds ?? this.sequenceRounds).clamp(1, 10),
     mixedRounds: (mixedRounds ?? this.mixedRounds).clamp(1, 10),
@@ -147,7 +165,9 @@ class StrongReminderSettings {
     enabled: enabled ?? this.enabled,
     soundEnabled: soundEnabled ?? this.soundEnabled,
     vibrationEnabled: vibrationEnabled ?? this.vibrationEnabled,
-    durationSeconds: durationSeconds ?? this.durationSeconds,
+    durationSeconds: StrongReminderTiming.duration.normalize(
+      durationSeconds ?? this.durationSeconds,
+    ),
     sound: sound ?? this.sound,
     windowsSound: windowsSound ?? this.windowsSound,
     types: types ?? this.types,
@@ -157,8 +177,8 @@ class StrongReminderSettings {
   );
   Map<String, dynamic> toJson() => {
     'dismissTask': dismissTask.name,
-    'prepareSeconds': prepareSeconds,
-    'answerSeconds': answerSeconds,
+    'prepareSeconds': StrongReminderTiming.prepare.normalize(prepareSeconds),
+    'answerSeconds': StrongReminderTiming.answer.normalize(answerSeconds),
     'arithmeticRounds': arithmeticRounds.clamp(1, 10),
     'sequenceRounds': sequenceRounds.clamp(1, 10),
     'mixedRounds': mixedRounds.clamp(1, 10),
@@ -172,7 +192,7 @@ class StrongReminderSettings {
     'enabled': enabled,
     'soundEnabled': soundEnabled,
     'vibrationEnabled': vibrationEnabled,
-    'durationSeconds': durationSeconds,
+    'durationSeconds': StrongReminderTiming.duration.normalize(durationSeconds),
     'sound': sound.toJson(),
     'windowsSound': windowsSound,
     'types': types.map((e) => e.name).toList(),
@@ -205,18 +225,12 @@ class StrongReminderSettings {
         (v) => v.name == json['arithmeticAnswerMode'],
         orElse: () => ArithmeticAnswerMode.input,
       ),
-      prepareSeconds:
-          (json['prepareSeconds'] is num &&
-                      (json['prepareSeconds'] as num).isFinite
-                  ? (json['prepareSeconds'] as num).toInt()
-                  : 15)
-              .clamp(5, 60),
-      answerSeconds:
-          (json['answerSeconds'] is num &&
-                      (json['answerSeconds'] as num).isFinite
-                  ? (json['answerSeconds'] as num).toInt()
-                  : 30)
-              .clamp(10, 120),
+      prepareSeconds: StrongReminderTiming.prepare.normalize(
+        json['prepareSeconds'],
+      ),
+      answerSeconds: StrongReminderTiming.answer.normalize(
+        json['answerSeconds'],
+      ),
       onlyFirstClass: json['onlyFirstClass'] == true,
       firstClassMode: FirstClassMode.values.firstWhere(
         (m) => m.name == json['firstClassMode'],
@@ -250,12 +264,9 @@ class StrongReminderSettings {
           : const [],
       soundEnabled: audio,
       vibrationEnabled: !audio || json['vibrationEnabled'] != false,
-      durationSeconds:
-          (json['durationSeconds'] is num &&
-                      (json['durationSeconds'] as num).isFinite
-                  ? (json['durationSeconds'] as num).toInt()
-                  : 30)
-              .clamp(5, 300),
+      durationSeconds: StrongReminderTiming.duration.normalize(
+        json['durationSeconds'],
+      ),
       windowsSound:
           (json['windowsSound'] is num && (json['windowsSound'] as num).isFinite
                   ? (json['windowsSound'] as num).toInt()

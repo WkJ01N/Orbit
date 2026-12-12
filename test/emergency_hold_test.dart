@@ -82,6 +82,12 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(stopped, 0);
       gesture = await tester.startGesture(tester.getCenter(target));
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump(const Duration(seconds: 2));
+      await gesture.cancel();
+      await tester.pump(const Duration(seconds: 5));
+      expect(stopped, 0);
+      gesture = await tester.startGesture(tester.getCenter(target));
       await tester.pump();
       await gesture.moveBy(const Offset(0, 500));
       await tester.pump(const Duration(seconds: 6));

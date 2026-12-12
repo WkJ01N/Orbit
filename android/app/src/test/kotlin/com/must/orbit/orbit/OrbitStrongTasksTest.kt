@@ -1,5 +1,6 @@
 package com.must.orbit.orbit
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,6 +12,57 @@ import java.util.Random
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [32])
 class OrbitStrongTasksTest {
+    @Test fun platformAnswersAreCheckedBeforeIntegerConversion() {
+        for (raw in listOf(null, false, -1, "12", 0.5, 1.0, 4294967297L, Long.MAX_VALUE)) {
+            assertNull(OrbitStrongTasks.parseAnswer(raw))
+        }
+        assertEquals(0, OrbitStrongTasks.parseAnswer(0))
+        assertEquals(10123, OrbitStrongTasks.parseAnswer(10123L))
+    }
+    @Test fun mixedTransitionsUseOnlyCurrentTaskAndIgnoreCompletedSequenceTaps() {
+        val state = JSONObject().put("phase", "task")
+        val arithmetic = JSONObject().put("type", "arithmetic").put("a", 7).put("b", 6)
+            .put("operator", "multiply").put("choices", JSONArray("[41,42,43]"))
+        val sequence = JSONObject().put("type", "sequence").put("numberCount", 6)
+            .put("numbers", JSONArray("[3,1,4,2]"))
+        OrbitStrongTasks.initialize(state, JSONArray().put(arithmetic).put(sequence).put(arithmetic))
+        OrbitStrongTasks.answer(state, 42)
+        assertEquals(1, state.getInt("taskIndex"))
+        assertEquals(4, state.getJSONArray("numbers").length())
+        OrbitStrongTasks.answer(state, 1)
+        OrbitStrongTasks.answer(state, 1)
+        assertFalse(state.getBoolean("wrong"))
+        assertEquals(1, state.getInt("taskProgress"))
+        for (n in 2..4) OrbitStrongTasks.answer(state, n)
+        assertEquals(2, state.getInt("taskIndex"))
+        assertEquals(0, state.getInt("taskProgress"))
+        assertEquals(0, state.getJSONArray("numbers").length())
+        OrbitStrongTasks.answer(state, 42)
+        assertEquals("completed", state.getString("phase"))
+    }
+    @Test fun legacyTasksHonorPersistedLengthsOperationsAndChoices() {
+        val legacy = JSONObject().put("phase", "task").put("tasks", JSONArray())
+            .put("settings", JSONObject().put("dismissTask", "sequence").put("sequenceRounds", 2))
+            .put("numbers", JSONArray("[3,1,4,2]")).put("progress", 3)
+        OrbitStrongTasks.answer(legacy, 4)
+        assertEquals(4, legacy.getJSONArray("numbers").length())
+        for (n in 1..4) OrbitStrongTasks.answer(legacy, n)
+        assertEquals("completed", legacy.getString("phase"))
+
+        val q = JSONObject().put("a", 7).put("b", 6).put("operator", "multiply")
+            .put("choices", JSONArray("[42.5,4294967338,41]"))
+        val arithmetic = JSONObject().put("phase", "task").put("progress", 0)
+            .put("questions", JSONArray().put(q).put(JSONObject().put("a", 8).put("b", 5).put("subtract", true)))
+        OrbitStrongTasks.answer(arithmetic, 42)
+        assertEquals(0, arithmetic.getInt("progress"))
+        q.put("choices", JSONArray("[42,43,44]"))
+        OrbitStrongTasks.answer(arithmetic, 42)
+        OrbitStrongTasks.answer(arithmetic, 3)
+        assertEquals("completed", arithmetic.getString("phase"))
+        arithmetic.put("phase", "task").put("progress", 20)
+        OrbitStrongTasks.answer(arithmetic, 42)
+        assertEquals(20, arithmetic.getInt("progress"))
+    }
     @Test fun difficultyAndChoicesAreValidAndStable() {
         for (difficulty in listOf("simple", "medium", "hard")) for (mode in listOf("input", "choice3", "choice6")) {
             val settings=JSONObject().put("arithmeticDifficulty",difficulty).put("arithmeticAnswerMode",mode).put("arithmeticRounds",10)

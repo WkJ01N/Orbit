@@ -6,6 +6,7 @@ import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/models/custom_reminder_rule.dart';
 import 'package:orbit/models/notification_copy.dart';
 import 'package:orbit/models/reminder_alarm_spec.dart';
+import 'package:orbit/services/android_native_reminder_service.dart';
 import 'package:orbit/services/reminder_id_ranges.dart';
 import 'package:orbit/services/reminder_scheduler.dart';
 import 'package:orbit/services/windows_notification_worker.dart';
@@ -38,6 +39,39 @@ class _RecordingBackend implements WindowsNotificationBackend {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  const quiz = StrongReminderSettings(
+    dismissTask: StrongDismissTask.mixed,
+    arithmeticDifficulty: ArithmeticDifficulty.hard,
+    arithmeticAnswerMode: ArithmeticAnswerMode.choice6,
+    mixedRounds: 10,
+    sequenceNumberCount: 25,
+    durationSeconds: 5,
+    prepareSeconds: 60,
+    answerSeconds: 120,
+  );
+  test('Android test and scheduled alarms retain the same saved quiz', () {
+    final saved = StrongReminderSettings.fromJson(quiz.toJson());
+    for (final testing in [false, true]) {
+      final spec = ReminderAlarmSpec(
+        alarmId: 1,
+        notificationId: 1,
+        title: 'Reminder',
+        body: 'Body',
+        payload: testing ? 'test_strong_reminder' : 'class',
+        fireAt: DateTime(2026, 1, 1),
+        strong: saved.copyWith(enabled: true),
+      );
+      final args = AndroidNativeReminderService.instance.buildScheduleArguments(
+        spec,
+        copy: NotificationCopy.fromL10n(lookupL10n(const Locale('en'))),
+        exactPreferred: !testing,
+        allowInexactFallback: true,
+        restoreOnReboot: !testing,
+      );
+      final metadata = jsonDecode(args['metadata'] as String) as Map;
+      expect(metadata['strong'], {...quiz.toJson(), 'enabled': true});
+    }
+  });
   for (final enabled in [true, false]) {
     test(
       'Windows strong debug waits for correlated playback${enabled ? " and notification" : " without notification permission"}',
@@ -86,10 +120,12 @@ void main() {
             title: 'Test',
             body: 'Body',
             copy: NotificationCopy.fromL10n(lookupL10n(const Locale('en'))),
-            strong: const StrongReminderSettings(),
+            strong: quiz,
           );
           expect(result.succeeded, isTrue);
           expect(polls, 3);
+          final payload = jsonDecode(await File(path).readAsString()) as Map;
+          expect(payload['strong'], {...quiz.toJson(), 'enabled': true});
         } finally {
           await scheduler.stopStrongTests();
           worker.dispose();

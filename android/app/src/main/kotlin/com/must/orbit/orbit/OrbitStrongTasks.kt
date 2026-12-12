@@ -7,11 +7,26 @@ import java.util.Random
 
 /** Tasks are generated once; retries and state reads never reshuffle them. */
 internal object OrbitStrongTasks {
-    fun arithmeticAnswer(q: JSONObject): Int = when(q.optString("operator", if(q.optBoolean("subtract")) "subtract" else "add")) {
-        "multiply" -> q.getInt("a") * q.getInt("b")
-        "subtract" -> q.getInt("a") - q.getInt("b")
-        else -> q.getInt("a") + q.getInt("b")
+    // StandardMessageCodec may deliver an Int or Long. Never truncate a
+    // fraction or a 64-bit value into a different, potentially correct answer.
+    fun parseAnswer(raw: Any?): Int? = when (raw) {
+        is Int -> raw.takeIf { it >= 0 }
+        is Long -> raw.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
+        else -> null
     }
+
+    private fun expected(q: JSONObject): Int? {
+        val a = parseAnswer(q.opt("a"))?.toLong() ?: return null
+        val b = parseAnswer(q.opt("b"))?.toLong() ?: return null
+        return parseAnswer(when (q.optString("operator", if (q.optBoolean("subtract")) "subtract" else "add")) {
+            "multiply" -> a * b
+            "subtract" -> a - b
+            "add" -> a + b
+            else -> return null
+        })
+    }
+
+    fun arithmeticAnswer(q: JSONObject): Int = requireNotNull(expected(q))
     private fun arithmetic(settings: JSONObject, random: Random): JSONObject {
         val difficulty=settings.optString("arithmeticDifficulty", "medium")
         val operation=random.nextInt(if(difficulty=="simple") 2 else 3)
@@ -65,25 +80,58 @@ internal object OrbitStrongTasks {
         state.put("questions",questions)
         state.put("numbers",tasks.getJSONObject(0).optJSONArray("numbers") ?: JSONArray())
     }
+    private fun matches(q: JSONObject, input: Int): Boolean {
+        val choices = q.optJSONArray("choices")
+        return input == expected(q) && (choices == null || choices.length() == 0 ||
+            (0 until choices.length()).any { parseAnswer(choices.opt(it)) == input })
+    }
+
     fun answer(state: JSONObject, input: Int) {
-        val tasks=state.getJSONArray("tasks")
-        val index=state.getInt("taskIndex")
-        if(index !in 0 until tasks.length()) return
-        val task=tasks.getJSONObject(index)
-        val sequence=task.getString("type")=="sequence"
-        val step=state.optInt("taskProgress")
-        val expected=if(sequence) step+1 else arithmeticAnswer(task)
-        val choices=task.optJSONArray("choices")
-        val offered=sequence || choices==null || choices.length()==0 || (0 until choices.length()).any { choices.getInt(it)==input }
-        val correct=input==expected && offered
-        state.put("wrong",!correct)
-        if(!correct) return
-        state.put("progress",state.optInt("progress")+1)
-        if(sequence && step+1<task.getInt("numberCount")) state.put("taskProgress",step+1)
-        else {
-            state.put("taskIndex",index+1).put("taskProgress",0)
-            if(index+1==tasks.length()) state.put("phase","completed")
-            else state.put("numbers",tasks.getJSONObject(index+1).optJSONArray("numbers") ?: JSONArray())
+        if (input < 0 || state.optString("phase") != "task") return
+        val progress = state.optInt("progress")
+        if (progress < 0) return
+        val tasks = state.optJSONArray("tasks")
+        if (tasks == null || tasks.length() == 0) return answerLegacy(state, input, progress)
+        val index = state.optInt("taskIndex")
+        val task = tasks.optJSONObject(index) ?: return
+        val sequence = task.optString("type") == "sequence"
+        val step = state.optInt("taskProgress")
+        // The grid shown to the user is the source of truth for persisted
+        // sessions with a missing or stale numberCount.
+        val count = task.optJSONArray("numbers")?.length() ?: 0
+        if (sequence && (count !in 4..25 || step !in 0 until count || input in 1..step)) return
+        val correct = if (sequence) input == step + 1 else matches(task, input)
+        state.put("wrong", !correct)
+        if (!correct) return
+        state.put("progress", progress + 1)
+        if (sequence && step + 1 < count) {
+            state.put("taskProgress", step + 1)
+            return
         }
+        state.put("taskIndex", index + 1).put("taskProgress", 0)
+        state.put("numbers", tasks.optJSONObject(index + 1)?.optJSONArray("numbers") ?: JSONArray())
+        if (index + 1 == tasks.length()) state.put("phase", "completed")
+    }
+
+    private fun answerLegacy(state: JSONObject, input: Int, progress: Int) {
+        val settings = state.optJSONObject("settings")
+        if (settings?.optString("dismissTask") == "sequence") {
+            val count = state.optJSONArray("numbers")?.length()?.takeIf { it > 0 } ?: 6
+            val rounds = settings.optInt("sequenceRounds", 2).coerceIn(1, 10)
+            val step = progress % count
+            if (count !in 4..25 || progress >= rounds * count || input in 1..step) return
+            state.put("wrong", input != step + 1)
+            if (input != step + 1) return
+            if (progress + 1 == count * rounds) state.put("phase", "completed")
+            else if (step + 1 == count) state.put("numbers", JSONArray((1..count).shuffled(SecureRandom())))
+        } else {
+            val questions = state.optJSONArray("questions") ?: return
+            val question = questions.optJSONObject(progress) ?: return
+            val correct = matches(question, input)
+            state.put("wrong", !correct)
+            if (!correct) return
+            if (progress + 1 == questions.length()) state.put("phase", "completed")
+        }
+        state.put("progress", progress + 1)
     }
 }

@@ -39,7 +39,7 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
   Timer? _previewTimer;
   bool _previewBusy = false;
   late StrongReminderSettings _value;
-  late TextEditingController _duration;
+  late final TextEditingController _prepare, _answer, _duration;
   final _form = GlobalKey<FormState>();
   bool _playing = false, _allowPop = false;
   late String _initial;
@@ -61,7 +61,67 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
     }
   }
 
-  String _snapshot() => jsonEncode(_value.toJson()) + _duration.text;
+  String _snapshot() => jsonEncode([
+    _value.toJson(),
+    _prepare.text,
+    _answer.text,
+    _duration.text,
+  ]);
+
+  void _save() {
+    final invalid = _form.currentState!.validateGranularly();
+    if (invalid.isNotEmpty) {
+      final field = invalid.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (field.mounted) {
+          Scrollable.ensureVisible(field.context, alignment: .5);
+        }
+      });
+      return;
+    }
+    setState(() => _allowPop = true);
+    Navigator.pop(
+      context,
+      _value.copyWith(
+        prepareSeconds: int.parse(_prepare.text, radix: 10),
+        answerSeconds: int.parse(_answer.text, radix: 10),
+        durationSeconds: int.parse(_duration.text, radix: 10),
+      ),
+    );
+  }
+
+  Widget _secondsField(
+    TextEditingController controller,
+    String label,
+    StrongReminderTiming limits,
+  ) => PageModule(
+    key: ObjectKey(controller),
+    child: TextFormField(
+      controller: controller,
+      keyboardType: TextInputType.number,
+      decoration: InputDecoration(labelText: label),
+      autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+      validator: (text) {
+        final n = int.tryParse(text ?? '', radix: 10);
+        return n == null || n < limits.min || n > limits.max
+            ? '${limits.min}–${limits.max}'
+            : null;
+      },
+    ),
+  );
+
+  // Keep all three timing fields registered with the form even when scrolled
+  // off screen. A lazy list can dispose fields before validation on Save.
+  Widget _settingsList({required List<Widget> children}) => ListView(
+    padding: const EdgeInsets.symmetric(vertical: 20),
+    children: [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    ],
+  );
+
   Future<void> _back() async {
     final l = AppLocalizations.of(context)!;
     final discard =
@@ -99,7 +159,9 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
   @override
   void initState() {
     super.initState();
-    _value = widget.initial;
+    _value = widget.initial.copyWith();
+    _prepare = TextEditingController(text: '${_value.prepareSeconds}');
+    _answer = TextEditingController(text: '${_value.answerSeconds}');
     _duration = TextEditingController(text: '${_value.durationSeconds}');
     _initial = _snapshot();
     if (widget.showTargets) _loadIdentities();
@@ -107,6 +169,8 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
 
   @override
   void dispose() {
+    _prepare.dispose();
+    _answer.dispose();
     _duration.dispose();
     _previewTimer?.cancel();
     if (Platform.isAndroid || Platform.isWindows) {
@@ -208,24 +272,13 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
           title: l.reminderStrongConfig,
           actions: [
             PageModule(
-              child: TextButton(
-                onPressed: () {
-                  if (!_form.currentState!.validate()) return;
-                  setState(() => _allowPop = true);
-                  Navigator.pop(
-                    context,
-                    _value.copyWith(durationSeconds: int.parse(_duration.text)),
-                  );
-                },
-                child: Text(l.reminderSave),
-              ),
+              child: TextButton(onPressed: _save, child: Text(l.reminderSave)),
             ),
           ],
         ),
         body: Form(
           key: _form,
-          child: ListView(
-            padding: const EdgeInsets.symmetric(vertical: 20),
+          child: _settingsList(
             children: [
               PageModule(child: Text(l.reminderStrongDescription)),
               SettingsGroup(
@@ -450,56 +503,16 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                           ),
                           const SizedBox(height: 12),
                         ],
-                        PageModule(
-                          child: TextFormField(
-                            initialValue: '${_value.prepareSeconds}',
-                            keyboardType: TextInputType.number,
-                            decoration: InputDecoration(
-                              labelText: WakeText.of(context).prepare,
-                            ),
-                            validator: (v) {
-                              final n = int.tryParse(v ?? '');
-                              return n == null || n < 5 || n > 60
-                                  ? '5–60'
-                                  : null;
-                            },
-                            onChanged: (v) {
-                              final n = int.tryParse(v);
-                              if (n != null) {
-                                setState(
-                                  () => _value = _value.copyWith(
-                                    prepareSeconds: n.clamp(5, 60),
-                                  ),
-                                );
-                              }
-                            },
-                          ),
+                        _secondsField(
+                          _prepare,
+                          WakeText.of(context).prepare,
+                          StrongReminderTiming.prepare,
                         ),
                         const SizedBox(height: 12),
-                        PageModule(
-                          child: TextFormField(
-                            initialValue: '${_value.answerSeconds}',
-                            keyboardType: TextInputType.number,
-                            decoration: InputDecoration(
-                              labelText: WakeText.of(context).answer,
-                            ),
-                            validator: (v) {
-                              final n = int.tryParse(v ?? '');
-                              return n == null || n < 10 || n > 120
-                                  ? '10–120'
-                                  : null;
-                            },
-                            onChanged: (v) {
-                              final n = int.tryParse(v);
-                              if (n != null) {
-                                setState(
-                                  () => _value = _value.copyWith(
-                                    answerSeconds: n.clamp(10, 120),
-                                  ),
-                                );
-                              }
-                            },
-                          ),
+                        _secondsField(
+                          _answer,
+                          WakeText.of(context).answer,
+                          StrongReminderTiming.answer,
                         ),
                         Padding(
                           padding: const EdgeInsets.all(12),
@@ -795,19 +808,11 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                 ),
                 PageModule(child: Text(l.strongRuleOverrideNotice)),
               ],
-              if (Platform.isWindows)
-                PageModule(
-                  child: TextFormField(
-                    controller: _duration,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: WakeText.of(context).roundDuration,
-                    ),
-                    validator: (v) {
-                      final n = int.tryParse(v ?? '');
-                      return n == null || n < 5 || n > 300 ? '5–300' : null;
-                    },
-                  ),
+              if (Platform.isAndroid || Platform.isWindows)
+                _secondsField(
+                  _duration,
+                  WakeText.of(context).roundDuration,
+                  StrongReminderTiming.duration,
                 ),
               if (Platform.isAndroid) ...[
                 PageModule(
@@ -832,19 +837,6 @@ class _StrongReminderPageState extends ConsumerState<StrongReminderPage> {
                         soundEnabled: !v ? true : _value.soundEnabled,
                       ),
                     ),
-                  ),
-                ),
-                PageModule(
-                  child: TextFormField(
-                    controller: _duration,
-                    decoration: InputDecoration(
-                      labelText: WakeText.of(context).roundDuration,
-                    ),
-                    keyboardType: TextInputType.number,
-                    validator: (s) {
-                      final n = int.tryParse(s ?? '');
-                      return n == null || n < 5 || n > 300 ? '5–300' : null;
-                    },
                   ),
                 ),
                 PageModule(

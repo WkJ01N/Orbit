@@ -5,6 +5,7 @@ import android.content.Intent
 import android.app.NotificationManager
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -48,7 +49,7 @@ class OrbitStrongSessionTest {
         assertEquals(ready.getLong("prepareDeadline"),OrbitStrongSession.open(context)!!.getLong("prepareDeadline"))
         val task=OrbitStrongSession.begin(context)!!;val deadline=task.getLong("answerDeadline")
         assertEquals(deadline,OrbitStrongSession.begin(context)!!.getLong("answerDeadline"))
-        val wrong=OrbitStrongSession.answer(context,-1000)!!
+        val wrong=OrbitStrongSession.answer(context,99999)!!
         assertTrue(wrong.getBoolean("wrong"));assertEquals(0,wrong.getInt("progress"));assertEquals(deadline,wrong.getLong("answerDeadline"))
         for(i in 0..1) {
             val q=task.getJSONArray("questions").getJSONObject(i)
@@ -73,10 +74,96 @@ class OrbitStrongSessionTest {
         assertEquals("unconfirmed",s.getString("phase"));assertFalse(OrbitStrongSession.isActive(s))
         assertEquals("unconfirmed",OrbitStrongSession.start(context,r)!!.getString("phase"))
     }
-    @Test fun thirdRoundEndsEvenIfPreparationOrTaskWouldLastLonger() {
-        OrbitStrongSession.start(context,record());OrbitStrongSession.open(context)
-        OrbitReminderStore.mutateStrong(context) { it!!.put("round",3).put("roundEnd",System.currentTimeMillis()-1) }
-        assertEquals("unconfirmed",OrbitStrongSession.state(context)!!.getString("phase"))
+    @Test fun readyAndTaskSuspendEvenTheThirdRoundButNeverExtendExpiry() {
+        val initial = OrbitStrongSession.start(context, record(task = "sequence"))!!
+        val expiry = initial.getLong("expiresAt")
+        OrbitStrongSession.open(context)
+        // Round three used to end even a valid challenge. Only the absolute
+        // expiry, leave or the active phase's own deadline can now interrupt it.
+        OrbitReminderStore.mutateStrong(context) {
+            it!!.put("round", 3).put("roundEnd", System.currentTimeMillis() - 1)
+        }
+        assertEquals("ready", OrbitStrongSession.state(context)!!.getString("phase"))
+        val task = OrbitStrongSession.begin(context)!!
+        assertEquals("task", task.getString("phase"))
+        assertEquals(0L, task.getLong("nextRoundAt"))
+        assertEquals(1, OrbitStrongSession.answer(context, 1)!!.getInt("taskProgress"))
+        OrbitReminderStore.mutateStrong(context) { it!!.put("answerDeadline", System.currentTimeMillis()) }
+        val end = OrbitStrongSession.answer(context, 2)!!
+        assertEquals("unconfirmed", end.getString("phase"))
+        assertEquals(1, end.getInt("taskProgress"))
+        assertEquals(expiry, end.getLong("expiresAt"))
+        assertEquals("unconfirmed", OrbitStrongSession.emergency(context)!!.getString("phase"))
+    }
+    @Test fun shortRoundsStayFrozenUntilLeaveOrAnswerDeadlineAndRetryClearsWrong() {
+        val r = record(task = "sequence")
+        val meta = JSONObject(r.metadata)
+        meta.getJSONObject("strong").put("durationSeconds", 5).put("answerSeconds", 120)
+        val expiry = OrbitStrongSession.start(context, r.copy(metadata = meta.toString()))!!.getLong("expiresAt")
+        OrbitStrongSession.open(context)
+        val task = OrbitStrongSession.begin(context)!!
+        assertEquals(expiry, task.getLong("answerDeadline"))
+        OrbitReminderStore.mutateStrong(context) { it!!.put("roundEnd", System.currentTimeMillis() - 20000) }
+        val frozen = OrbitStrongSession.state(context)!!
+        assertEquals(1, frozen.getInt("round"))
+        assertEquals(0L, frozen.getLong("nextRoundAt"))
+        assertEquals("timeout", OrbitStrongSession.leave(context)!!.getString("phase"))
+        assertEquals(2, OrbitStrongSession.state(context)!!.getInt("round"))
+        OrbitStrongSession.begin(context)
+        OrbitStrongSession.answer(context, 1)
+        assertTrue(OrbitStrongSession.answer(context, 3)!!.getBoolean("wrong"))
+        OrbitReminderStore.mutateStrong(context) { it!!.put("answerDeadline", System.currentTimeMillis()) }
+        val late = OrbitStrongSession.answer(context, 2)!!
+        assertEquals("timeout", late.getString("phase"))
+        assertEquals(1, late.getInt("taskProgress"))
+        val retry = OrbitStrongSession.begin(context)!!
+        assertFalse(retry.getBoolean("wrong"))
+        assertEquals(1, retry.getInt("taskProgress"))
+        assertEquals(expiry, retry.getLong("answerDeadline"))
+        OrbitReminderStore.mutateStrong(context) { it!!.put("expiresAt", System.currentTimeMillis()) }
+        assertEquals("unconfirmed", OrbitStrongSession.answer(context, 2)!!.getString("phase"))
+    }
+    @Test fun staleCommandsDoNotTargetReplacementSession() {
+        val ready = OrbitStrongSession.start(context, record(task = "sequence"))!!
+        val id = ready.getString("id")
+        assertEquals("ringing", OrbitStrongSession.begin(context, "obsolete")!!.getString("phase"))
+        val task = OrbitStrongSession.begin(context, id)!!
+        assertEquals("task", OrbitStrongSession.open(context)!!.getString("phase"))
+        assertEquals(task.toString(), OrbitStrongSession.answer(context, 1, "obsolete").toString())
+        assertEquals(task.toString(), OrbitStrongSession.emergency(context, "obsolete").toString())
+        assertEquals(1, OrbitStrongSession.answer(context, 1, id)!!.getInt("taskProgress"))
+    }
+    @Test fun missingRecordsCanMergeAndMalformedRecordsDoNotBlockOtherCancellations() {
+        val original = OrbitStrongSession.start(context, record())!!
+        OrbitReminderStore.mutateStrong(context) { it!!.apply { remove("records") } }
+        val second = record(32)
+        val merged = OrbitStrongSession.start(context, second)!!
+        assertEquals(original.getLong("expiresAt"), merged.getLong("expiresAt"))
+        assertEquals(1, merged.getJSONArray("records").length())
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(second.notificationId, OrbitReminderManager.buildNotification(context, second))
+        OrbitReminderStore.mutateStrong(context) {
+            it!!.put("records", JSONArray().put(JSONObject.NULL).put(JSONObject().put("metadata", "{")).put(second.toJson()))
+        }
+        assertEquals("emergency", OrbitStrongSession.emergency(context)!!.getString("phase"))
+        assertNull(shadowOf(manager).getNotification(second.notificationId))
+    }
+    @Test fun bothChallengeTapTargetsBypassOrdinaryRoutingEvenBeforeServiceStarts() {
+        val r = record()
+        val challenge = OrbitReminderManager.buildNotification(context, r)!!
+        val terminal = OrbitReminderManager.buildNotification(context, r, terminal = true)!!
+        val ordinary = OrbitReminderManager.buildNotification(context, r.copy(metadata = "{}"))!!
+        val deadline = OrbitReminderManager.buildNotification(context, r.copy(
+            metadata = JSONObject(r.metadata).put("acknowledgementMode", "openApp").toString()
+        ))!!
+        for (target in listOf(challenge.contentIntent, challenge.actions.single().actionIntent)) {
+            val intent = shadowOf(target).savedIntent
+            assertEquals(MainActivity::class.java.name, intent.component!!.className)
+            assertEquals("strong", JSONObject(intent.getStringExtra(OrbitReminderManager.payloadExtra)!!).getString("action"))
+        }
+        for (notice in listOf(ordinary, terminal, deadline)) {
+            assertEquals(r.payload, shadowOf(notice.contentIntent).savedIntent.getStringExtra(OrbitReminderManager.payloadExtra))
+        }
     }
     @Test fun sequenceRequiresTwoRoundsAndEmergencyStaysUnconfirmed() {
         OrbitStrongSession.start(context,record(task="sequence"));OrbitStrongSession.open(context);OrbitStrongSession.begin(context)

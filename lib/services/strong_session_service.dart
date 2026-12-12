@@ -26,9 +26,22 @@ class StrongSessionService {
     }
   }
 
-  static bool active(Map<String, dynamic>? state) =>
+  static bool active(Map<String, dynamic>? state, {int? now}) =>
       state != null &&
-      !['completed', 'unconfirmed', 'emergency'].contains(state['phase']) &&
-      (state['expiresAt'] as num).toInt() >
-          DateTime.now().millisecondsSinceEpoch;
+      const {'ringing', 'ready', 'task', 'timeout'}.contains(state['phase']) &&
+      state['expiresAt'] is num &&
+      state['expiresAt'] > (now ?? DateTime.now().millisecondsSinceEpoch);
+
+  /// Only preparation and answering have a countdown. A retry never borrows
+  /// the previous attempt's deadline, even with an older persisted session.
+  static int? deadline(Map<String, dynamic> state) {
+    final value = switch (state['phase']) {
+      'ready' => state['prepareDeadline'],
+      'task' => state['answerDeadline'],
+      _ => null,
+    };
+    final expiry = state['expiresAt'];
+    if (value is! num || expiry is! num || expiry <= 0) return null;
+    return value.toInt().clamp(0, expiry.toInt());
+  }
 }

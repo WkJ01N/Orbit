@@ -55,6 +55,10 @@ class _EmergencyHoldButtonState extends State<EmergencyHoldButton>
   }
 
   Future<void> _complete() async {
+    if (!widget.enabled || ModalRoute.isCurrentOf(context) == false) {
+      _cancel(animate: false);
+      return;
+    }
     _fired = true;
     unawaited(HapticFeedback.mediumImpact());
     try {
@@ -92,7 +96,7 @@ class _EmergencyHoldButtonState extends State<EmergencyHoldButton>
   Widget build(BuildContext context) {
     final t = WakeText.of(context);
     final colors = Theme.of(context).colorScheme;
-    return Semantics(
+    final button = Semantics(
       label: t.emergency,
       button: true,
       enabled: widget.enabled,
@@ -160,6 +164,10 @@ class _EmergencyHoldButtonState extends State<EmergencyHoldButton>
           ),
         ),
       ),
+    );
+    return Listener(
+      onPointerCancel: (_) => _cancel(animate: false),
+      child: button,
     );
   }
 }

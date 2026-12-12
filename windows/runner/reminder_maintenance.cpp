@@ -116,9 +116,21 @@ std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> CreateReminderM
 
     if(call.method_name().rfind("deadlineStrong",0)==0 || call.method_name().rfind("strong",0)==0 || call.method_name()=="scheduleStrong" || call.method_name()=="scheduleStrongBatch" || call.method_name()=="cancelStrongScheduled" || call.method_name()=="stopStrongTests") {
         std::string argument;
+        std::optional<std::string> session_id;
         if(call.arguments()) {
-          if(auto text=std::get_if<std::string>(call.arguments())) argument=*text;
+          if(auto text=std::get_if<std::string>(call.arguments())) {
+            if(call.method_name()!="strongAnswer")argument=*text;
+          }
           else if(auto map=std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto session=map->find(flutter::EncodableValue("sessionId"));
+            if(session!=map->end()) {
+              auto id=std::get_if<std::string>(&session->second);
+              if(!id || id->empty()) {
+                result->Error("strong_native","Invalid strong reminder session");
+                return;
+              }
+              session_id=*id;
+            }
             auto ids=map->find(flutter::EncodableValue("ids"));
             if(ids!=map->end())if(auto list=std::get_if<flutter::EncodableList>(&ids->second)){
               winrt::Windows::Data::Json::JsonArray values;
@@ -132,10 +144,10 @@ std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> CreateReminderM
           }
         }
       const auto command=call.method_name();
-      std::thread([command,argument,window,result=std::move(result)]() mutable {
+      std::thread([command,argument,session_id,window,result=std::move(result)]() mutable {
         CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         std::string state,error;
-        try { state=StrongCommand(command,argument); }
+        try { state=StrongCommand(command,argument,session_id); }
         catch(const std::exception& e){error=e.what();}
         catch(...){error="Strong reminder operation failed";}
         CoUninitialize();

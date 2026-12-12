@@ -11,7 +11,7 @@ import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/notification_providers.dart';
 import 'package:orbit/services/reminder_scheduler.dart';
-import 'package:orbit/services/strong_session_service.dart';
+import 'package:orbit/features/reminder/strong_confirmation.dart';
 import 'package:orbit/services/tray_service.dart';
 
 class OrbitNotificationListener extends ConsumerStatefulWidget {
@@ -160,10 +160,8 @@ class _OrbitNotificationListenerState
     if (payload.startsWith('{')) {
       final data = jsonDecode(payload) as Map<String, dynamic>;
       if (data['action'] == 'strong') {
-        if (Platform.isWindows) {
-          await showMainWindow();
-          await StrongSessionService.call('strongOpen');
-        }
+        if (ref.read(strongConfirmationWindowsProvider)) await showMainWindow();
+        if (mounted) await openStrongConfirmation(ref);
         return;
       }
       if (data['action'] == 'ack') {

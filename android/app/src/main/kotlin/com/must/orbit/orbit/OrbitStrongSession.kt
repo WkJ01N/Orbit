@@ -1,118 +1,167 @@
 package com.must.orbit.orbit
 
-import android.content.Context
 import android.app.NotificationManager
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.SecureRandom
 
 /** The native process owns absolute deadlines and validates answers. */
 object OrbitStrongSession {
-    private val random = SecureRandom()
-    private val terminal = setOf("completed", "unconfirmed", "emergency")
-    fun isActive(s: JSONObject?): Boolean = s != null && s.optString("phase") !in terminal && System.currentTimeMillis() < s.optLong("expiresAt")
-    private fun numbers(): JSONArray { val list=(1..6).toMutableList(); java.util.Collections.shuffle(list,random); return JSONArray(list) }
+    private val terminal = setOf("completed", "unconfirmed", "emergency", "cancelled")
+
+    fun isActive(s: JSONObject?): Boolean = s != null && s.optString("phase") !in terminal &&
+        System.currentTimeMillis() < s.optLong("expiresAt")
+
     fun start(context: Context, record: OrbitReminderRecord): JSONObject? = OrbitReminderStore.mutateStrong(context) { old ->
+        val now = System.currentTimeMillis()
         val key = "${record.alarmId}:${record.fireAtMillis}"
-        val records = old?.optJSONArray("records")
-        if (records != null && (0 until records.length()).any { val r=records.getJSONObject(it); "${r.getInt("alarmId")}:${r.getLong("fireAtMillis")}"==key }) return@mutateStrong old
-        if (isActive(old)) { records!!.put(record.toJson()); return@mutateStrong old }
-        val now=System.currentTimeMillis()
-        val settings=JSONObject(record.metadata).optJSONObject("strong") ?: JSONObject()
-        val length=settings.optInt("durationSeconds",30).coerceIn(5,300)*1000L
+        if (old != null) {
+            advance(old, now)
+            val records = old.optJSONArray("records") ?: JSONArray()
+            for (i in 0 until records.length()) {
+                val r = records.optJSONObject(i) ?: continue
+                if (r.optInt("alarmId") == record.alarmId && r.optLong("fireAtMillis") == record.fireAtMillis)
+                    return@mutateStrong old
+            }
+            if (old.optString("phase") !in terminal) {
+                return@mutateStrong old.put("records", records.put(record.toJson()))
+            }
+            if (old.optString("id") == key) return@mutateStrong old
+        }
+        val settings = JSONObject(record.metadata).optJSONObject("strong") ?: JSONObject()
+        val length = settings.optInt("durationSeconds", 30).coerceIn(5, 300) * 1000L
         JSONObject().apply {
-            put("id",key); put("startedAt",now); put("expiresAt",now+length*3+30000)
-            put("duration",length); put("round",1); put("roundEnd",now+length); put("nextRoundAt",0)
-            put("settings",settings); put("records",JSONArray().put(record.toJson()))
-            put("phase","ringing"); put("opened",false); put("progress",0); OrbitStrongTasks.initialize(this,OrbitStrongTasks.create(settings))
+            put("id", key); put("startedAt", now); put("expiresAt", now + length * 3 + 30000)
+            put("duration", length); put("round", 1); put("roundEnd", now + length); put("nextRoundAt", 0)
+            put("settings", settings); put("records", JSONArray().put(record.toJson()))
+            put("phase", "ringing"); put("opened", false); put("progress", 0)
+            OrbitStrongTasks.initialize(this, OrbitStrongTasks.create(settings))
         }
     }
-    private fun advance(s: JSONObject, now: Long): JSONObject {
-        if (s.optString("phase") in terminal) return s
-        if (now>=s.getLong("expiresAt")) { s.put("phase","unconfirmed"); return s }
-        if (now>=s.getLong("roundEnd") && s.optLong("nextRoundAt")==0L) {
-            if (s.getInt("round")>=3) { s.put("phase","unconfirmed"); return s }
-            s.put("nextRoundAt",s.getLong("roundEnd")+15000)
+
+    private fun advance(s: JSONObject, now: Long, leaving: Boolean = false) {
+        val phase = s.optString("phase")
+        if (phase in terminal) return
+        val expiry = s.optLong("expiresAt")
+        if (now >= expiry) {
+            s.put("phase", "unconfirmed")
+            return
         }
-        val deadline=if(s.optString("phase")=="task") s.optLong("answerDeadline") else if(s.optString("phase")=="ready") s.optLong("prepareDeadline") else 0L
-        val timedOut=deadline>0 && now>=deadline
-        if(timedOut) s.put("phase","timeout")
-        if(s.optLong("nextRoundAt")>0 && (now>=s.getLong("nextRoundAt") || timedOut)) {
-            s.put("round",s.getInt("round")+1); s.put("roundEnd",minOf(now+s.getLong("duration"),s.getLong("expiresAt"))); s.put("nextRoundAt",0)
+
+        // Preparing and answering suspend sound rounds, never the absolute expiry.
+        // A timeout or explicit leave consumes a pending gap immediately.
+        val deadline = when (phase) {
+            "ready" -> s.optLong("prepareDeadline")
+            "task" -> s.optLong("answerDeadline")
+            else -> null
         }
-        return s
+        if (deadline != null) {
+            if (!leaving && now < deadline) return
+            s.put("phase", "timeout")
+        }
+        val roundEnd = s.getLong("roundEnd")
+        if (now < roundEnd && s.optLong("nextRoundAt") == 0L) return
+        val round = s.getInt("round")
+        if (round >= 3) {
+            s.put("phase", "unconfirmed")
+            return
+        }
+        val next = s.optLong("nextRoundAt").takeIf { it > 0 } ?: (roundEnd + 15000)
+        if (deadline == null && now < next) {
+            s.put("nextRoundAt", next)
+            return
+        }
+        s.put("round", round + 1)
+        s.put("roundEnd", minOf(now + s.getLong("duration"), expiry))
+        s.put("nextRoundAt", 0)
     }
-    fun state(context: Context): JSONObject? = OrbitReminderStore.mutateStrong(context) { s -> s?.let { advance(it,System.currentTimeMillis()) } }
-    fun open(context: Context): JSONObject? = OrbitReminderStore.mutateStrong(context) { value ->
-        val s=value?.let { advance(it,System.currentTimeMillis()) } ?: return@mutateStrong null
-        if(isActive(s) && !s.optBoolean("opened")) {
-            s.put("opened",true); s.put("phase","ready")
-            s.put("prepareDeadline",minOf(System.currentTimeMillis()+s.getJSONObject("settings").optInt("prepareSeconds",15).coerceIn(5,60)*1000L,s.getLong("expiresAt")))
-        }
-        s
-    }
-    fun leave(context: Context): JSONObject? = OrbitReminderStore.mutateStrong(context) { value ->
-        val s=value?.let { advance(it,System.currentTimeMillis()) } ?: return@mutateStrong null
-        if(isActive(s) && s.optString("phase") in setOf("ready","task")) {
-            s.put("phase","timeout")
-            if(s.optLong("nextRoundAt")>0) {
-                s.put("round",s.getInt("round")+1); s.put("roundEnd",minOf(System.currentTimeMillis()+s.getLong("duration"),s.getLong("expiresAt"))); s.put("nextRoundAt",0)
-            }
-        }
-        s
-    }
-    fun stopTests(context: Context) {
-        val result=OrbitReminderStore.mutateStrong(context) { s ->
-            if(s==null) return@mutateStrong null
-            val records=s.optJSONArray("records") ?: return@mutateStrong s
-            val retained=JSONArray()
-            for(i in 0 until records.length()) { val r=records.getJSONObject(i); if(r.optString("payload")!="test_strong_reminder") retained.put(r) }
-            s.put("records",retained)
-            if(retained.length()==0) s.put("phase","emergency")
-            s
-        }
-        if(result?.optString("phase")=="emergency" && !OrbitDeadlineStrongSession.anyActive(context)) OrbitStrongReminderService.stop(context)
-    }
-    fun begin(context: Context): JSONObject? = OrbitReminderStore.mutateStrong(context) { value ->
-        val s=value?.let { advance(it,System.currentTimeMillis()) } ?: return@mutateStrong null
-        if(isActive(s) && s.optString("phase")!="task") {
-            s.put("phase","task"); s.put("answerDeadline",minOf(System.currentTimeMillis()+s.getJSONObject("settings").optInt("answerSeconds",30).coerceIn(10,120)*1000L,s.getLong("expiresAt")))
-        }
-        s
-    }
-    fun answer(context: Context, input: Int): JSONObject? {
-        val result=OrbitReminderStore.mutateStrong(context) { value ->
-            val s=value?.let { advance(it,System.currentTimeMillis()) } ?: return@mutateStrong null
-            if(!isActive(s) || s.optString("phase")!="task") return@mutateStrong s
-            if(s.optJSONArray("tasks")!=null) { OrbitStrongTasks.answer(s,input); return@mutateStrong s }
-            val progress=s.getInt("progress")
-            val sequence=s.getJSONObject("settings").optString("dismissTask")=="sequence"
-            val expected=if(sequence) progress%6+1 else s.getJSONArray("questions").getJSONObject(progress).let { if(it.getBoolean("subtract")) it.getInt("a")-it.getInt("b") else it.getInt("a")+it.getInt("b") }
-            s.put("wrong",input!=expected)
-            if(input==expected) {
-                s.put("progress",progress+1)
-                if(sequence && (progress+1)%6==0) s.put("numbers",numbers())
-                if(progress+1>=if(sequence) s.getJSONObject("settings").optInt("sequenceRounds",2).coerceIn(1,10)*6 else s.getJSONArray("questions").length()) s.put("phase","completed")
+
+    // Read the clock and check identity inside the same transaction as the
+    // action. A delayed answer or hold must not complete a newer challenge.
+    private fun mutate(
+        context: Context,
+        sessionId: String? = null,
+        leaving: Boolean = false,
+        change: (JSONObject, Long) -> Unit = { _, _ -> },
+    ): JSONObject? {
+        var finished = false
+        val result = OrbitReminderStore.mutateStrong(context) { s ->
+            if (s == null) return@mutateStrong null
+            val now = System.currentTimeMillis()
+            advance(s, now, leaving)
+            if (s.optString("phase") !in terminal && (sessionId == null || sessionId == s.optString("id"))) {
+                change(s, now)
+                finished = s.optString("phase") == "completed" || s.optString("phase") == "emergency"
             }
             s
         }
-        if(result?.optString("phase")=="completed") finish(context,result)
+        if (finished && result != null) finish(context, result)
         return result
     }
-    fun emergency(context: Context): JSONObject? {
-        val s=OrbitReminderStore.mutateStrong(context) { it?.put("phase","emergency") }
-        if(s!=null) finish(context,s)
-        return s
+
+    fun state(context: Context) = mutate(context)
+
+    fun open(context: Context) = mutate(context) { s, now ->
+        if (s.optString("phase") == "ringing" && !s.optBoolean("opened")) {
+            val seconds = (s.optJSONObject("settings")?.optInt("prepareSeconds", 15) ?: 15).coerceIn(5, 60)
+            s.put("opened", true).put("phase", "ready")
+            s.put("prepareDeadline", minOf(now + seconds * 1000L, s.getLong("expiresAt")))
+        }
     }
+
+    fun leave(context: Context) = mutate(context, leaving = true)
+
+    fun stopTests(context: Context) {
+        mutate(context) { s, _ ->
+            val records = s.optJSONArray("records") ?: return@mutate
+            val retained = JSONArray()
+            for (i in 0 until records.length()) {
+                val record = records.optJSONObject(i) ?: continue
+                if (record.optString("payload") != "test_strong_reminder") retained.put(record)
+            }
+            s.put("records", retained)
+            if (retained.length() == 0 && records.length() > 0) s.put("phase", "emergency")
+        }
+    }
+
+    fun begin(context: Context, sessionId: String? = null) = mutate(context, sessionId) { s, now ->
+        if (s.optString("phase") != "task") {
+            val seconds = (s.optJSONObject("settings")?.optInt("answerSeconds", 30) ?: 30).coerceIn(10, 120)
+            s.put("opened", true).put("phase", "task").put("wrong", false)
+            s.put("answerDeadline", minOf(now + seconds * 1000L, s.getLong("expiresAt")))
+        }
+    }
+
+    fun answer(context: Context, input: Int, sessionId: String? = null) = mutate(context, sessionId) { s, _ ->
+        if (s.optString("phase") == "task") OrbitStrongTasks.answer(s, input)
+    }
+
+    fun emergency(context: Context, sessionId: String? = null) = mutate(context, sessionId) { s, _ ->
+        s.put("phase", "emergency")
+    }
+
     private fun finish(context: Context, s: JSONObject) {
-        val records=s.getJSONArray("records")
-        for(i in 0 until records.length()) {
-            val record=OrbitReminderRecord.fromJson(records.getJSONObject(i)); val meta=JSONObject(record.metadata)
-            val rule=meta.optString("ruleId")
-            if(rule.isNotEmpty() && rule!="null") OrbitReminderLedger.acknowledge(context,rule,meta.optString("sessionId"))
-            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(record.notificationId)
+        val records = s.optJSONArray("records") ?: JSONArray()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val acknowledged = mutableSetOf<Pair<String, String>>()
+        for (i in 0 until records.length()) {
+            val record = records.optJSONObject(i) ?: continue
+            try {
+                (record.opt("notificationId") as? Int)?.let { manager.cancel(it) }
+                val meta = record.optJSONObject("metadata") ?: JSONObject(record.optString("metadata", "{}"))
+                val rule = meta.opt("ruleId") as? String ?: continue
+                val session = meta.opt("sessionId") as? String ?: continue
+                if (rule.isNotBlank() && session.isNotBlank() && acknowledged.add(rule to session)) {
+                    OrbitReminderLedger.acknowledge(context, rule, session)
+                }
+            } catch (error: Exception) {
+                // A corrupt legacy entry must not suppress the remaining occurrences.
+                OrbitReminderDiagnostics.failure(context, "strong_finish", error = error)
+            }
         }
         if (!OrbitDeadlineStrongSession.anyActive(context)) OrbitStrongReminderService.stop(context)
     }
-    fun shouldPlay(s: JSONObject): Boolean = isActive(s) && s.optString("phase") !in setOf("ready","task") && System.currentTimeMillis()<s.getLong("roundEnd")
+
+    fun shouldPlay(s: JSONObject): Boolean = isActive(s) && s.optString("phase") !in setOf("ready", "task") &&
+        System.currentTimeMillis() < s.getLong("roundEnd")
 }
