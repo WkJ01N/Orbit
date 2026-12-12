@@ -315,6 +315,7 @@ class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
                   showWemustAttendanceBatch(
                     context,
                     ref,
+                    showGridOptions: true,
                     displayedWeekStart: ref.read(weekGridProvider)?.weekStart,
                   );
                 case _GridMenuAction.batchDelete:
@@ -377,7 +378,9 @@ class _GridFallbackEntrance extends StatelessWidget {
         : CustomScrollView(
             primary: false,
             slivers: [
-              const SliverToBoxAdapter(child: WemustActiveCheckInBanner()),
+              const SliverToBoxAdapter(
+                child: WemustActiveCheckInBanner(onGrid: true),
+              ),
               const SliverToBoxAdapter(child: WemustAttendanceBatchBar()),
               SliverFillRemaining(hasScrollBody: false, child: child),
             ],

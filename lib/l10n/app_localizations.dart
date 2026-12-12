@@ -1510,6 +1510,12 @@ abstract class AppLocalizations {
   /// **'Check attendance'**
   String get attendanceCheck;
 
+  /// No description provided for @attendanceShowOnGrid.
+  ///
+  /// In en, this message translates to:
+  /// **'Show check-ins on the timetable'**
+  String get attendanceShowOnGrid;
+
   /// No description provided for @attendanceCheckHistory.
   ///
   /// In en, this message translates to:

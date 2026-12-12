@@ -235,6 +235,7 @@
   "attendanceExpired": "WeMUST 登录已过期，点此打开 Orbit 刷新",
   "attendanceTitle": "课堂考勤",
   "attendanceCheck": "检查考勤",
+  "attendanceShowOnGrid": "在课表页显示签到",
   "attendanceCheckHistory": "检查历史考勤",
   "attendanceCheckWeek": "检查本周已结束课程",
   "attendanceCheckTerm": "检查当前学期已结束课程",

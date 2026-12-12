@@ -59,7 +59,7 @@ class GridSessionChip extends ConsumerWidget {
         ),
       ),
     );
-    final badge = session.isExam
+    final badge = session.isExam || !ref.watch(showGridAttendanceProvider)
         ? null
         : ref.watch(
             wemustAttendanceProvider.select(

@@ -175,6 +175,7 @@ class PortableSettings {
       'narrowLayout': scheduleDisplay.narrowLayout.name,
       'preferredMultiDayCount': scheduleDisplay.preferredMultiDayCount,
       'showEmptyDays': scheduleDisplay.showEmptyDays,
+      'showGridAttendance': scheduleDisplay.showGridAttendance,
       'showUpcomingCourseDate': scheduleDisplay.showUpcomingCourseDate,
       'upcomingDateDisplay': scheduleDisplay.upcomingDateDisplay.name,
       'upcomingPullRefreshAction':
@@ -295,6 +296,7 @@ class PortableSettings {
         ),
         preferredMultiDayCount: display['preferredMultiDayCount'] as int? ?? 3,
         showEmptyDays: display['showEmptyDays'] as bool? ?? true,
+        showGridAttendance: display['showGridAttendance'] as bool? ?? true,
         showUpcomingCourseDate:
             display['showUpcomingCourseDate'] as bool? ?? true,
         backToTopPosition: BackToTopPosition.values.firstWhere(

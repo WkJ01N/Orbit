@@ -235,6 +235,7 @@
   "attendanceExpired": "WeMUST 登入已過期，點此開啟 Orbit 更新",
   "attendanceTitle": "課堂考勤",
   "attendanceCheck": "檢查考勤",
+  "attendanceShowOnGrid": "在課表頁顯示簽到",
   "attendanceCheckHistory": "檢查歷史考勤",
   "attendanceCheckWeek": "檢查本週已結束課程",
   "attendanceCheckTerm": "檢查目前學期已結束課程",

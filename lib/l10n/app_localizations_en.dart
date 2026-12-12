@@ -821,6 +821,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get attendanceCheck => 'Check attendance';
 
   @override
+  String get attendanceShowOnGrid => 'Show check-ins on the timetable';
+
+  @override
   String get attendanceCheckHistory => 'Check attendance history';
 
   @override

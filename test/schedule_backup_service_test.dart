@@ -84,6 +84,7 @@ void main() {
         narrowLayout: NarrowScheduleLayout.adaptive,
         preferredMultiDayCount: 4,
         showEmptyDays: false,
+        showGridAttendance: false,
       ),
       courseColorOverrides: {'P0721': 0xFFABCDEF},
     );
@@ -117,6 +118,13 @@ void main() {
       'statistics': true,
     });
     expect(backup.settings?.scheduleDisplay.showEmptyDays, isFalse);
+    expect(backup.settings?.scheduleDisplay.showGridAttendance, isFalse);
+    final legacy = settings.toJson();
+    (legacy['scheduleDisplay'] as Map).remove('showGridAttendance');
+    expect(
+      PortableSettings.fromJson(legacy).scheduleDisplay.showGridAttendance,
+      isTrue,
+    );
     expect(
       backup.settings?.scheduleDisplay.narrowLayout,
       NarrowScheduleLayout.adaptive,

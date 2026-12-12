@@ -110,6 +110,10 @@ final scheduleDisplaySettingsProvider =
       ScheduleDisplaySettingsNotifier.new,
     );
 
+final showGridAttendanceProvider = Provider<bool>(
+  (ref) => ref.watch(scheduleDisplaySettingsProvider).showGridAttendance,
+);
+
 class ScheduleDisplaySettingsNotifier
     extends Notifier<ScheduleDisplaySettings> {
   int _loadGeneration = 0;
@@ -152,6 +156,9 @@ class ScheduleDisplaySettingsNotifier
     final next = state.copyWith(showEmptyDays: value);
     await _save(next);
   }
+
+  Future<void> setShowGridAttendance(bool value) =>
+      _save(state.copyWith(showGridAttendance: value));
 
   Future<void> setShowUpcomingCourseDate(bool value) async {
     final next = state.copyWith(showUpcomingCourseDate: value);

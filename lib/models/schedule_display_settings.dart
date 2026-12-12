@@ -17,6 +17,7 @@ class ScheduleDisplaySettings {
     this.narrowLayout = NarrowScheduleLayout.compactWeek,
     this.preferredMultiDayCount = 3,
     this.showEmptyDays = true,
+    this.showGridAttendance = true,
     this.showUpcomingCourseDate = true,
     this.upcomingDateDisplay = UpcomingDateDisplay.dateAndWeekday,
     this.upcomingPullRefreshAction = UpcomingPullRefreshAction.ask,
@@ -31,6 +32,7 @@ class ScheduleDisplaySettings {
   final NarrowScheduleLayout narrowLayout;
   final int preferredMultiDayCount;
   final bool showEmptyDays;
+  final bool showGridAttendance;
   final bool showUpcomingCourseDate;
   final UpcomingDateDisplay upcomingDateDisplay;
   final UpcomingPullRefreshAction upcomingPullRefreshAction;
@@ -54,6 +56,7 @@ class ScheduleDisplaySettings {
     NarrowScheduleLayout? narrowLayout,
     int? preferredMultiDayCount,
     bool? showEmptyDays,
+    bool? showGridAttendance,
     bool? showUpcomingCourseDate,
     UpcomingDateDisplay? upcomingDateDisplay,
     UpcomingPullRefreshAction? upcomingPullRefreshAction,
@@ -73,6 +76,7 @@ class ScheduleDisplaySettings {
       preferredMultiDayCount:
           preferredMultiDayCount ?? this.preferredMultiDayCount,
       showEmptyDays: showEmptyDays ?? this.showEmptyDays,
+      showGridAttendance: showGridAttendance ?? this.showGridAttendance,
       showUpcomingCourseDate:
           showUpcomingCourseDate ?? this.showUpcomingCourseDate,
       upcomingDateDisplay: upcomingDateDisplay ?? this.upcomingDateDisplay,

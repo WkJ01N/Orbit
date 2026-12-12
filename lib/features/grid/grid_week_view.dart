@@ -577,7 +577,7 @@ class WeekGridViewState extends ConsumerState<WeekGridView> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    WemustActiveCheckInBanner(),
+                    WemustActiveCheckInBanner(onGrid: true),
                     WemustAttendanceBatchBar(),
                   ],
                 ),

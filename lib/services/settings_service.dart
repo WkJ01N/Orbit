@@ -51,6 +51,7 @@ class SettingsService {
   static const _scheduleNarrowLayoutKey = 'schedule_narrow_layout';
   static const _scheduleVerticalScaleKey = 'schedule_vertical_scale_percent';
   static const _scheduleShowEmptyDaysKey = 'schedule_show_empty_days';
+  static const _showGridAttendanceKey = 'schedule_show_grid_attendance';
   static const _upcomingShowCourseDateKey = 'upcoming_show_course_date';
   static const _upcomingDateDisplayKey = 'upcoming_date_display';
   static const _upcomingPullRefreshKey = 'upcoming_pull_refresh_action';
@@ -605,6 +606,7 @@ class SettingsService {
       preferredMultiDayCount: (prefs.getInt(_scheduleMultiDayCountKey) ?? 3)
           .clamp(1, 6),
       showEmptyDays: prefs.getBool(_scheduleShowEmptyDaysKey) ?? true,
+      showGridAttendance: prefs.getBool(_showGridAttendanceKey) ?? true,
       showUpcomingCourseDate: prefs.getBool(_upcomingShowCourseDateKey) ?? true,
       backToTopPosition: BackToTopPosition.values.firstWhere(
         (value) =>
@@ -665,6 +667,12 @@ class SettingsService {
     if (!await prefs.setBool(
       _scheduleShowEmptyDaysKey,
       settings.showEmptyDays,
+    )) {
+      throw StateError("Could not save settings");
+    }
+    if (!await prefs.setBool(
+      _showGridAttendanceKey,
+      settings.showGridAttendance,
     )) {
       throw StateError("Could not save settings");
     }

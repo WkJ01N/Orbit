@@ -742,6 +742,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get attendanceCheck => '检查考勤';
 
   @override
+  String get attendanceShowOnGrid => '在课表页显示签到';
+
+  @override
   String get attendanceCheckHistory => '检查历史考勤';
 
   @override
@@ -3961,6 +3964,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get attendanceCheck => '检查考勤';
+
+  @override
+  String get attendanceShowOnGrid => '在课表页显示签到';
 
   @override
   String get attendanceCheckHistory => '检查历史考勤';
@@ -7183,6 +7189,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get attendanceCheck => '檢查考勤';
+
+  @override
+  String get attendanceShowOnGrid => '在課表頁顯示簽到';
 
   @override
   String get attendanceCheckHistory => '檢查歷史考勤';

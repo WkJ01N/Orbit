@@ -619,6 +619,7 @@ void main() {
       endAt: _time(10, 0).add(const Duration(days: 7)),
     );
     final menu = find.byKey(const Key('grid-more-actions'));
+    final gridToggle = find.byKey(const Key('grid-show-attendance'));
     final history = find.byKey(const Key('wemust-check-history'));
     final progress = find.byKey(const Key('attendance-check-progress'));
     const importPage = Scaffold(
@@ -632,6 +633,96 @@ void main() {
       startAt: DateTime(2026, 5, 4, 8, 30),
       endAt: DateTime(2026, 5, 4, 10),
     );
+
+    testWidgets(
+      'grid attendance switch hides and restores live status without checking or disabling monitoring',
+      (tester) async {
+        final f = _Fixture();
+        await f.show(tester, const GridPage());
+        final chip = find.byType(GridSessionChip);
+        final activeColor = attendanceActiveStroke(
+          Theme.of(tester.element(chip)).colorScheme,
+        );
+        Color border() {
+          final material = tester.widget<Material>(
+            find.descendant(of: chip, matching: find.byType(Material)).first,
+          );
+          return (material.shape! as RoundedRectangleBorder).side.color;
+        }
+
+        final reads = f.client.historyReads;
+        expect(_banner, findsOneWidget);
+        expect(_in(chip, '签到中'), findsOneWidget);
+        expect(border(), activeColor);
+        for (final show in [false, true]) {
+          await _tap(tester, menu);
+          await _tap(tester, find.text('检查考勤'));
+          expect(_in(gridToggle, '在课表页显示签到'), findsOneWidget);
+          expect(tester.widget<SwitchListTile>(gridToggle).value, !show);
+          await _tap(tester, gridToggle);
+          expect(tester.widget<SwitchListTile>(gridToggle).value, show);
+          await _tap(tester, find.text('关闭'));
+          expect(_banner, show ? findsOneWidget : findsNothing);
+          expect(_in(chip, '签到中'), show ? findsOneWidget : findsNothing);
+          expect(border() == activeColor, show);
+          expect(f.state.isMonitoring, isTrue);
+          expect(
+            f.state.bySession[_course.id]?.kind,
+            WemustAttendanceKind.active,
+          );
+          expect(f.state.batchProgress, isNull);
+          expect(f.client.historyReads, reads);
+          expect(
+            (await SettingsService().loadScheduleDisplaySettings())
+                .showGridAttendance,
+            show,
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'hidden grid attendance still allows checks and viewing results in details',
+      (tester) async {
+        await SettingsService().saveScheduleDisplaySettings(
+          const ScheduleDisplaySettings(showGridAttendance: false),
+        );
+        final f = _Fixture();
+        f.client
+          ..now = _day.add(const Duration(days: 10))
+          ..active = false
+          ..history([_signed, _unsigned]);
+        await f.show(
+          tester,
+          const GridPage(),
+          size: const Size(320, 700),
+          scale: 1.6,
+        );
+        await _tap(tester, menu);
+        await _tap(tester, find.text('检查考勤'));
+        expect(tester.widget<SwitchListTile>(gridToggle).value, isFalse);
+        await _tap(tester, find.text('检查本周已结束课程'));
+        expect(f.state.batchProgress!.partialCount, 1);
+        expect(find.byType(AttendancePill), findsNothing);
+        await _tap(tester, find.byType(GridSessionChip));
+        expect(_in(_detail, '未签满 1/2 次'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('grid visibility setting leaves Upcoming attendance visible', (
+      tester,
+    ) async {
+      await SettingsService().saveScheduleDisplaySettings(
+        const ScheduleDisplaySettings(showGridAttendance: false),
+      );
+      await _Fixture().show(tester, const UpcomingPage());
+      expect(_banner, findsOneWidget);
+      expect(
+        _in(find.byKey(const Key('upcoming-session-math')), '签到中'),
+        findsOneWidget,
+      );
+    });
 
     testWidgets(
       'automatic scope checks only this term until all terms is selected',
@@ -658,6 +749,7 @@ void main() {
           size: const Size(550, 1050),
         );
         await _tap(tester, history);
+        expect(gridToggle, findsNothing);
         expect(_in(find.byType(SimpleDialog), '2609'), findsOneWidget);
         await _tap(tester, find.text('检查当前学期已结束课程'));
         expect(f.state.batchProgress!.total, 1);

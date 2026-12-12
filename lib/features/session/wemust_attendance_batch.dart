@@ -34,6 +34,7 @@ Future<void> showWemustAttendanceBatch(
   BuildContext context,
   WidgetRef ref, {
   DateTime? displayedWeekStart,
+  bool showGridOptions = false,
 }) async {
   final l = AppLocalizations.of(context)!;
   final termName = ref.read(wemustAttendanceProvider.notifier).batchTermName();
@@ -42,6 +43,10 @@ Future<void> showWemustAttendanceBatch(
     builder: (context) => SimpleDialog(
       title: Text(l.attendanceCheck),
       children: [
+        if (showGridOptions) ...[
+          const _GridAttendanceSwitch(),
+          const Divider(indent: 24, endIndent: 24),
+        ],
         for (final option in WemustAttendanceBatchScope.values)
           ListTile(
             key: Key('attendance-check-${option.name}'),
@@ -72,7 +77,11 @@ Future<void> showWemustAttendanceBatch(
             padding: const EdgeInsets.only(right: 16),
             child: TextButton(
               onPressed: () => Navigator.pop(context),
-              child: Text(l.actionCancel),
+              child: Text(
+                showGridOptions
+                    ? MaterialLocalizations.of(context).closeButtonLabel
+                    : l.actionCancel,
+              ),
             ),
           ),
         ),
@@ -92,6 +101,36 @@ Future<void> showWemustAttendanceBatch(
     messenger.showAppSnackBar(
       SnackBar(content: Text(l.attendanceRefreshFailed)),
       isError: true,
+    );
+  }
+}
+
+class _GridAttendanceSwitch extends ConsumerWidget {
+  const _GridAttendanceSwitch();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = AppLocalizations.of(context)!;
+    return SwitchListTile(
+      key: const Key('grid-show-attendance'),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+      title: Text(l.attendanceShowOnGrid),
+      value: ref.watch(showGridAttendanceProvider),
+      onChanged: (value) async {
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          await ref
+              .read(scheduleDisplaySettingsProvider.notifier)
+              .setShowGridAttendance(value);
+        } catch (_) {
+          if (messenger.mounted) {
+            messenger.showAppSnackBar(
+              SnackBar(content: Text(l.wemustSettingsFailed)),
+              isError: true,
+            );
+          }
+        }
+      },
     );
   }
 }

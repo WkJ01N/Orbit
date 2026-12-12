@@ -6,17 +6,26 @@ import 'package:orbit/features/session/wemust_attendance_widgets.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/navigation_assist_text.dart';
 import 'package:orbit/models/wemust_attendance.dart';
+import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_attendance_providers.dart';
 import 'package:orbit/services/wemust_launcher.dart';
 
 class WemustActiveCheckInBanner extends ConsumerWidget {
-  const WemustActiveCheckInBanner({super.key, this.maxHeight});
+  const WemustActiveCheckInBanner({
+    super.key,
+    this.maxHeight,
+    this.onGrid = false,
+  });
 
   final double? maxHeight;
+  final bool onGrid;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(wemustAttendanceOverviewProvider);
+    if (onGrid && !ref.watch(showGridAttendanceProvider)) {
+      return const SizedBox.shrink();
+    }
     final check = ref.watch(
       wemustAttendanceProvider.select(
         (s) => s.isMonitoring && s.activeSign != null ? s.global : null,

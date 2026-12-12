@@ -259,6 +259,7 @@
   "attendanceExpired": "WeMUST sign-in expired. Open Orbit to refresh.",
   "attendanceTitle": "Class attendance",
   "attendanceCheck": "Check attendance",
+  "attendanceShowOnGrid": "Show check-ins on the timetable",
   "attendanceCheckHistory": "Check attendance history",
   "attendanceCheckWeek": "Check finished classes this week",
   "attendanceCheckTerm": "Check finished classes this term",
