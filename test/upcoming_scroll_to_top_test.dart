@@ -18,6 +18,7 @@ Future<void> _pumpList(
   WidgetTester tester, {
   BackToTopPosition position = BackToTopPosition.smart,
   bool active = true,
+  int scrollRequest = 0,
   Stream<HandMotionSample>? motionSamples,
   int count = 20,
   double itemExtent = 100,
@@ -52,6 +53,7 @@ Future<void> _pumpList(
           body: UpcomingScrollToTop(
             position: position,
             active: active,
+            scrollRequest: scrollRequest,
             motionSamples: motionSamples,
             sliver:
                 sliver ??
@@ -101,6 +103,18 @@ double _progress(WidgetTester tester, Key key) =>
     _painter(tester, key).progress.value;
 
 void main() {
+  testWidgets('opening new Moodle deadlines scrolls to the banner once', (
+    tester,
+  ) async {
+    await _pumpList(tester);
+    await _jump(tester, 800);
+    await _pumpList(tester, scrollRequest: 1);
+    expect(_position(tester).pixels, 0);
+    await _jump(tester, 400);
+    await _pumpList(tester, scrollRequest: 1);
+    expect(_position(tester).pixels, 400);
+  });
+
   testWidgets(
     'scroll progress repaints both rings without rebuilding the buttons',
     (tester) async {

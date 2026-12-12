@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/deadline_text.dart';
 import 'package:orbit/models/deadline_strong_text.dart';
@@ -330,8 +331,8 @@ class _DeadlineReminderManagementState
                     children: [
                       Text(d.title, style: theme.textTheme.titleSmall),
                       if (d.subject.trim().isNotEmpty)
-                        Text(
-                          d.subject,
+                        DeadlineSubject(
+                          deadline: d,
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),

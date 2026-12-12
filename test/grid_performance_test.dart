@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/features/grid/grid_event_motion.dart';
 import 'package:orbit/features/grid/grid_page.dart';
 import 'package:orbit/features/grid/grid_selection.dart';
@@ -14,6 +15,7 @@ import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/launch_settings.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/providers/app_providers.dart';
+import 'package:orbit/services/course_color_utils.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'archive_and_first_class_test.dart' show sampleClass;
@@ -192,6 +194,40 @@ void main() {
       );
     },
   );
+
+  testWidgets('tapping the day badge shows and tracks the linked course icon', (
+    tester,
+  ) async {
+    final course = sampleClass(
+      'a',
+      _monday.add(const Duration(hours: 9)),
+      code: 'A',
+    );
+    final item = Deadline(
+      id: 'assignment',
+      title: 'Worksheet',
+      subject: course.courseName,
+      courseKey: deadlineCourseKey(course),
+      dueAt: _monday.add(const Duration(hours: 15)),
+      leadMinutes: const [],
+    );
+    final container = await _pump(tester, deadlines: () => [item]);
+    final appearance = container.read(courseIconOverridesProvider.notifier);
+    await appearance.setIcon(courseColorKey(course), 'code');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('deadline-day-2026-10-19')));
+    await tester.pumpAndSettle();
+    Finder subjectIcon(IconData icon) => find.descendant(
+      of: find.byKey(const Key('deadline-assignment')),
+      matching: find.byIcon(icon),
+    );
+    expect(subjectIcon(Icons.code), findsOneWidget);
+    expect(subjectIcon(Icons.school_outlined), findsNothing);
+    await appearance.clearIcon(courseColorKey(course));
+    await tester.pumpAndSettle();
+    expect(subjectIcon(Icons.code), findsNothing);
+    expect(subjectIcon(Icons.school_outlined), findsOneWidget);
+  });
 
   testWidgets(
     'deadline badges update locally and open the latest same-count list',

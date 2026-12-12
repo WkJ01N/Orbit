@@ -1744,6 +1744,30 @@ abstract class AppLocalizations {
   /// **'Sync Moodle deadlines'**
   String get moodleSyncTitle;
 
+  /// No description provided for @moodleNewBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get moodleNewBadge;
+
+  /// No description provided for @moodleNewCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 new Moodle deadline} other{{count} new Moodle deadlines}}'**
+  String moodleNewCount(int count);
+
+  /// No description provided for @moodleNewDismiss.
+  ///
+  /// In en, this message translates to:
+  /// **'Got it'**
+  String get moodleNewDismiss;
+
+  /// No description provided for @moodleNewView.
+  ///
+  /// In en, this message translates to:
+  /// **'View'**
+  String get moodleNewView;
+
   /// No description provided for @moodleSyncDescription.
   ///
   /// In en, this message translates to:

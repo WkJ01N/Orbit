@@ -11,11 +11,15 @@ class MoodleDeadlineSyncResult {
   const MoodleDeadlineSyncResult({
     required this.summary,
     required this.nextKnownActionableIds,
+    this.addedDeadlines = const [],
+    this.removedUnreadIds = const {},
     this.validatedToken,
   });
 
   final MoodleSyncSummary summary;
   final List<String> nextKnownActionableIds;
+  final List<Deadline> addedDeadlines;
+  final Set<String> removedUnreadIds;
   final String? validatedToken;
 }
 
@@ -66,7 +70,13 @@ class MoodleDeadlineSyncService {
     };
 
     final toSave = <Deadline>[];
-    var added = 0;
+    final added = <Deadline>[];
+    final removedUnreadIds = {
+      for (final id in settings.recentNewMoodleDeadlineIds)
+        if (existingById[id]
+            case null || Deadline(deleted: true) || Deadline(completed: true))
+          id,
+    };
     var updated = 0;
     var completed = 0;
     for (final event in events.values) {
@@ -88,7 +98,7 @@ class MoodleDeadlineSyncService {
       );
       if (old == null) {
         toSave.add(mapped);
-        added++;
+        added.add(mapped);
         continue;
       }
 
@@ -109,7 +119,10 @@ class MoodleDeadlineSyncService {
       if (!hasRemoteChanges && !shouldComplete) continue;
 
       if (hasRemoteChanges) updated++;
-      if (shouldComplete) completed++;
+      if (shouldComplete) {
+        completed++;
+        removedUnreadIds.add(old.id);
+      }
       toSave.add(
         Deadline(
           id: old.id,
@@ -135,17 +148,19 @@ class MoodleDeadlineSyncService {
     if (toSave.isNotEmpty) await _database.saveDeadlines(toSave);
     return MoodleDeadlineSyncResult(
       summary: MoodleSyncSummary(
-        added: added,
+        added: added.length,
         updated: updated,
         completed: completed,
         total:
             existingById.values.where((deadline) => !deadline.deleted).length +
-            added,
+            added.length,
         syncedAt: now,
       ),
       nextKnownActionableIds: List.unmodifiable(
         nextKnownActionable.toList()..sort(),
       ),
+      addedDeadlines: List.unmodifiable(added),
+      removedUnreadIds: Set.unmodifiable(removedUnreadIds),
       validatedToken: validatedToken,
     );
   }

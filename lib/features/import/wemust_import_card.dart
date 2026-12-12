@@ -92,6 +92,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
       if (!mounted) return;
       final result = ref.read(wemustSyncProvider).valueOrNull;
       if (result == null || !result.isSignedIn) return;
+      if (result.moodleBatch != null) return;
       final l = AppLocalizations.of(context)!;
       final message = _moodleFeedback(l, result, previous);
       if (message != null) {
@@ -201,7 +202,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     required WemustSyncState? previous,
   }) {
     final summary = result.settings.lastSummary;
-    if (summary == null) return;
+    if (summary == null || result.moodleBatch != null) return;
     final l = AppLocalizations.of(context)!;
     final changes = _changes(l, summary);
     final moodle = _moodleFeedback(l, result, previous);
@@ -296,6 +297,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     final hideStudentIdentity =
         _pendingHideStudentIdentity ?? settings.hideStudentIdentity;
     final busy = _syncing(current);
+    final moodleBusy = _moodleUpdating || current.isMoodleSyncing;
     final enabled = !busy && !_accountAction;
     final failure =
         _pausedCode(settings.autoUpdatePausedReason) ??
@@ -435,13 +437,18 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                 children: [
                   FilledButton.icon(
                     key: const Key('wemust-update'),
-                    icon: _updating || current.isSyncing
-                        ? const _BusyIndicator()
-                        : const Icon(Icons.sync_rounded),
+                    icon: _syncIcon(
+                      _updating || current.isSyncing,
+                      Icons.sync_rounded,
+                    ),
                     onPressed: enabled ? _update : null,
-                    label: Text(
+                    label: _SyncLabel(
                       l.wemustUpdateSchedule,
-                      textAlign: TextAlign.center,
+                      other: !settings.moodleSyncEnabled
+                          ? null
+                          : moodleBusy
+                          ? l.moodleSyncInProgress
+                          : l.moodleSyncTitle,
                     ),
                   ),
                   OutlinedButton(
@@ -471,7 +478,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
           context,
           settings,
           enabled: enabled,
-          busy: _moodleUpdating || current.isMoodleSyncing,
+          busy: moodleBusy,
           failure: moodleErrorInAccountNotice ? null : moodleFailure,
         ),
         const Divider(height: 1),
@@ -607,20 +614,22 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                       ),
                     ),
             ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Tooltip(
-                message: actionLabel,
-                excludeFromSemantics: true,
-                child: TextButton.icon(
-                  key: const Key('wemust-moodle-sync'),
-                  onPressed: enabled ? _syncMoodle : null,
-                  icon: busy
-                      ? const _BusyIndicator()
-                      : const Icon(Icons.cloud_sync_outlined),
-                  label: Text(actionLabel, textAlign: TextAlign.center),
+            _ActionRow(
+              children: [
+                Tooltip(
+                  message: actionLabel,
+                  excludeFromSemantics: true,
+                  child: FilledButton.icon(
+                    key: const Key('wemust-moodle-sync'),
+                    onPressed: enabled ? _syncMoodle : null,
+                    icon: _syncIcon(busy, Icons.cloud_sync_outlined),
+                    label: _SyncLabel(
+                      actionLabel,
+                      other: l.wemustUpdateSchedule,
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
             const SizedBox(height: 8),
           ],
@@ -813,6 +822,44 @@ class _AccountHeading extends StatelessWidget {
   }
 }
 
+Widget _syncIcon(bool busy, IconData icon) => SizedBox.square(
+  dimension: 18,
+  child: Center(child: busy ? const _BusyIndicator() : Icon(icon, size: 18)),
+);
+
+/// The two labels can wrap at different widths, especially with large text.
+/// Reserve the taller label's height using the button's actual text style.
+class _SyncLabel extends StatelessWidget {
+  const _SyncLabel(this.text, {required this.other});
+  final String text;
+  final String? other;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = Text(text, textAlign: TextAlign.center);
+    if (other == null) return label;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(
+            text: other,
+            style: DefaultTextStyle.of(context).style,
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.localeOf(context),
+        )..layout(maxWidth: constraints.maxWidth);
+        final height = painter.height;
+        painter.dispose();
+        return ConstrainedBox(
+          constraints: BoxConstraints(minHeight: height),
+          child: Center(widthFactor: 1, heightFactor: 1, child: label),
+        );
+      },
+    );
+  }
+}
+
 class _ActionRow extends StatelessWidget {
   const _ActionRow({required this.children});
 
@@ -830,7 +877,10 @@ class _ActionRow extends StatelessWidget {
       }
       return Row(
         spacing: 8,
-        children: [for (final child in children) Expanded(child: child)],
+        children: [
+          for (final child in children) Expanded(child: child),
+          if (children.length == 1) const Spacer(),
+        ],
       );
     },
   );

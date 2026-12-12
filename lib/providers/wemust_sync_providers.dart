@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
@@ -81,6 +84,9 @@ final wemustSyncProvider =
       WemustSyncNotifier.new,
     );
 
+/// An in-memory event for one successful sync. Only the unread IDs persist.
+typedef MoodleDeadlineBatch = ({List<Deadline> deadlines, bool automatic});
+
 class WemustSyncState {
   const WemustSyncState({
     required this.settings,
@@ -92,6 +98,7 @@ class WemustSyncState {
     this.isMoodleSyncing = false,
     this.moodleLastError,
     this.moodleLastErrorWasManual = false,
+    this.moodleBatch,
   });
 
   static const _unchanged = Object();
@@ -105,6 +112,7 @@ class WemustSyncState {
   final bool isMoodleSyncing;
   final WemustClientException? moodleLastError;
   final bool moodleLastErrorWasManual;
+  final MoodleDeadlineBatch? moodleBatch;
 
   WemustSyncState _copyWith({
     WemustSyncSettings? settings,
@@ -116,6 +124,7 @@ class WemustSyncState {
     bool? isMoodleSyncing,
     Object? moodleLastError = _unchanged,
     bool? moodleLastErrorWasManual,
+    MoodleDeadlineBatch? moodleBatch,
   }) => WemustSyncState(
     settings: settings ?? this.settings,
     isSignedIn: isSignedIn ?? this.isSignedIn,
@@ -131,6 +140,7 @@ class WemustSyncState {
         : moodleLastError as WemustClientException?,
     moodleLastErrorWasManual:
         moodleLastErrorWasManual ?? this.moodleLastErrorWasManual,
+    moodleBatch: moodleBatch,
   );
 }
 
@@ -166,6 +176,35 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
   @override
   Future<WemustSyncState> build() async {
     _disposed = false;
+    // Subscribe to committed DDL snapshots only while there is something to
+    // reconcile. This also handles edits, deletes and restores outside Moodle.
+    ProviderSubscription<AsyncValue<List<Deadline>>>? subscription;
+    listenSelf((_, value) {
+      final sync = value.valueOrNull;
+      if (sync == null ||
+          !sync.isSignedIn ||
+          sync.settings.recentNewMoodleDeadlineIds.isEmpty) {
+        subscription?.close();
+        subscription = null;
+      } else {
+        subscription ??= ref.listen(deadlinesProvider, (_, snapshot) {
+          if (snapshot.isLoading || snapshot.hasError || !snapshot.hasValue) {
+            return;
+          }
+          final pending =
+              state.valueOrNull?.settings.recentNewMoodleDeadlineIds;
+          if (pending == null || pending.isEmpty) return;
+          final visible = {
+            for (final d in snapshot.requireValue)
+              if (!d.deleted && !d.completed) d.id,
+          };
+          final stale = pending.toSet().difference(visible);
+          if (stale.isNotEmpty) {
+            unawaited(markMoodleDeadlinesRead(stale).catchError((Object _) {}));
+          }
+        }, fireImmediately: true);
+      }
+    });
     ref.onDispose(() {
       _disposed = true;
       _running?.cancel();
@@ -207,6 +246,26 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       _startSync(manual: manual, moodleOnly: true);
 
   Future<void> maybeAutoSync() => syncNow(manual: false);
+
+  /// Acknowledge just the displayed items, even if a new batch arrives while
+  /// this operation is queued behind an in-flight sync.
+  Future<void> markMoodleDeadlinesRead(Set<String> ids) async {
+    // A notification can open details during a cold start.
+    final sync = state.valueOrNull ?? await future;
+    if (_disposed || !sync.isSignedIn) return;
+    final owner = sync.settings.studentNo;
+    await updateSettings((settings) {
+      final pending = settings.recentNewMoodleDeadlineIds;
+      if (settings.studentNo != owner || !pending.any(ids.contains)) {
+        return settings;
+      }
+      return settings.copyWith(
+        recentNewMoodleDeadlineIds: pending
+            .where((id) => !ids.contains(id))
+            .toList(),
+      );
+    });
+  }
 
   /// Bind the dialog only to the request started (or joined) by this tap.
   /// A background sync without a dialog can never approve removals.
@@ -398,6 +457,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
                     moodleLastUpdatedAt: null,
                     moodleLastSummary: null,
                     moodleKnownActionableIds: const [],
+                    recentNewMoodleDeadlineIds: const [],
                   );
                   active = active._copyWith(
                     moodleLastError: null,
@@ -542,6 +602,10 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     bool scheduleChanged = false,
   }) async {
     final settingsService = ref.read(settingsServiceProvider);
+    final initialized =
+        current.settings.moodleLastCheckedAt != null ||
+        current.settings.moodleLastSummary != null;
+    MoodleDeadlineBatch? batch;
     var settings = current.settings.copyWith(moodleLastCheckedAt: checkedAt);
     final active = current._copyWith(
       settings: settings,
@@ -567,12 +631,32 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         deadlinesChanged = summary.hasChanges;
         if (deadlinesChanged) await _markRemindersPending();
         if (_disposed || request.isCancelled) return;
+        final pending = settings.recentNewMoodleDeadlineIds.toSet()
+          ..removeAll(result.removedUnreadIds);
+        if (initialized && result.addedDeadlines.isNotEmpty) {
+          final added =
+              result.addedDeadlines
+                  .where(
+                    (d) =>
+                        !d.completed && !d.deleted && !pending.contains(d.id),
+                  )
+                  .toList()
+                ..sort((a, b) => a.dueAt.compareTo(b.dueAt));
+          if (added.isNotEmpty) {
+            pending.addAll(added.map((d) => d.id));
+            batch = (
+              deadlines: List<Deadline>.unmodifiable(added),
+              automatic: !request.manual,
+            );
+          }
+        }
         settings = settings.copyWith(
           moodleLastSummary: summary,
           moodleLastUpdatedAt: deadlinesChanged
               ? summary.syncedAt
               : settings.moodleLastUpdatedAt,
           moodleKnownActionableIds: result.nextKnownActionableIds,
+          recentNewMoodleDeadlineIds: pending.toList(),
         );
         await settingsService.saveWemustSyncSettings(settings);
       }
@@ -612,6 +696,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       ),
       scheduleChanged: scheduleChanged,
       deadlinesChanged: deadlinesChanged,
+      moodleBatch: failure == null ? batch : null,
     );
     // An error from the second service must not turn a successful timetable
     // import into a failure. Moodle-only callers can handle the error directly.
@@ -644,6 +729,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     WemustSyncState result, {
     required bool scheduleChanged,
     bool deadlinesChanged = false,
+    MoodleDeadlineBatch? moodleBatch,
   }) async {
     if (_disposed) return;
     var failures = result.reminderFailures;
@@ -675,6 +761,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
           isSyncing: false,
           isMoodleSyncing: false,
           reminderFailures: failures,
+          moodleBatch: moodleBatch,
         ),
       );
     }
@@ -686,6 +773,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     final current = await future;
     if (_disposed) return;
     final next = update(current.settings);
+    if (identical(next, current.settings)) return;
     await ref.read(settingsServiceProvider).saveWemustSyncSettings(next);
     if (!_disposed) {
       state = AsyncData(current._copyWith(settings: next));

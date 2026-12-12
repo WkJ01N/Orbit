@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/routing/notification_listener.dart';
+import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/data/repositories/schedule_repository.dart';
 import 'package:orbit/features/reminder/strong_badge.dart';
@@ -16,6 +17,7 @@ import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/notification_providers.dart';
 import 'package:orbit/services/reminder_scheduler.dart';
+import 'package:orbit/services/reminder_id_ranges.dart';
 import 'package:orbit/services/wemust_launcher.dart';
 import 'package:orbit/services/xlsx_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -134,6 +136,25 @@ void main() {
   }
 
   for (final cold in [true, false]) {
+    testWidgets('Moodle notification opens Upcoming once (cold=$cold)', (
+      tester,
+    ) async {
+      final container = await showNotifications(
+        tester,
+        initial: cold ? newMoodleDeadlinesPayload : null,
+        onOpen: (_) => throw StateError('Moodle notifications stay in Orbit'),
+      );
+      if (!cold) {
+        container.read(notificationTapHandlerProvider)(
+          newMoodleDeadlinesPayload,
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(container.read(appNavIndexProvider), AppTab.upcoming.index);
+      expect(container.read(upcomingScrollRequestProvider), 1);
+      expect(container.read(pendingNotificationPayloadProvider), isNull);
+    });
+
     testWidgets(
       'check-in tap opens once with its return sheet ready (cold=$cold)',
       (tester) async {

@@ -117,6 +117,7 @@ class WemustSyncSettings {
     this.moodleLastUpdatedAt,
     this.moodleLastSummary,
     this.moodleKnownActionableIds = const [],
+    this.recentNewMoodleDeadlineIds = const [],
   });
 
   static const storageKey = 'wemust_sync_settings_v1';
@@ -146,6 +147,7 @@ class WemustSyncSettings {
   final DateTime? moodleLastUpdatedAt;
   final MoodleSyncSummary? moodleLastSummary;
   final List<String> moodleKnownActionableIds;
+  final List<String> recentNewMoodleDeadlineIds;
 
   WemustSyncSettings copyWith({
     Object? selectedTerm = _unchanged,
@@ -169,6 +171,7 @@ class WemustSyncSettings {
     Object? moodleLastUpdatedAt = _unchanged,
     Object? moodleLastSummary = _unchanged,
     List<String>? moodleKnownActionableIds,
+    List<String>? recentNewMoodleDeadlineIds,
   }) => WemustSyncSettings(
     selectedTerm: _replaceNullable(selectedTerm, this.selectedTerm),
     availableTerms: availableTerms == null
@@ -212,6 +215,9 @@ class WemustSyncSettings {
     moodleKnownActionableIds: moodleKnownActionableIds == null
         ? this.moodleKnownActionableIds
         : List.unmodifiable(moodleKnownActionableIds),
+    recentNewMoodleDeadlineIds: recentNewMoodleDeadlineIds == null
+        ? this.recentNewMoodleDeadlineIds
+        : List.unmodifiable(recentNewMoodleDeadlineIds),
   );
 
   static T? _replaceNullable<T>(Object? value, T? current) =>
@@ -238,12 +244,17 @@ class WemustSyncSettings {
     'moodleLastUpdatedAt': moodleLastUpdatedAt?.toIso8601String(),
     'moodleLastSummary': moodleLastSummary?.toJson(),
     'moodleKnownActionableIds': moodleKnownActionableIds,
+    'recentNewMoodleDeadlineIds': recentNewMoodleDeadlineIds,
   };
 
   factory WemustSyncSettings.fromJson(Map<String, dynamic> json) {
     final terms = json['availableTerms'];
     final reason = _nonEmptyString(json['autoUpdatePausedReason']);
-    final moodleIds = json['moodleKnownActionableIds'];
+    List<String> ids(Object? values) => values is List
+        ? List.unmodifiable(
+            values.map(_nonEmptyString).whereType<String>().toSet(),
+          )
+        : const [];
     return WemustSyncSettings(
       selectedTerm: _nonEmptyString(json['selectedTerm']),
       availableTerms: terms is List
@@ -280,11 +291,8 @@ class WemustSyncSettings {
         json['moodleLastSummary'],
         MoodleSyncSummary.fromJson,
       ),
-      moodleKnownActionableIds: moodleIds is List
-          ? List.unmodifiable(
-              moodleIds.map(_nonEmptyString).whereType<String>().toSet(),
-            )
-          : const [],
+      moodleKnownActionableIds: ids(json['moodleKnownActionableIds']),
+      recentNewMoodleDeadlineIds: ids(json['recentNewMoodleDeadlineIds']),
     );
   }
 }

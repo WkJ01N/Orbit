@@ -268,7 +268,11 @@ class _ArchivePageState extends ConsumerState<ArchivePage> {
             spacing: 2,
             children: [
               Text(date),
-              if (metadata != null && metadata.isNotEmpty) Text(metadata),
+              if (metadata != null && metadata.isNotEmpty)
+                if (entry.deadlines.isNotEmpty)
+                  DeadlineSubject(deadline: entry.deadlines.first)
+                else
+                  Text(metadata),
               Wrap(
                 spacing: 12,
                 runSpacing: 2,

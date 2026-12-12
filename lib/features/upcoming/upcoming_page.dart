@@ -23,6 +23,7 @@ import 'package:orbit/core/widgets/section_header.dart';
 import 'package:orbit/core/widgets/skeleton_box.dart';
 import 'package:orbit/features/search/session_search_page.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
+import 'package:orbit/features/deadline/moodle_deadline_notices.dart';
 import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
 import 'package:orbit/features/session/session_action_menu.dart';
 import 'package:orbit/features/session/session_add_action.dart';
@@ -214,6 +215,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     if (!mounted) return;
 
     final after = ref.read(wemustSyncProvider).valueOrNull;
+    if (after?.moodleBatch != null && errorCode == null) return;
     final failure = after?.moodleLastError;
     if (failure != null &&
         after?.moodleLastErrorWasManual == true &&
@@ -331,7 +333,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
         child: CustomScrollView(
           physics: OrbitScrollBehavior.refreshPhysics(context),
           slivers: [
-            const SliverToBoxAdapter(child: WemustActiveCheckInBanner()),
+            const SliverToBoxAdapter(child: _UpcomingBanners()),
             SliverFillRemaining(
               hasScrollBody: false,
               child: sessions != null
@@ -352,6 +354,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     }
     final clock = ref.watch(currentTimeClockProvider);
     return _UpcomingList(
+      scrollRequest: ref.watch(upcomingScrollRequestProvider),
       position: ref.watch(
         scheduleDisplaySettingsProvider.select(
           (value) => value.backToTopPosition,
@@ -534,8 +537,20 @@ class _DeadlineCompletionMotion {
   };
 }
 
+class _UpcomingBanners extends StatelessWidget {
+  const _UpcomingBanners();
+
+  @override
+  Widget build(BuildContext context) => const Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [WemustActiveCheckInBanner(), NewMoodleDeadlinesBanner()],
+  );
+}
+
 class _UpcomingList extends StatefulWidget {
   const _UpcomingList({
+    required this.scrollRequest,
     required this.position,
     required this.active,
     required this.groups,
@@ -548,6 +563,7 @@ class _UpcomingList extends StatefulWidget {
   final Future<void> Function() onPullRefresh;
 
   final BackToTopPosition position;
+  final int scrollRequest;
   final bool active;
   final List<_SessionGroup> groups;
   final List<Deadline> deadlines;
@@ -811,6 +827,7 @@ class _UpcomingListState extends State<_UpcomingList>
       valueListenable: _now,
       builder: (context, now, child) => _AgendaClock(now: now, child: child!),
       child: UpcomingScrollToTop(
+        scrollRequest: widget.scrollRequest,
         position: widget.position,
         active: widget.active,
         onRefresh: widget.onPullRefresh,
@@ -822,7 +839,7 @@ class _UpcomingListState extends State<_UpcomingList>
             return row == null ? null : row + 1;
           },
           itemBuilder: (context, row) {
-            if (row == 0) return const WemustActiveCheckInBanner();
+            if (row == 0) return const _UpcomingBanners();
             final index = row - 1;
             final item = index < prefix
                 ? _deadlineItems[index]
@@ -1011,24 +1028,23 @@ class _UpcomingDeadlineCard extends ConsumerWidget implements _FlatItem {
     final key = deadline.courseKey;
     final course = key == null
         ? null
-        : ref.watch(deadlineCoursesProvider.select((courses) => courses[key]));
-    final colorKey = course == null ? null : courseColorKey(course);
-    final iconId = colorKey == null
-        ? null
         : ref.watch(
-            courseIconOverridesProvider.select((icons) => icons[colorKey]),
+            deadlineCourseMapProvider.select((courses) => courses[key]),
           );
+    final colorKey = course == null ? null : courseColorKey(course);
     final card = DeadlineCard(
       deadline: deadline,
+      isNew:
+          !deadline.completed &&
+          ref.watch(
+            unreadMoodleIdsProvider.select((ids) => ids.contains(deadline.id)),
+          ),
       now: deadline.completed
           ? context.getInheritedWidgetOfExactType<_AgendaClock>()!.now
           : _AgendaClock.of(context),
       courseAccent: course == null
           ? null
           : _courseAccent(context, ref, course, colorKey!),
-      courseIcon: isKnownCourseIconId(iconId)
-          ? courseIconDataForId(iconId)
-          : null,
       completionLocked: motion != null,
       completionPreview: motion?.showsCheckPreview == true
           ? !deadline.completed

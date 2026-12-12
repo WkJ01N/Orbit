@@ -5,18 +5,29 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/core/motion/page_entrance.dart';
+import 'package:orbit/core/routing/app_tab.dart';
+import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/data/database/app_database.dart';
+import 'package:orbit/features/deadline/moodle_deadline_notices.dart';
+import 'package:orbit/features/import/wemust_import_card.dart';
+import 'package:orbit/features/upcoming/upcoming_page.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/database_providers.dart';
+import 'package:orbit/providers/navigation_providers.dart';
+import 'package:orbit/providers/permission_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
 import 'package:orbit/providers/schedule_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/moodle_deadline_client.dart';
 import 'package:orbit/services/moodle_deadline_sync_service.dart';
 import 'package:orbit/services/must_cas_client.dart' show SchoolSyncRequest;
+import 'package:orbit/services/notification_permission_service.dart';
+import 'package:orbit/services/reminder_scheduler.dart';
 import 'package:orbit/services/secure_key_value_store.dart';
 import 'package:orbit/services/settings_service.dart';
 import 'package:orbit/services/settings_sync_codec.dart';
@@ -72,6 +83,9 @@ class _Database implements AppDatabase {
   Future<List<CourseSession>> getAllSessions({
     bool includeDeleted = false,
   }) async => sessions;
+
+  @override
+  Future<void> saveDeadline(Deadline value) => saveDeadlines([value]);
 
   @override
   Future<void> saveDeadlines(List<Deadline> values) async {
@@ -257,6 +271,9 @@ class _Reminders extends ReminderSettingsNotifier {
   Future<ReminderSettings> build() async => const ReminderSettings();
 
   @override
+  void scheduleResync() {}
+
+  @override
   Future<int> resyncReminders() async {
     refreshes++;
     return 0;
@@ -268,6 +285,34 @@ class _Locale extends LocaleNotifier {
   Locale build() => const Locale('en');
 }
 
+class _Permission extends NotificationPermissionService {
+  NotificationPermissionState value = NotificationPermissionState.allowed;
+  @override
+  Future<NotificationPermissionState> query() async => value;
+}
+
+class _Scheduler implements ReminderScheduler {
+  final messages = <String>[];
+  int dismissals = 0;
+
+  @override
+  Future<void> dismissNewMoodleDeadlines() async {
+    dismissals++;
+  }
+
+  @override
+  Future<void> showNewMoodleDeadlines({
+    required String title,
+    required String body,
+    required String channelName,
+  }) async {
+    messages.add('$title\n$body');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _Harness {
   _Harness({required this.client, required this.database});
 
@@ -276,6 +321,8 @@ class _Harness {
   final secure = _MemorySecureStore();
   final timetable = _TimetableService();
   final reminders = _Reminders();
+  final permission = _Permission();
+  final scheduler = _Scheduler();
   Future<List<ConnectivityResult>>? network;
   DateTime now = _now;
   late final store = FlutterWemustCredentialStore(
@@ -293,6 +340,9 @@ class _Harness {
       appDatabaseProvider.overrideWithValue(database),
       localeProvider.overrideWith(_Locale.new),
       reminderSettingsProvider.overrideWith(() => reminders),
+      reminderSchedulerProvider.overrideWithValue(scheduler),
+      notificationPermissionServiceProvider.overrideWithValue(permission),
+      upcomingSessionsProvider.overrideWith((ref) async => []),
       wemustClockProvider.overrideWithValue(() => now),
       wemustConnectivityCheckProvider.overrideWithValue(
         () => network ?? Future.value([ConnectivityResult.wifi]),
@@ -310,6 +360,40 @@ class _Harness {
     addTearDown(container.dispose);
     await container.read(wemustSyncProvider.future);
     return container.read(wemustSyncProvider.notifier);
+  }
+
+  Future<WemustSyncNotifier> mount(WidgetTester tester, AppTab tab) async {
+    final notifier = await start();
+    await notifier.updateSettings(
+      (s) => s.copyWith(attendanceMonitoringEnabled: false),
+    );
+    container.read(appNavIndexProvider.notifier).state = tab.index;
+    await tester.binding.setSurfaceSize(const Size(410, 1150));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          navigatorObservers: [pageEntranceRoutes],
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: AppTheme.dark(),
+          home: MoodleDeadlineNoticeHost(
+            child: Consumer(
+              builder: (_, ref, _) =>
+                  ref.watch(appNavIndexProvider) == AppTab.upcoming.index
+                  ? const UpcomingPage()
+                  : const Scaffold(
+                      body: SingleChildScrollView(child: WemustImportCard()),
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return notifier;
   }
 }
 
@@ -375,6 +459,182 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  group('Moodle deadline announcements', () {
+    final l = lookupAppLocalizations(const Locale('en'));
+    final banner = find.byKey(const Key('moodle-new-banner'));
+    final dismiss = find.byKey(const Key('moodle-new-dismiss'));
+    Finder badge(String id) => find.byKey(Key('deadline-new-moodle:$id'));
+
+    testWidgets(
+      'silent baseline, one global summary, view all and read individual items',
+      (tester) async {
+        final client = _MoodleClient(_fetchResult(events: [_event('old')]));
+        final harness = _Harness(client: client, database: _Database());
+        final notifier = await harness.mount(tester, AppTab.import);
+        await notifier.maybeAutoSync();
+        await tester.pumpAndSettle();
+        expect(find.text(l.moodleNewView), findsNothing);
+        expect(harness.scheduler.messages, isEmpty);
+        client.result = _fetchResult(
+          events: [
+            _event('a', title: 'Graph homework'),
+            _event(
+              'b',
+              title: 'Lab report',
+              dueAt: _now.add(const Duration(days: 1)),
+            ),
+          ],
+        );
+        final button = find.byKey(const Key('wemust-moodle-sync'));
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('${l.moodleNewCount(2)}\nGraph homework'),
+          findsOneWidget,
+        );
+        expect(harness.scheduler.messages, isEmpty);
+        await tester.tap(find.text(l.moodleNewView));
+        await tester.pumpAndSettle();
+        expect(find.byType(UpcomingPage), findsOneWidget);
+        expect(find.text(l.moodleNewCount(2)), findsOneWidget);
+        expect(find.byType(SnackBarAction), findsNothing);
+        expect(badge('old'), findsNothing);
+        expect(badge('a'), findsOneWidget);
+        expect(badge('b'), findsOneWidget);
+        await tester.tap(banner);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Graph homework').last);
+        await tester.pumpAndSettle();
+        final details = find.byKey(const Key('deadline-details-edit'));
+        expect(details, findsOneWidget);
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, ['moodle:b']);
+        Navigator.of(tester.element(details)).pop();
+        await tester.pumpAndSettle();
+        expect(badge('a'), findsNothing);
+        expect(
+          find.descendant(of: banner, matching: find.text('Lab report')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: banner,
+            matching: find.text('Example Algorithms'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: banner,
+            matching: find.byIcon(Icons.schedule_outlined),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(banner);
+        await tester.pumpAndSettle();
+        expect(details, findsOneWidget);
+        Navigator.of(tester.element(details)).pop();
+        await tester.pumpAndSettle();
+        expect(banner, findsNothing);
+        expect(badge('b'), findsNothing);
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'viewing a batch preserves the open editor and reuses standalone Upcoming',
+      (tester) async {
+        final client = _MoodleClient();
+        final harness = _Harness(client: client, database: _Database());
+        final notifier = await harness.mount(tester, AppTab.import);
+        await notifier.syncMoodleOnly();
+        final context = tester.element(find.byType(MoodleDeadlineNoticeHost));
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: TextField()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'Draft');
+        client.result = _fetchResult(events: [_event('a'), _event('b')]);
+        await notifier.syncMoodleOnly();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(l.moodleNewView));
+        await tester.pumpAndSettle();
+        expect(banner, findsOneWidget);
+        client.result = _fetchResult(events: [_event('c')]);
+        await notifier.syncMoodleOnly();
+        await tester.pumpAndSettle();
+        expect(find.text(l.moodleNewView), findsNothing);
+        expect(find.text(l.moodleNewCount(3)), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(find.text('Draft'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'automatic alerts respect permission, acknowledge once and prune on completion',
+      (tester) async {
+        final client = _MoodleClient();
+        final harness = _Harness(client: client, database: _Database());
+        final notifier = await harness.mount(tester, AppTab.upcoming);
+        await notifier.syncMoodleOnly();
+        client.result = _fetchResult(events: [_event('a'), _event('b')]);
+        harness.now = _now.add(const Duration(days: 1));
+        await notifier.maybeAutoSync();
+        await tester.pumpAndSettle();
+        expect(
+          harness.scheduler.messages.single,
+          contains(l.moodleNewCount(2)),
+        );
+        expect(banner, findsOneWidget);
+        expect(find.text(l.moodleNewView), findsOneWidget);
+        await tester.tap(dismiss);
+        await tester.pumpAndSettle();
+        expect(harness.scheduler.dismissals, 1);
+        expect(find.text(l.moodleNewView), findsNothing);
+        expect(banner, findsNothing);
+        expect(badge('a'), findsNothing);
+        expect(badge('b'), findsNothing);
+        expect(
+          (await SettingsService().loadWemustSyncSettings())
+              .recentNewMoodleDeadlineIds,
+          isEmpty,
+        );
+        await tester.pump(const Duration(seconds: 7));
+        await tester.pumpAndSettle();
+        await notifier.syncMoodleOnly();
+        await tester.pumpAndSettle();
+        expect(find.text(l.moodleNewView), findsNothing);
+        client.result = _fetchResult(events: [_event('third', title: 'Essay')]);
+        await notifier.syncMoodleOnly();
+        await tester.pumpAndSettle();
+        expect(find.text(l.moodleNewView), findsNothing);
+        expect(badge('third'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('deadline-toggle-moodle:third')));
+        await tester.pumpAndSettle();
+        expect(banner, findsNothing);
+        expect(badge('third'), findsNothing);
+        harness.permission.value = NotificationPermissionState.denied;
+        harness.now = _now.add(const Duration(days: 2));
+        client.result = _fetchResult(
+          events: [_event('fourth', title: 'Presentation')],
+        );
+        await notifier.maybeAutoSync();
+        await tester.pumpAndSettle();
+        expect(harness.scheduler.messages, hasLength(1));
+        expect(find.text(l.moodleNewView), findsOneWidget);
+        await tester.tap(find.text(l.moodleNewView));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('deadline-details-edit')), findsOneWidget);
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, isEmpty);
+      },
+    );
+  });
+
   group('Moodle secure token', () {
     test(
       'uses a 90-day cache and removes old tokens before account switch',
@@ -413,6 +673,7 @@ void main() {
       expect(original.moodleSyncEnabled, isTrue);
       expect(original.shiftMidnightDeadlines, isFalse);
       expect(original.moodleKnownActionableIds, isEmpty);
+      expect(original.recentNewMoodleDeadlineIds, isEmpty);
       final updated = original.copyWith(
         moodleSyncEnabled: false,
         shiftMidnightDeadlines: true,
@@ -426,6 +687,7 @@ void main() {
           syncedAt: _now,
         ),
         moodleKnownActionableIds: const ['fixture-event'],
+        recentNewMoodleDeadlineIds: const ['moodle:fixture-event'],
       );
       final decoded = WemustSyncSettings.fromJson(
         jsonDecode(jsonEncode(updated.toJson())) as Map<String, dynamic>,
@@ -463,6 +725,10 @@ void main() {
         expect(client.loginCalls, 0);
         expect(client.webCalls, 0);
         expect(result.summary.added, 1);
+        expect(
+          result.addedDeadlines.single,
+          harness.database.saves.single.single,
+        );
         expect(result.summary.completed, 0);
         expect(result.nextKnownActionableIds, ['active']);
         expect(harness.database.saves.single.single.id, 'moodle:active');
@@ -727,6 +993,100 @@ void main() {
         expect((await retry).summary.added, 1);
         expect((await run()).summary.hasChanges, isFalse);
         expect(database.saves.single.single.id, 'moodle:new');
+      },
+    );
+
+    test(
+      'first check is silent, subsequent inserts persist without replay or updates',
+      () async {
+        final client = _MoodleClient(_fetchResult(events: [_event('old')]));
+        final database = _Database();
+        final harness = _Harness(client: client, database: database);
+        final notifier = await harness.start();
+        await notifier.syncMoodleOnly();
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, isEmpty);
+        expect(harness.state.moodleBatch, isNull);
+
+        client.result = _fetchResult(
+          events: [
+            _event('old', title: 'Changed'),
+            _event('a'),
+            _event('b'),
+            _event('b'),
+            _event('ignored', actionable: false),
+          ],
+        );
+        await notifier.syncNow();
+        final batch = harness.state.moodleBatch!;
+        expect(batch.automatic, isFalse);
+        expect(
+          batch.deadlines.map((item) => item.id),
+          unorderedEquals(['moodle:a', 'moodle:b']),
+        );
+        await notifier.markMoodleDeadlinesRead({'moodle:a'});
+        await notifier.syncMoodleOnly();
+        expect(harness.state.moodleBatch, isNull);
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, ['moodle:b']);
+        expect(
+          (await SettingsService().loadWemustSyncSettings())
+              .recentNewMoodleDeadlineIds,
+          ['moodle:b'],
+        );
+
+        harness.container.invalidate(wemustSyncProvider);
+        await harness.container.read(wemustSyncProvider.future);
+        expect(harness.state.moodleBatch, isNull);
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, ['moodle:b']);
+        client.result = _fetchResult(
+          events: [_event('b', actionable: false), _event('c')],
+        );
+        harness.now = _now.add(const Duration(days: 1));
+        await harness.container
+            .read(wemustSyncProvider.notifier)
+            .maybeAutoSync();
+        expect(harness.state.moodleBatch!.automatic, isTrue);
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, ['moodle:c']);
+        expect(database.deadlines['moodle:b']!.completed, isTrue);
+        await harness.container.read(wemustSyncProvider.notifier).signOut();
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, isEmpty);
+        expect(
+          (await SettingsService().loadWemustSyncSettings())
+              .recentNewMoodleDeadlineIds,
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'completion, deletion and a concurrent acknowledgement prune only their own IDs',
+      () async {
+        final client = _MoodleClient();
+        final database = _Database();
+        final harness = _Harness(client: client, database: database);
+        final notifier = await harness.start();
+        await notifier.syncMoodleOnly();
+        client.result = _fetchResult(
+          events: [_event('a'), _event('b'), _event('c')],
+        );
+        await notifier.syncMoodleOnly();
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, hasLength(3));
+        database.deadlines['moodle:a'] = database.deadlines['moodle:a']!
+            .copyWith(completedAt: _now);
+        database.deadlines.remove('moodle:b');
+        harness.container.read(deadlinesRefreshProvider.notifier).state++;
+        await harness.container.read(deadlinesProvider.future);
+        await Future<void>.delayed(Duration.zero);
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, ['moodle:c']);
+        final gate = Completer<void>();
+        client.holdFetch = gate.future;
+        client.fetchStarted = Completer<void>();
+        client.result = _fetchResult(events: [_event('d')]);
+        final sync = notifier.syncMoodleOnly();
+        await client.fetchStarted!.future;
+        final mark = notifier.markMoodleDeadlinesRead({'moodle:c'});
+        gate.complete();
+        await Future.wait([sync, mark]);
+        expect(harness.state.settings.recentNewMoodleDeadlineIds, ['moodle:d']);
       },
     );
 
@@ -1245,8 +1605,11 @@ void main() {
       final notifier = await harness.start();
       await harness.store.saveMoodleToken(_cachedMoodleToken);
       await notifier.updateSettings(
-        (settings) =>
-            settings.copyWith(moodleKnownActionableIds: ['previous-account']),
+        (settings) => settings.copyWith(
+          moodleLastCheckedAt: _now,
+          moodleKnownActionableIds: ['previous-account'],
+          recentNewMoodleDeadlineIds: ['moodle:previous-account'],
+        ),
       );
 
       await notifier.signInAndImport(
@@ -1257,6 +1620,8 @@ void main() {
       expect(client.requestedTokens, [_freshMoodleToken]);
       expect(client.loginCalls, 1);
       expect(harness.state.settings.moodleKnownActionableIds, ['new-account']);
+      expect(harness.state.settings.recentNewMoodleDeadlineIds, isEmpty);
+      expect(harness.state.moodleBatch, isNull);
       expect(harness.state.settings.moodleLastSummary?.completed, 0);
       expect(harness.database.deadlines[old.id]?.completedAt, isNull);
       expect(await harness.store.readCachedMoodleToken(), _freshMoodleToken);

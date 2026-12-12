@@ -10,6 +10,7 @@ import 'package:orbit/core/widgets/orbit_detail_card.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/services/course_catalog.dart';
 import 'package:orbit/features/session/course_history_list.dart';
+import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
 import 'package:orbit/models/deadline_strong_text.dart';
 import 'package:orbit/models/deadline_recurrence.dart';
 import 'package:orbit/models/deadline_batch_text.dart';
@@ -25,6 +26,7 @@ import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/deadline_text.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/services/course_color_utils.dart';
+import 'package:orbit/services/moodle_deadline_mapper.dart';
 import 'package:uuid/uuid.dart';
 import 'package:orbit/features/archive/archive_actions.dart';
 import 'package:orbit/models/orbit_feature_text.dart';
@@ -98,7 +100,7 @@ class DeadlineListTile extends StatelessWidget {
           color: deadline.hasStrongReminder ? theme.colorScheme.primary : null,
         ),
         title: Text(deadline.title, maxLines: 2),
-        subtitle: _DeadlineMetadata(deadline: deadline, status: status),
+        subtitle: DeadlineMetadata(deadline: deadline, status: status),
         trailing: const Icon(Icons.chevron_right),
         textColor: deadline.completed
             ? theme.colorScheme.onSurfaceVariant
@@ -109,8 +111,9 @@ class DeadlineListTile extends StatelessWidget {
   }
 }
 
-class _DeadlineMetadata extends StatelessWidget {
-  const _DeadlineMetadata({
+class DeadlineMetadata extends ConsumerWidget {
+  const DeadlineMetadata({
+    super.key,
     required this.deadline,
     this.status,
     this.courseIcon,
@@ -121,7 +124,7 @@ class _DeadlineMetadata extends StatelessWidget {
   final IconData? courseIcon;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final foreground = theme.colorScheme.onSurfaceVariant;
     return DefaultTextStyle.merge(
@@ -133,7 +136,7 @@ class _DeadlineMetadata extends StatelessWidget {
         children: [
           if (deadline.subject.trim().isNotEmpty)
             _attribute(
-              courseIcon ?? Icons.school_outlined,
+              courseIcon ?? watchDeadlineCourseIcon(ref, deadline.courseKey),
               deadline.subject,
               foreground,
             ),
@@ -163,7 +166,7 @@ class _DeadlineMetadata extends StatelessWidget {
 String deadlineCourseKey(CourseSession session) =>
     '${session.semester}|${session.courseCode}|${session.courseName}';
 
-final deadlineCoursesProvider = Provider<Map<String, CourseSession>>((ref) {
+final deadlineCourseMapProvider = Provider<Map<String, CourseSession>>((ref) {
   final sessions = ref.watch(sessionsProvider).valueOrNull ?? const [];
   final courses = <String, CourseSession>{};
   for (final session in sessions) {
@@ -177,6 +180,47 @@ final deadlineCoursesProvider = Provider<Map<String, CourseSession>>((ref) {
   return courses;
 });
 
+IconData watchDeadlineCourseIcon(WidgetRef ref, String? key) {
+  final course = key == null || key.isEmpty
+      ? null
+      : ref.watch(deadlineCourseMapProvider.select((courses) => courses[key]));
+  final colorKey = course == null ? null : courseColorKey(course);
+  final iconId = colorKey == null
+      ? null
+      : ref.watch(
+          courseIconOverridesProvider.select((icons) => icons[colorKey]),
+        );
+  return courseIconDataForId(iconId);
+}
+
+class DeadlineSubject extends ConsumerWidget {
+  const DeadlineSubject({super.key, required this.deadline, this.style});
+
+  final Deadline deadline;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final label = Text(deadline.subject.trim(), style: style);
+    // Standalone subjects in the reminder manager and archive are plain text.
+    final key = deadline.courseKey;
+    if (key == null || key.isEmpty) return label;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 5,
+      children: [
+        Icon(
+          watchDeadlineCourseIcon(ref, key),
+          size: 15,
+          color: style?.color,
+          applyTextScaling: false,
+        ),
+        Flexible(child: label),
+      ],
+    );
+  }
+}
+
 class DeadlineCard extends ConsumerStatefulWidget {
   const DeadlineCard({
     super.key,
@@ -184,6 +228,7 @@ class DeadlineCard extends ConsumerStatefulWidget {
     required this.now,
     this.courseAccent,
     this.courseIcon,
+    this.isNew = false,
     this.onCompletionStarted,
     this.completionPreview,
     this.completionLocked = false,
@@ -193,6 +238,7 @@ class DeadlineCard extends ConsumerStatefulWidget {
   final DateTime now;
   final Color? courseAccent;
   final IconData? courseIcon;
+  final bool isNew;
   final ValueChanged<Future<Deadline?>>? onCompletionStarted;
   final bool? completionPreview;
   final bool completionLocked;
@@ -355,7 +401,7 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
                     child: title,
                   ),
                 const SizedBox(height: 4),
-                _DeadlineMetadata(
+                DeadlineMetadata(
                   deadline: deadline,
                   courseIcon: widget.courseIcon,
                 ),
@@ -385,6 +431,27 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
                         ),
                       ),
                     ),
+                    if (widget.isNew && !completed)
+                      DecoratedBox(
+                        key: Key('deadline-new-${deadline.id}'),
+                        decoration: ShapeDecoration(
+                          color: colors.primary,
+                          shape: const StadiumBorder(),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          child: Text(
+                            AppLocalizations.of(context)!.moodleNewBadge,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: colors.onPrimary,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
                     if (deadline.hasStrongReminder)
                       Tooltip(
                         message: DeadlineStrongText.of(context).strong,
@@ -689,7 +756,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
           for (final value in values)
             ListTile(
               title: Text(value.title),
-              subtitle: _DeadlineMetadata(deadline: value),
+              subtitle: DeadlineMetadata(deadline: value),
               onTap: () => Navigator.pop(c, value),
             ),
           if (values.isEmpty)
@@ -957,12 +1024,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
     final text = DeadlineText.of(context);
     final sessions =
         ref.watch(sessionsProvider).valueOrNull ?? const <CourseSession>[];
-    final courses = <String, String>{};
-    for (final session in sessions.where(
-      (s) => !s.isExam && s.deletedAt == null,
-    )) {
-      courses[deadlineCourseKey(session)] = session.courseName;
-    }
+    final courses = ref.watch(deadlineCourseMapProvider);
     final selected = courses.containsKey(_courseKey) ? _courseKey : '';
     final theme = Theme.of(context);
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
@@ -1071,18 +1133,16 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                 key: const Key('deadline-course-picker'),
                 contentPadding: EdgeInsets.zero,
                 title: Text(text.chooseSubject),
-                subtitle: Text(courses[selected] ?? text.customSubject),
+                leading: selected.isEmpty
+                    ? null
+                    : Icon(watchDeadlineCourseIcon(ref, selected)),
+                subtitle: Text(
+                  courses[selected]?.courseName ?? text.customSubject,
+                ),
                 trailing: const Icon(Icons.arrow_drop_down),
                 onTap: _saving
                     ? null
                     : () async {
-                        final representatives = <String, CourseSession>{};
-                        for (final s in sessions.where(
-                          (s) => !s.isExam && s.deletedAt == null,
-                        )) {
-                          representatives['${s.semester}|${s.courseCode}|${s.courseName}'] =
-                              s;
-                        }
                         var query = '';
                         final catalog = CourseCatalog(
                           sessions,
@@ -1136,7 +1196,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                                                 onTap: () =>
                                                     Navigator.pop(c, ''),
                                               ),
-                                              items: representatives.entries
+                                              items: courses.entries
                                                   .where(
                                                     (e) =>
                                                         '${e.value.courseName} ${e.value.courseCode} ${e.value.semester}'
@@ -1147,6 +1207,14 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                                               isEnded: (e) =>
                                                   catalog.isEnded(e.value),
                                               itemBuilder: (c, e) => ListTile(
+                                                leading: Consumer(
+                                                  builder: (_, ref, _) => Icon(
+                                                    watchDeadlineCourseIcon(
+                                                      ref,
+                                                      e.key,
+                                                    ),
+                                                  ),
+                                                ),
                                                 title: Text(e.value.courseName),
                                                 subtitle: Text(
                                                   e.value.semester,
@@ -1174,7 +1242,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
                           setState(() {
                             _courseKey = picked;
                             if (picked.isNotEmpty) {
-                              _subject.text = courses[picked]!;
+                              _subject.text = courses[picked]!.courseName;
                             }
                           });
                         }
@@ -1376,6 +1444,15 @@ class _DeadlineDetails extends ConsumerStatefulWidget {
 }
 
 class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
+  @override
+  void initState() {
+    super.initState();
+    final id = widget.deadline.id;
+    if (isMoodleDeadlineId(id)) {
+      unawaited(acknowledgeMoodleDeadlines(context, ref, {id}));
+    }
+  }
+
   static const _actionStyle = ButtonStyle(
     fixedSize: WidgetStatePropertyAll(Size.fromHeight(48)),
     minimumSize: WidgetStatePropertyAll(Size(0, 48)),
@@ -1460,20 +1537,7 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
   @override
   Widget build(BuildContext context) {
     final deadline = widget.deadline;
-    final courseKey = deadline.courseKey;
-    final course = courseKey == null
-        ? null
-        : ref.watch(
-            deadlineCoursesProvider.select((courses) => courses[courseKey]),
-          );
-    final iconId = course == null
-        ? null
-        : ref.watch(
-            courseIconOverridesProvider.select(
-              (icons) => icons[courseColorKey(course)],
-            ),
-          );
-    final courseIcon = courseIconDataForId(iconId);
+    final courseIcon = watchDeadlineCourseIcon(ref, deadline.courseKey);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final text = DeadlineText.of(context);

@@ -10,6 +10,15 @@ import 'package:orbit/providers/launch_providers.dart';
 import 'package:orbit/providers/notification_providers.dart';
 
 class PageEntranceRouteObserver extends RouteObserver<PageRoute<dynamic>> {
+  RouteSettings? _topSettings;
+  RouteSettings? get topSettings => navigator == null ? null : _topSettings;
+
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    _topSettings = topRoute.settings;
+    super.didChangeTop(topRoute, previousTopRoute);
+  }
+
   final _operationRoutes = <List<Future<dynamic>>>[];
   Future<T> untilRoutesClosed<T>(Future<T> Function() operation) async {
     final routes = <Future<dynamic>>[];

@@ -12,6 +12,7 @@ import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/notification_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/reminder_scheduler.dart';
+import 'package:orbit/services/reminder_id_ranges.dart';
 import 'package:orbit/features/reminder/strong_confirmation.dart';
 import 'package:orbit/services/tray_service.dart';
 
@@ -192,6 +193,10 @@ class _OrbitNotificationListenerState
     }
 
     if (!context.mounted) return;
+    if (payload == newMoodleDeadlinesPayload) {
+      openUpcomingDeadlines(context, ref);
+      return;
+    }
     if (payload == 'wemust_attendance') {
       navigateToAppTab(ref, AppTab.grid, context: context);
       await ref.read(wemustCheckInAlertsProvider).dismiss();

@@ -796,6 +796,49 @@ class ReminderScheduler {
     await AndroidNativeReminderService.instance.stopStrongTests();
   }
 
+  /// One ordinary notification per automatic Moodle batch. Keep the same ID
+  /// so an unattended device never accumulates a notification per assignment.
+  Future<void> showNewMoodleDeadlines({
+    required String title,
+    required String body,
+    required String channelName,
+  }) async {
+    await ensurePluginInitialized();
+    if (Platform.isWindows) {
+      await _windows.show(
+        newMoodleDeadlinesNotificationId,
+        title,
+        body,
+        newMoodleDeadlinesPayload,
+      );
+    } else if (Platform.isAndroid) {
+      await _plugin.show(
+        newMoodleDeadlinesNotificationId,
+        title,
+        body,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            'orbit_moodle_updates',
+            channelName,
+            importance: Importance.defaultImportance,
+            priority: Priority.defaultPriority,
+            visibility: NotificationVisibility.private,
+          ),
+        ),
+        payload: newMoodleDeadlinesPayload,
+      );
+    }
+  }
+
+  Future<void> dismissNewMoodleDeadlines() async {
+    await ensurePluginInitialized();
+    if (Platform.isWindows) {
+      await _windows.cancel(newMoodleDeadlinesNotificationId);
+    } else if (Platform.isAndroid) {
+      await _plugin.cancel(newMoodleDeadlinesNotificationId);
+    }
+  }
+
   Future<ReminderTestResult> showImmediateTest({
     required String title,
     required String body,

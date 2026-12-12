@@ -885,6 +885,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get moodleSyncTitle => '同步 Moodle DDL';
 
   @override
+  String get moodleNewBadge => '新';
+
+  @override
+  String moodleNewCount(int count) {
+    return '新增 $count 项 Moodle DDL';
+  }
+
+  @override
+  String get moodleNewDismiss => '知道了';
+
+  @override
+  String get moodleNewView => '查看';
+
+  @override
   String get moodleSyncDescription => '导入作业和测验的截止日期，自动将已提交的项目标记为完成。';
 
   @override
@@ -4055,6 +4069,20 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get moodleSyncTitle => '同步 Moodle DDL';
+
+  @override
+  String get moodleNewBadge => '新';
+
+  @override
+  String moodleNewCount(int count) {
+    return '新增 $count 项 Moodle DDL';
+  }
+
+  @override
+  String get moodleNewDismiss => '知道了';
+
+  @override
+  String get moodleNewView => '查看';
 
   @override
   String get moodleSyncDescription => '导入作业和测验的截止日期，自动将已提交的项目标记为完成。';
@@ -7228,6 +7256,20 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get moodleSyncTitle => '同步 Moodle DDL';
+
+  @override
+  String get moodleNewBadge => '新';
+
+  @override
+  String moodleNewCount(int count) {
+    return '新增 $count 項 Moodle DDL';
+  }
+
+  @override
+  String get moodleNewDismiss => '知道了';
+
+  @override
+  String get moodleNewView => '查看';
 
   @override
   String get moodleSyncDescription => '匯入作業和測驗的截止日期，自動將已繳交的項目標記為完成。';

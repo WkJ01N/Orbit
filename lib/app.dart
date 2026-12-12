@@ -5,6 +5,7 @@ import 'package:orbit/providers/typography_providers.dart';
 import 'package:orbit/models/typography_settings.dart';
 import 'package:orbit/providers/background_providers.dart';
 import 'package:orbit/features/deadline/deadline_strong_host.dart';
+import 'package:orbit/features/deadline/moodle_deadline_notices.dart';
 import 'package:orbit/features/statistics/statistics_page.dart';
 import 'package:orbit/features/settings/update_host.dart';
 import 'dart:async';
@@ -183,7 +184,9 @@ class OrbitApp extends ConsumerWidget {
       ],
       supportedLocales: AppLocalizations.supportedLocales,
       home: const OrbitNotificationListener(
-        child: DesktopShell(child: OrbitLaunchHost(child: AppShell())),
+        child: MoodleDeadlineNoticeHost(
+          child: DesktopShell(child: OrbitLaunchHost(child: AppShell())),
+        ),
       ),
     );
   }

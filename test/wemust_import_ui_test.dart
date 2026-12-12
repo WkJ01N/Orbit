@@ -491,6 +491,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final (width, scale, locale) in [
+    (320.0, 1.6, _en),
+    (410.0, 1.0, _en),
+    (480.0, 1.2, const Locale('zh', 'HK')),
+    (860.0, 1.0, const Locale('zh')),
+  ]) {
+    testWidgets('sync buttons match at ${width}dp and ${scale}x in $locale', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        _FakeWemustNotifier(),
+        size: Size(width, 1150),
+        textScale: scale,
+        locale: locale,
+      );
+      final update = _control('update');
+      final moodle = _control('moodle-sync');
+      expect(tester.widget(moodle), isA<FilledButton>());
+      expect(tester.getSize(moodle), tester.getSize(update));
+      expect(tester.getTopLeft(moodle).dx, tester.getTopLeft(update).dx);
+      expect(
+        find.ancestor(of: moodle, matching: find.byType(Tooltip)),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('320dp Moodle-only sync prevents repeat taps and shows totals', (
     tester,
   ) async {
@@ -516,6 +545,7 @@ void main() {
     );
     expect(tester.widget<ButtonStyleButton>(sync).onPressed, isNull);
     expect(tester.getSize(progress), const Size.square(16));
+    expect(tester.getSize(sync), tester.getSize(_control('update')));
     expect(tester.widget<CircularProgressIndicator>(progress).value, isNotNull);
     await tester.tap(sync, warnIfMissed: false);
     await tester.pump();

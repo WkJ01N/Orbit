@@ -22,8 +22,10 @@ class UpcomingScrollToTop extends StatefulWidget {
     this.position = BackToTopPosition.smart,
     this.active = true,
     this.motionSamples,
+    this.scrollRequest = 0,
   });
   final BackToTopPosition position;
+  final int scrollRequest;
   final bool active;
   final Stream<HandMotionSample>? motionSamples;
   final Future<void> Function()? onRefresh;
@@ -220,6 +222,11 @@ class _UpcomingScrollToTopState extends State<UpcomingScrollToTop>
   @override
   void didUpdateWidget(UpcomingScrollToTop oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.scrollRequest != oldWidget.scrollRequest) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.active) unawaited(_returnToTop());
+      });
+    }
     if (oldWidget.motionSamples != widget.motionSamples) {
       _sampling = false;
       unawaited(_motionSubscription?.cancel());

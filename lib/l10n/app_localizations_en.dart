@@ -998,6 +998,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get moodleSyncTitle => 'Sync Moodle deadlines';
 
   @override
+  String get moodleNewBadge => 'New';
+
+  @override
+  String moodleNewCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count new Moodle deadlines',
+      one: '1 new Moodle deadline',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get moodleNewDismiss => 'Got it';
+
+  @override
+  String get moodleNewView => 'View';
+
+  @override
   String get moodleSyncDescription =>
       'Import assignment and quiz deadlines. Mark submitted work complete automatically.';
 
