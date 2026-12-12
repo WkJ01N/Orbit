@@ -9,6 +9,8 @@ import 'package:orbit/data/database/app_database.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/models/course_icon_catalog.dart';
+import 'package:orbit/models/statistics.dart';
 import 'package:orbit/models/statistics_text.dart';
 import 'package:orbit/providers/app_providers.dart';
 
@@ -234,16 +236,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                 ),
               ),
               if (learned.isEmpty) PageModule(child: Text(t.noLearnedCourses)),
-              for (final course in learned.take(5))
-                PageModule(
-                  child: Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.school_outlined),
-                      title: Text(course.name),
-                      subtitle: Text(course.semester),
-                    ),
-                  ),
-                ),
+              for (final course in learned.take(5)) _LearnedCourseCard(course),
               if (learned.isNotEmpty)
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
@@ -276,13 +269,35 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
   }
 }
 
+class _LearnedCourseCard extends ConsumerWidget {
+  const _LearnedCourseCard(this.course);
+
+  final LearnedCourse course;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final iconId = ref.watch(
+      courseIconOverridesProvider.select((icons) => icons[course.iconKey]),
+    );
+    return PageModule(
+      child: Card(
+        child: ListTile(
+          leading: Icon(courseIconDataForId(iconId)),
+          title: Text(course.name),
+          subtitle: Text(course.semester),
+        ),
+      ),
+    );
+  }
+}
+
 class FinishedCoursesPage extends StatelessWidget {
   const FinishedCoursesPage({
     super.key,
     required this.courses,
     required this.scope,
   });
-  final List<({String name, String semester})> courses;
+  final List<LearnedCourse> courses;
   final String scope;
   @override
   Widget build(BuildContext context) => BackgroundScaffold(
@@ -307,16 +322,7 @@ class FinishedCoursesPage extends StatelessWidget {
             ),
           );
         }
-        final course = courses[index - 1];
-        return PageModule(
-          child: Card(
-            child: ListTile(
-              leading: const Icon(Icons.school_outlined),
-              title: Text(course.name),
-              subtitle: Text(course.semester),
-            ),
-          ),
-        );
+        return _LearnedCourseCard(courses[index - 1]);
       },
     ),
   );

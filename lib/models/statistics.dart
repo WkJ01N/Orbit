@@ -1,3 +1,25 @@
+import 'package:orbit/models/course_session.dart';
+
+typedef LearnedCourse = ({String name, String semester, String iconKey});
+
+String _courseCode(Map<String, dynamic> record) {
+  final key = record['courseKey'] as String;
+  // Both normalized IDs (e.g. calendar|2026|autumn) and names can contain "|".
+  final suffix = '|${record['name']}';
+  final end = key.endsWith(suffix)
+      ? key.length - suffix.length
+      : key.lastIndexOf('|');
+  if (end <= 0) return '';
+  for (final term in [record['semesterId'], record['semester']]) {
+    if (term is String && term.length < end && key.startsWith('$term|')) {
+      return key.substring(term.length + 1, end);
+    }
+  }
+  // A renamed semester can leave the original prefix in a frozen record.
+  final separator = key.lastIndexOf('|', end - 1);
+  return separator < 0 ? '' : key.substring(separator + 1, end);
+}
+
 class OrbitStatistics {
   OrbitStatistics({required this.records});
   final List<Map<String, dynamic>> records;
@@ -26,9 +48,8 @@ class OrbitStatistics {
       included.where((r) => r['kind'] == 'ddl').length;
   int get completedExams =>
       included.where((r) => r['kind'] == 'exam' && r['counted'] == true).length;
-  late final List<({String name, String semester})> learnedCourses =
-      _learnedCourses();
-  List<({String name, String semester})> _learnedCourses() {
+  late final List<LearnedCourse> learnedCourses = _learnedCourses();
+  List<LearnedCourse> _learnedCourses() {
     final groups = <String, List<Map<String, dynamic>>>{};
     for (final r in included.where(
       (r) => r['kind'] == 'course' && r['withdrawn'] != true,
@@ -54,6 +75,10 @@ class OrbitStatistics {
         (
           name: g.first['name'] as String,
           semester: g.first['semester'] as String,
+          iconKey: courseAppearanceKey(
+            _courseCode(g.first),
+            g.first['name'] as String,
+          ),
         ),
     ];
   }

@@ -14,6 +14,7 @@ import 'package:orbit/models/statistics.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/import_providers.dart';
 import 'package:orbit/providers/statistics_providers.dart';
+import 'package:orbit/services/course_color_utils.dart';
 import 'package:orbit/services/schedule_backup_service.dart';
 import 'package:orbit/services/semester_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -65,6 +66,135 @@ void main() {
   });
   Future<OrbitStatistics> stats() async =>
       OrbitStatistics(records: await db.statisticsRecords());
+
+  test('learned courses use the same appearance key as live sessions', () {
+    final course = lesson('sample', DateTime(2025, 9, 1));
+    for (final (term, code, name) in [
+      ('2609', '  CS120  ', 'Computing'),
+      ('named|abcdef', 'M1', 'Math | Applied'),
+      ('calendar|2025|autumn', '  ', '  Music | Theory  '),
+      ('manual|plan', ' Lab|1 ', 'Lab'),
+    ]) {
+      final session = course.copyWith(courseCode: code, courseName: name);
+      final stats = OrbitStatistics(
+        records: [
+          {
+            'kind': 'course',
+            'counted': true,
+            'semester': 'Fall',
+            'semesterId': term,
+            'courseKey': '$term|$code|$name',
+            'name': name,
+          },
+        ],
+      );
+      expect(stats.learnedCourses.single.iconKey, courseColorKey(session));
+    }
+  });
+
+  test('renamed terms and legacy keys retain usable course icon keys', () {
+    final stats = OrbitStatistics(
+      records: [
+        for (final key in ['Old term| CS120 |Computing', 'legacy'])
+          {
+            'kind': 'course',
+            'counted': true,
+            'semester': 'Renamed',
+            'courseKey': key,
+            'name': 'Computing',
+          },
+      ],
+    );
+    expect(
+      stats.learnedCourses.map((course) => course.iconKey),
+      unorderedEquals(['CS120', 'Computing']),
+    );
+  });
+
+  testWidgets(
+    'statistics and View all follow icon changes for purged and archived courses',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({'statistics_semester_v1': 'all'});
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          importConfigurationProvider.overrideWith(
+            () => _StatisticsConfiguration(const ImportConfiguration()),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.runAsync(() async {
+        await db.upsertSessions([
+          lesson('deleted', DateTime(2025, 9, 1)).copyWith(courseCode: ' M '),
+          lesson('archived', DateTime(2025, 9, 2)).copyWith(
+            courseName: 'Art',
+            courseCode: '',
+            archivedAt: DateTime(2025, 10),
+            archiveHidden: true,
+          ),
+          lesson(
+            'default',
+            DateTime(2025, 9, 3),
+          ).copyWith(courseName: 'History', courseCode: 'H'),
+        ]);
+        await db.deleteSessionById('deleted');
+        expect(await db.purgeAllDeleted(), 1);
+        await container.read(statisticsSnapshotProvider.notifier).refresh();
+      });
+      final icons = container.read(courseIconOverridesProvider.notifier);
+      await icons.setIcon('M', 'calculate');
+      await icons.setIcon('Art', 'palette');
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            locale: Locale('en'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: StatisticsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('View all'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      void expectIcon(String title, IconData expected) {
+        final row = tester.widget<ListTile>(
+          find.widgetWithText(ListTile, title),
+        );
+        expect((row.leading! as Icon).icon, expected, reason: title);
+      }
+
+      void expectCourses() {
+        expectIcon('Math', Icons.calculate);
+        expectIcon('Art', Icons.palette);
+        expectIcon('History', Icons.school_outlined);
+      }
+
+      expectCourses();
+      await tester.tap(find.text('View all'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FinishedCoursesPage), findsOneWidget);
+      expectCourses();
+
+      await icons.clearIcon('M');
+      await tester.pumpAndSettle();
+      expectIcon('Math', Icons.school_outlined);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expectIcon('Math', Icons.school_outlined);
+      await icons.setIcon('M', 'code');
+      await tester.pumpAndSettle();
+      expectIcon('Math', Icons.code);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   test('January preparation cannot steal the current autumn term', () async {
     SharedPreferences.setMockInitialValues({});

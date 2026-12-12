@@ -62,7 +62,7 @@ class StatisticsSnapshot {
     int classMinutes,
     int completedDeadlines,
     int completedExams,
-    List<({String name, String semester})> learnedCourses,
+    List<LearnedCourse> learnedCourses,
   })
   totals;
 

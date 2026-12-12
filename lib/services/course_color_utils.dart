@@ -5,13 +5,8 @@ import 'package:orbit/models/course_operation.dart';
 import 'package:orbit/models/course_session.dart';
 
 /// Stable key for per-course color overrides (code preferred, name fallback).
-String courseColorKey(CourseSession session) {
-  final code = session.courseCode.trim();
-  if (code.isNotEmpty) {
-    return code;
-  }
-  return session.courseName.trim();
-}
+String courseColorKey(CourseSession session) =>
+    courseAppearanceKey(session.courseCode, session.courseName);
 
 String automaticCourseColorKey(CourseSession session) =>
     session.linkedCourseKey ?? CourseSeriesKey.fromSession(session).value;

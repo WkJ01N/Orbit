@@ -2,6 +2,12 @@ import 'dart:convert';
 
 enum SessionKind { course, exam }
 
+/// Shared by live sessions and historical records for color and icon overrides.
+String courseAppearanceKey(String courseCode, String courseName) {
+  final code = courseCode.trim();
+  return code.isEmpty ? courseName.trim() : code;
+}
+
 class CourseSession {
   const CourseSession({
     required this.id,
