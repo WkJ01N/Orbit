@@ -174,7 +174,7 @@ class WemustSyncSettings {
     this.backgroundCheckInAlertEnabled = true,
     this.strongAlertFirstCheckIn = false,
     this.strongAlertSubsequentCheckIn = false,
-    this.shiftMidnightDeadlines = false,
+    this.shiftMidnightDeadlines = true,
     this.moodleLastCheckedAt,
     this.moodleLastUpdatedAt,
     this.moodleLastSummary,
@@ -346,7 +346,7 @@ class WemustSyncSettings {
       strongAlertFirstCheckIn: json['strongAlertFirstCheckIn'] == true,
       strongAlertSubsequentCheckIn:
           json['strongAlertSubsequentCheckIn'] == true,
-      shiftMidnightDeadlines: json['shiftMidnightDeadlines'] == true,
+      shiftMidnightDeadlines: json['shiftMidnightDeadlines'] != false,
       moodleLastCheckedAt: _dateTime(json['moodleLastCheckedAt']),
       moodleLastUpdatedAt: _dateTime(json['moodleLastUpdatedAt']),
       moodleLastSummary: _summary(

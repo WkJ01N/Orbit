@@ -624,7 +624,36 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wemustUpdateSchedule => '一键更新课表';
 
   @override
-  String get wemustSwitchAccount => '切换/退出账号';
+  String get wemustUpdateDeadlines => '一键更新 DDL';
+
+  @override
+  String get wemustOnlineSyncSettings => '在线同步设置';
+
+  @override
+  String wemustSyncAttendanceOn(String interval) {
+    return '$interval，考勤监测已开启';
+  }
+
+  @override
+  String wemustSyncAttendanceOff(String interval) {
+    return '$interval，考勤监测已关闭';
+  }
+
+  @override
+  String get wemustMoodleDisabled => '请在「在线同步设置」中开启 Moodle DDL 同步。';
+
+  @override
+  String wemustTimetableCount(String term, int total) {
+    return '$term 学期课表共 $total 项';
+  }
+
+  @override
+  String wemustDeadlineCount(int total) {
+    return 'Moodle DDL 共 $total 项';
+  }
+
+  @override
+  String get wemustSwitchAccount => '切换账号';
 
   @override
   String get wemustSignOutTitle => '退出 WeMUST？';
@@ -660,7 +689,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get wemustAutoUpdateTitle => '自动更新课表';
+  String get wemustAutoUpdateTitle => '自动更新';
 
   @override
   String get wemustManualOnly => '仅手动';
@@ -670,7 +699,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String wemustEveryHours(int hours) {
-    return '每 $hours 小时';
+    return '每 $hours 小时自动更新';
   }
 
   @override
@@ -2857,7 +2886,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deadlineShiftMidnight => '前移至前一天 23:59';
 
   @override
-  String get wemustMoodleShiftMidnight => '将 00:00 的 Moodle DDL 前移至前一天 23:59';
+  String get wemustMoodleShiftMidnight => '00:00 DDL 前移 1 分钟';
 
   @override
   String get upcomingPullRefreshTitle => '下拉刷新方式';
@@ -3848,7 +3877,36 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get wemustUpdateSchedule => '一键更新课表';
 
   @override
-  String get wemustSwitchAccount => '切换/退出账号';
+  String get wemustUpdateDeadlines => '一键更新 DDL';
+
+  @override
+  String get wemustOnlineSyncSettings => '在线同步设置';
+
+  @override
+  String wemustSyncAttendanceOn(String interval) {
+    return '$interval，考勤监测已开启';
+  }
+
+  @override
+  String wemustSyncAttendanceOff(String interval) {
+    return '$interval，考勤监测已关闭';
+  }
+
+  @override
+  String get wemustMoodleDisabled => '请在「在线同步设置」中开启 Moodle DDL 同步。';
+
+  @override
+  String wemustTimetableCount(String term, int total) {
+    return '$term 学期课表共 $total 项';
+  }
+
+  @override
+  String wemustDeadlineCount(int total) {
+    return 'Moodle DDL 共 $total 项';
+  }
+
+  @override
+  String get wemustSwitchAccount => '切换账号';
 
   @override
   String get wemustSignOutTitle => '退出 WeMUST？';
@@ -3884,7 +3942,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   }
 
   @override
-  String get wemustAutoUpdateTitle => '自动更新课表';
+  String get wemustAutoUpdateTitle => '自动更新';
 
   @override
   String get wemustManualOnly => '仅手动';
@@ -3894,7 +3952,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String wemustEveryHours(int hours) {
-    return '每 $hours 小时';
+    return '每 $hours 小时自动更新';
   }
 
   @override
@@ -6081,7 +6139,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get deadlineShiftMidnight => '前移至前一天 23:59';
 
   @override
-  String get wemustMoodleShiftMidnight => '将 00:00 的 Moodle DDL 前移至前一天 23:59';
+  String get wemustMoodleShiftMidnight => '00:00 DDL 前移 1 分钟';
 
   @override
   String get upcomingPullRefreshTitle => '下拉刷新方式';
@@ -7072,7 +7130,36 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get wemustUpdateSchedule => '一鍵更新課表';
 
   @override
-  String get wemustSwitchAccount => '切換／登出帳號';
+  String get wemustUpdateDeadlines => '一鍵更新 DDL';
+
+  @override
+  String get wemustOnlineSyncSettings => '線上同步設定';
+
+  @override
+  String wemustSyncAttendanceOn(String interval) {
+    return '$interval，考勤監測已開啟';
+  }
+
+  @override
+  String wemustSyncAttendanceOff(String interval) {
+    return '$interval，考勤監測已關閉';
+  }
+
+  @override
+  String get wemustMoodleDisabled => '請在「線上同步設定」中開啟 Moodle DDL 同步。';
+
+  @override
+  String wemustTimetableCount(String term, int total) {
+    return '$term 學期課表共 $total 項';
+  }
+
+  @override
+  String wemustDeadlineCount(int total) {
+    return 'Moodle DDL 共 $total 項';
+  }
+
+  @override
+  String get wemustSwitchAccount => '切換帳號';
 
   @override
   String get wemustSignOutTitle => '登出 WeMUST？';
@@ -7108,7 +7195,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   }
 
   @override
-  String get wemustAutoUpdateTitle => '自動更新課表';
+  String get wemustAutoUpdateTitle => '自動更新';
 
   @override
   String get wemustManualOnly => '僅手動';
@@ -7118,7 +7205,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String wemustEveryHours(int hours) {
-    return '每 $hours 小時';
+    return '每 $hours 小時自動更新';
   }
 
   @override
@@ -9307,7 +9394,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get deadlineShiftMidnight => '前移至前一天 23:59';
 
   @override
-  String get wemustMoodleShiftMidnight => '將 00:00 的 Moodle DDL 前移至前一天 23:59';
+  String get wemustMoodleShiftMidnight => '00:00 DDL 提前 1 分鐘';
 
   @override
   String get upcomingPullRefreshTitle => '下拉重新整理方式';

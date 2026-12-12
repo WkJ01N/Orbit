@@ -674,7 +674,49 @@ class AppLocalizationsEn extends AppLocalizations {
   String get wemustUpdateSchedule => 'Update timetable';
 
   @override
-  String get wemustSwitchAccount => 'Switch / sign out';
+  String get wemustUpdateDeadlines => 'Update deadlines';
+
+  @override
+  String get wemustOnlineSyncSettings => 'Online sync settings';
+
+  @override
+  String wemustSyncAttendanceOn(String interval) {
+    return '$interval, attendance monitoring on';
+  }
+
+  @override
+  String wemustSyncAttendanceOff(String interval) {
+    return '$interval, attendance monitoring off';
+  }
+
+  @override
+  String get wemustMoodleDisabled =>
+      'Enable Moodle sync in Online sync settings to update deadlines.';
+
+  @override
+  String wemustTimetableCount(String term, int total) {
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: '$total entries',
+      one: '1 entry',
+    );
+    return 'Term $term ($_temp0)';
+  }
+
+  @override
+  String wemustDeadlineCount(int total) {
+    String _temp0 = intl.Intl.pluralLogic(
+      total,
+      locale: localeName,
+      other: '$total Moodle deadlines',
+      one: '1 Moodle deadline',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get wemustSwitchAccount => 'Switch account';
 
   @override
   String get wemustSignOutTitle => 'Sign out of WeMUST?';
@@ -716,7 +758,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get wemustAutoUpdateTitle => 'Automatic timetable updates';
+  String get wemustAutoUpdateTitle => 'Automatic updates';
 
   @override
   String get wemustManualOnly => 'Manual';
@@ -729,8 +771,8 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       hours,
       locale: localeName,
-      other: 'Every $hours hours',
-      one: 'Every hour',
+      other: 'Updates every $hours hours',
+      one: 'Updates hourly',
     );
     return '$_temp0';
   }
@@ -3224,7 +3266,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get wemustMoodleShiftMidnight =>
-      'Move 00:00 Moodle deadlines to 23:59 on the previous day';
+      'Move midnight deadlines one minute earlier';
 
   @override
   String get upcomingPullRefreshTitle => 'Pull-to-refresh';

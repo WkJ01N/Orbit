@@ -1312,10 +1312,52 @@ abstract class AppLocalizations {
   /// **'Update timetable'**
   String get wemustUpdateSchedule;
 
+  /// No description provided for @wemustUpdateDeadlines.
+  ///
+  /// In en, this message translates to:
+  /// **'Update deadlines'**
+  String get wemustUpdateDeadlines;
+
+  /// No description provided for @wemustOnlineSyncSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Online sync settings'**
+  String get wemustOnlineSyncSettings;
+
+  /// No description provided for @wemustSyncAttendanceOn.
+  ///
+  /// In en, this message translates to:
+  /// **'{interval}, attendance monitoring on'**
+  String wemustSyncAttendanceOn(String interval);
+
+  /// No description provided for @wemustSyncAttendanceOff.
+  ///
+  /// In en, this message translates to:
+  /// **'{interval}, attendance monitoring off'**
+  String wemustSyncAttendanceOff(String interval);
+
+  /// No description provided for @wemustMoodleDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Moodle sync in Online sync settings to update deadlines.'**
+  String get wemustMoodleDisabled;
+
+  /// No description provided for @wemustTimetableCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Term {term} ({total, plural, one{1 entry} other{{total} entries}})'**
+  String wemustTimetableCount(String term, int total);
+
+  /// No description provided for @wemustDeadlineCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{total, plural, one{1 Moodle deadline} other{{total} Moodle deadlines}}'**
+  String wemustDeadlineCount(int total);
+
   /// No description provided for @wemustSwitchAccount.
   ///
   /// In en, this message translates to:
-  /// **'Switch / sign out'**
+  /// **'Switch account'**
   String get wemustSwitchAccount;
 
   /// No description provided for @wemustSignOutTitle.
@@ -1369,7 +1411,7 @@ abstract class AppLocalizations {
   /// No description provided for @wemustAutoUpdateTitle.
   ///
   /// In en, this message translates to:
-  /// **'Automatic timetable updates'**
+  /// **'Automatic updates'**
   String get wemustAutoUpdateTitle;
 
   /// No description provided for @wemustManualOnly.
@@ -1387,7 +1429,7 @@ abstract class AppLocalizations {
   /// No description provided for @wemustEveryHours.
   ///
   /// In en, this message translates to:
-  /// **'{hours, plural, =1{Every hour} other{Every {hours} hours}}'**
+  /// **'{hours, plural, =1{Updates hourly} other{Updates every {hours} hours}}'**
   String wemustEveryHours(int hours);
 
   /// No description provided for @wemustHours.
@@ -5339,7 +5381,7 @@ abstract class AppLocalizations {
   /// No description provided for @wemustMoodleShiftMidnight.
   ///
   /// In en, this message translates to:
-  /// **'Move 00:00 Moodle deadlines to 23:59 on the previous day'**
+  /// **'Move midnight deadlines one minute earlier'**
   String get wemustMoodleShiftMidnight;
 
   /// No description provided for @upcomingPullRefreshTitle.

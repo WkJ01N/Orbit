@@ -1,14 +1,18 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orbit/core/background/background_scope.dart';
+import 'package:orbit/core/desktop/desktop_right_click_back.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/features/import/import_page.dart';
 import 'package:orbit/features/import/wemust_import_card.dart';
+import 'package:orbit/features/import/wemust_sync_settings_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/background_settings.dart';
 import 'package:orbit/models/wemust_sync.dart';
@@ -258,10 +262,12 @@ Future<ProviderContainer> _pump(
   bool reducedMotion = false,
   double textScale = 1,
   bool wallpaper = false,
+  bool desktop = false,
 }) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final routeObserver = AppMessageRouteObserver();
+  final navigator = GlobalKey<NavigatorState>();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -269,10 +275,15 @@ Future<ProviderContainer> _pump(
         appNavIndexProvider.overrideWith((ref) => AppTab.import.index),
       ],
       child: MaterialApp(
+        navigatorKey: navigator,
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        theme: wallpaper ? AppTheme.dark() : AppTheme.light(),
+        theme: desktop
+            ? AppTheme.light().copyWith(platform: TargetPlatform.windows)
+            : wallpaper
+            ? AppTheme.dark()
+            : AppTheme.light(),
         navigatorObservers: [routeObserver],
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
@@ -284,7 +295,14 @@ Future<ProviderContainer> _pump(
             settings: wallpaper ? _wallpaper : const BackgroundSettings(),
             child: AppScaffoldMessenger(
               routeObserver: routeObserver,
-              child: child!,
+              child: desktop
+                  ? DesktopRightClickBackHost(
+                      navigatorKey: navigator,
+                      onRootBack: () =>
+                          fail('Expected to pop the settings route'),
+                      child: child!,
+                    )
+                  : child!,
             ),
           ),
         ),
@@ -307,6 +325,7 @@ Future<ProviderContainer> _pump(
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
@@ -507,16 +526,23 @@ void main() {
     final toggle = _control('moodle-toggle');
     final shift = _control('moodle-shift-midnight');
     final storedSettings = SettingsService();
+    final sync = _control('moodle-sync');
+    expect(toggle, findsNothing);
+    expect(shift, findsNothing);
+    expect(tester.widget<FilledButton>(sync).enabled, isTrue);
+    await _tap(tester, _control('online-sync-settings'));
+    expect(find.byType(WemustSyncSettingsPage), findsOneWidget);
+    expect(find.text(_l10n.wemustOnlineSyncSettings), findsOneWidget);
     expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
-    expect(tester.widget<SwitchListTile>(shift).value, isFalse);
+    expect(tester.widget<SwitchListTile>(shift).value, isTrue);
     expect(find.text(_l10n.wemustMoodleShiftMidnight), findsOneWidget);
-    expect(_control('moodle-sync'), findsOneWidget);
+    expect(sync, findsNothing);
 
     await _tap(tester, shift);
-    expect(tester.widget<SwitchListTile>(shift).value, isTrue);
+    expect(tester.widget<SwitchListTile>(shift).value, isFalse);
     expect(
       (await storedSettings.loadWemustSyncSettings()).shiftMidnightDeadlines,
-      isTrue,
+      isFalse,
     );
 
     await _tap(tester, toggle);
@@ -525,22 +551,34 @@ void main() {
       (await storedSettings.loadWemustSyncSettings()).moodleSyncEnabled,
       isFalse,
     );
-    expect(_control('moodle-sync'), findsNothing);
-    expect(shift, findsNothing);
+    expect(shift.hitTestable(), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(sync).enabled, isFalse);
+    expect(tester.widget<FilledButton>(_control('update')).enabled, isTrue);
+    expect(find.textContaining(_l10n.wemustMoodleDisabled), findsOneWidget);
+    expect(find.byTooltip(_l10n.wemustMoodleDisabled), findsOneWidget);
+    await tester.tap(sync, warnIfMissed: false);
+    expect(notifier.moodleSyncCalls, 0);
 
+    await _tap(tester, _control('online-sync-settings'));
     await _tap(tester, toggle);
     expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     expect(
       (await storedSettings.loadWemustSyncSettings()).moodleSyncEnabled,
       isTrue,
     );
-    expect(_control('moodle-sync'), findsOneWidget);
-    expect(tester.widget<SwitchListTile>(shift).value, isTrue);
+    expect(tester.widget<SwitchListTile>(shift).value, isFalse);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(sync).enabled, isTrue);
+    expect(find.textContaining(_l10n.wemustMoodleDisabled), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
   for (final (width, scale, locale) in [
     (320.0, 1.6, _en),
+    (360.0, 1.0, const Locale('zh')),
     (410.0, 1.0, _en),
     (480.0, 1.2, const Locale('zh', 'HK')),
     (860.0, 1.0, const Locale('zh')),
@@ -559,7 +597,33 @@ void main() {
       final moodle = _control('moodle-sync');
       expect(tester.widget(moodle), isA<FilledButton>());
       expect(tester.getSize(moodle), tester.getSize(update));
-      expect(tester.getTopLeft(moodle).dx, tester.getTopLeft(update).dx);
+      final left = tester.getRect(update);
+      final right = tester.getRect(moodle);
+      expect(right.top, left.top);
+      expect(right.left - left.right, closeTo(8, .01));
+      final l = lookupAppLocalizations(locale);
+      expect(find.text(l.wemustUpdateSchedule), findsOneWidget);
+      expect(find.text(l.wemustUpdateDeadlines), findsOneWidget);
+      expect(find.byType(SwitchListTile), findsNothing);
+      expect(_control('interval'), findsNothing);
+      expect(_control('check-history'), findsNothing);
+      final settings = _control('online-sync-settings');
+      expect(tester.getTopLeft(settings).dy, greaterThan(left.bottom));
+      expect(
+        find.text(l.wemustSyncAttendanceOn(l.wemustEveryHours(12))),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(_control('switch-account')).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(settings).dy),
+      );
+      if (scale == 1) {
+        expect(left.height, inInclusiveRange(40, 64));
+        expect(
+          tester.getSize(find.byType(WemustImportCard)).height,
+          lessThan(480),
+        );
+      }
       expect(
         find.ancestor(of: moodle, matching: find.byType(Tooltip)),
         findsOneWidget,
@@ -624,6 +688,11 @@ void main() {
     await _tap(tester, update);
     expect(_snackText(_l10n.wemustChanges(2, 0, 0)), findsOneWidget);
     expect(_snackText(_moodleSummaryText(_l10n)), findsOneWidget);
+    expect(
+      find.textContaining(_l10n.wemustTimetableCount('2609', 18)),
+      findsOneWidget,
+    );
+    expect(find.textContaining(_l10n.wemustDeadlineCount(8)), findsOneWidget);
 
     ScaffoldMessenger.of(
       tester.element(find.byType(WemustImportCard)),
@@ -658,6 +727,8 @@ void main() {
     expect(find.text(_l10n.moodleSyncSessionExpired), findsWidgets);
     final relogin = _control('moodle-relogin');
     expect(relogin, findsOneWidget);
+    await _tap(tester, _control('online-sync-settings'));
+    expect(find.text(_l10n.moodleSyncSessionExpired), findsWidgets);
     await _tap(tester, relogin);
     expect(find.text(_l10n.wemustSignInTitle), findsOneWidget);
     expect(
@@ -725,53 +796,73 @@ void main() {
     final interval = _control('interval');
     final wifi = _control('wifi-only');
     expect(interval, findsNothing);
-    await _tap(tester, _control('auto-update'));
+    await _tap(tester, _control('online-sync-settings'));
     expect(
-      tester
-          .widget<SegmentedButton<WemustAutoUpdateInterval>>(interval)
-          .selected,
-      {WemustAutoUpdateInterval.every12Hours},
+      tester.state<FormFieldState<WemustAutoUpdateInterval>>(interval).value,
+      WemustAutoUpdateInterval.every12Hours,
     );
-
+    expect(tester.getSize(_control('auto-update')).width, 720 - 32);
     await _tap(tester, wifi);
     expect(notifier.settings.wifiOnly, isTrue);
+    final stored = SettingsService();
     for (final (hours, value) in const [
       (6, WemustAutoUpdateInterval.every6Hours),
       (24, WemustAutoUpdateInterval.every24Hours),
       (12, WemustAutoUpdateInterval.every12Hours),
+      (0, WemustAutoUpdateInterval.manualOnly),
+      (6, WemustAutoUpdateInterval.every6Hours),
     ]) {
-      await _tap(
-        tester,
-        find.descendant(
-          of: interval,
-          matching: find.text(_l10n.wemustHours(hours)),
-        ),
-      );
+      await _tap(tester, interval);
+      final label = hours == 0
+          ? _l10n.wemustManualOnly
+          : _l10n.wemustHours(hours);
+      await _tap(tester, find.text(label).last);
       expect(notifier.settings.autoUpdateInterval, value);
-      expect(tester.widget<SwitchListTile>(wifi).value, isTrue);
+      final saved = await stored.loadWemustSyncSettings();
+      expect(saved.autoUpdateInterval, value);
+      expect(saved.wifiOnly, isTrue);
+      if (hours == 0) {
+        expect(wifi, findsNothing);
+      } else {
+        expect(tester.widget<SwitchListTile>(wifi).value, isTrue);
+      }
     }
-    await _tap(
-      tester,
-      find.descendant(
-        of: interval,
-        matching: find.text(_l10n.wemustManualOnly),
-      ),
-    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     expect(
-      notifier.settings.autoUpdateInterval,
-      WemustAutoUpdateInterval.manualOnly,
+      find.text(_l10n.wemustSyncAttendanceOn(_l10n.wemustEveryHours(6))),
+      findsOneWidget,
     );
-    expect(wifi, findsNothing);
-    await _tap(
-      tester,
-      find.descendant(of: interval, matching: find.text(_l10n.wemustHours(6))),
-    );
-    expect(tester.widget<SwitchListTile>(wifi).value, isTrue);
-    await _tap(tester, _control('auto-update'));
     expect(interval, findsNothing);
     expect(wifi, findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'desktop secondary click returns from Moodle status to the card',
+    (tester) async {
+      final notifier = _FakeWemustNotifier();
+      await _pump(tester, notifier, desktop: true, size: const Size(1100, 850));
+      await _tap(tester, _control('moodle-sync'));
+      await _tap(tester, _control('online-sync-settings'));
+      expect(
+        find.descendant(
+          of: find.byType(SettingsSubpanel),
+          matching: find.textContaining(_moodleSummaryText(_l10n)),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining(_l10n.moodleLastSynced('')), findsOneWidget);
+      await tester.tapAt(
+        const Offset(32, 160),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(WemustSyncSettingsPage), findsNothing);
+      expect(_control('moodle-sync').hitTestable(), findsOneWidget);
+    },
+  );
 
   testWidgets('identity visibility survives a reload and can be restored', (
     tester,
@@ -887,7 +978,7 @@ void main() {
       final l10n = lookupAppLocalizations(locale);
       expect(
         tester.getSize(_control('update')).width,
-        tester.getSize(_control('switch-account')).width,
+        tester.getSize(_control('moodle-sync')).width,
       );
       final scrollable = find
           .descendant(
@@ -907,25 +998,43 @@ void main() {
         );
         expect(material.color?.a, closeTo(.6, .001));
         await tester.scrollUntilVisible(
-          _control('auto-update').hitTestable(),
+          _control('online-sync-settings').hitTestable(),
           150,
           scrollable: scrollable,
         );
       }
-      await _tap(tester, _control('auto-update'));
-      await tester.ensureVisible(_control('interval'));
-      await tester.pumpAndSettle();
-      expect(
-        tester.getTopLeft(_control('interval')).dy -
-            tester.getBottomLeft(_control('auto-update')).dy,
-        greaterThanOrEqualTo(12),
+      await _tap(tester, _control('online-sync-settings'));
+      expect(find.byType(WemustSyncSettingsPage), findsOneWidget);
+      expect(find.text(l10n.wemustOnlineSyncSettings), findsOneWidget);
+      final pageScroll = find
+          .descendant(
+            of: find.byType(WemustSyncSettingsPage),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        _control('interval'),
+        140,
+        scrollable: pageScroll,
       );
-      if (narrow) {
-        expect(
-          tester.widget(_control('interval')),
-          isA<DropdownButtonFormField<WemustAutoUpdateInterval>>(),
-        );
-      }
+      expect(
+        tester.widget(_control('interval')),
+        isA<DropdownButtonFormField<WemustAutoUpdateInterval>>(),
+      );
+      expect(
+        tester.getTopLeft(_control('interval')).dx -
+            tester.getTopLeft(_control('auto-update')).dx,
+        16,
+      );
+      await tester.scrollUntilVisible(
+        _control('check-history'),
+        180,
+        scrollable: pageScroll,
+      );
+      await tester.pumpAndSettle();
+      expect(_control('check-history').hitTestable(), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
       await tester.scrollUntilVisible(

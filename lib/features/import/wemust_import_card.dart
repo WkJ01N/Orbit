@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
-import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
 import 'package:orbit/features/import/wemust_exam_diagnostics.dart';
-import 'package:orbit/features/session/wemust_attendance_batch.dart';
+import 'package:orbit/features/import/wemust_sync_feedback.dart';
+import 'package:orbit/features/import/wemust_sync_settings_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/navigation_providers.dart';
@@ -22,7 +23,6 @@ class WemustImportCard extends ConsumerStatefulWidget {
 }
 
 class _WemustImportCardState extends ConsumerState<WemustImportCard> {
-  bool _expanded = false;
   bool _updating = false;
   bool _moodleUpdating = false;
   bool _accountAction = false;
@@ -163,7 +163,6 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
       if (!mounted || confirmed != true) return;
       await ref.read(wemustSyncProvider.notifier).signOut();
       _manualError = null;
-      _expanded = false;
     } catch (_) {
       if (mounted) _showSettingsError();
     } finally {
@@ -171,19 +170,13 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     }
   }
 
-  Future<void> _save(
-    WemustSyncSettings Function(WemustSyncSettings) update,
-  ) async {
-    try {
-      await ref.read(wemustSyncProvider.notifier).updateSettings(update);
-    } catch (_) {
-      if (mounted) _showSettingsError();
-    }
-  }
-
   Future<void> _setStudentIdentityHidden(bool hidden) async {
     setState(() => _pendingHideStudentIdentity = hidden);
-    await _save((settings) => settings.copyWith(hideStudentIdentity: hidden));
+    await saveWemustSettings(
+      context,
+      ref,
+      (settings) => settings.copyWith(hideStudentIdentity: hidden),
+    );
     if (mounted) setState(() => _pendingHideStudentIdentity = null);
   }
 
@@ -269,7 +262,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
             child: failed
                 ? Padding(
                     padding: const EdgeInsets.only(top: 14),
-                    child: _Notice(
+                    child: WemustSyncNotice(
                       message: l.wemustLoginUnavailable,
                       action: TextButton(
                         onPressed: () => ref.invalidate(wemustSyncProvider),
@@ -303,10 +296,11 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
     final failure =
         _pausedCode(settings.autoUpdatePausedReason) ??
         _manualError ??
-        (current.lastErrorWasManual || _needsSignIn(current.lastError?.code)
+        (current.lastErrorWasManual ||
+                wemustNeedsSignIn(current.lastError?.code)
             ? current.lastError?.code
             : null);
-    final needsSignIn = _needsSignIn(failure);
+    final needsSignIn = wemustNeedsSignIn(failure);
     final moodleFailure = current.moodleLastError?.code;
     final moodleErrorInAccountNotice =
         moodleFailure != null && moodleFailure == failure && needsSignIn;
@@ -327,16 +321,39 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
         colors.onPrimaryContainer,
       ),
     };
+    final showNumber =
+        !hideStudentIdentity &&
+        settings.studentName != null &&
+        settings.studentName != settings.studentNo;
+    final hours = settings.autoUpdateInterval.duration?.inHours;
+    final interval = hours == null
+        ? l.wemustManualOnlyDescription
+        : l.wemustEveryHours(hours);
+    final summary = settings.lastSummary;
+    final moodle = settings.moodleLastSummary;
+    final timetableCheck = settings.lastCheckedAt;
+    final moodleCheck = settings.moodleSyncEnabled
+        ? settings.moodleLastCheckedAt
+        : null;
+    final checked =
+        moodleCheck != null &&
+            (timetableCheck == null || moodleCheck.isAfter(timetableCheck))
+        ? moodleCheck
+        : timetableCheck;
+    final counts = [
+      if (summary != null)
+        l.wemustTimetableCount(summary.termCode, summary.total),
+      if (settings.moodleSyncEnabled && moodleFailure == null && moodle != null)
+        l.wemustDeadlineCount(moodle.total),
+    ];
     final details = [
-      if (!hideStudentIdentity &&
-          settings.studentName != null &&
-          settings.studentNo != null &&
-          settings.studentName != settings.studentNo)
-        settings.studentNo!,
-      if (settings.lastCheckedAt case final checked?)
-        l.wemustLastChecked(_dateLabel(context, checked)),
-      if (settings.lastUpdatedAt case final updated?)
-        l.wemustLastUpdated(_dateLabel(context, updated)),
+      if (counts.isNotEmpty)
+        counts.join(localeListSeparator(Localizations.localeOf(context))),
+      if (checked != null)
+        l.wemustLastChecked(wemustDateLabel(context, checked))
+      else if (settings.lastUpdatedAt case final updated?)
+        l.wemustLastUpdated(wemustDateLabel(context, updated)),
+      if (!settings.moodleSyncEnabled) l.wemustMoodleDisabled,
     ];
     final selectedTerm = settings.selectedTerm ?? '';
     final terms = {...settings.availableTerms, selectedTerm}..remove('');
@@ -344,12 +361,12 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: _AccountHeading(
             title: hideStudentIdentity
                 ? l.wemustAccount
                 : settings.studentName ?? settings.studentNo ?? l.wemustAccount,
-            subtitle: details.isEmpty ? null : details.join('\n'),
+            subtitle: showNumber ? settings.studentNo : null,
             action: IconButton(
               key: const Key('wemust-privacy-toggle'),
               icon: Icon(
@@ -391,7 +408,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
               ? Padding(
                   key: ValueKey(failure),
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: _Notice(
+                  child: WemustSyncNotice(
                     message: _errorMessage(l, failure),
                     warning: needsSignIn,
                     action: needsSignIn
@@ -428,55 +445,34 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                     DropdownMenuItem(value: term, child: Text(term)),
                 ],
                 onChanged: enabled
-                    ? (term) => _save(
+                    ? (term) => saveWemustSettings(
+                        context,
+                        ref,
                         (s) =>
                             s.copyWith(selectedTerm: term == '' ? null : term),
                       )
                     : null,
               ),
-              _ActionRow(
-                children: [
-                  FilledButton.icon(
-                    key: const Key('wemust-update'),
-                    icon: _syncIcon(
-                      _updating || current.isSyncing,
-                      Icons.sync_rounded,
-                    ),
-                    onPressed: enabled ? _update : null,
-                    label: _SyncLabel(
-                      l.wemustUpdateSchedule,
-                      other: !settings.moodleSyncEnabled
-                          ? null
-                          : moodleBusy
-                          ? l.moodleSyncInProgress
-                          : l.moodleSyncTitle,
-                    ),
-                  ),
-                  OutlinedButton(
-                    key: const Key('wemust-switch-account'),
-                    onPressed: _accountAction ? null : _signOut,
-                    child: Text(
-                      l.wemustSwitchAccount,
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ],
+              _SyncActions(
+                updating: _updating || current.isSyncing,
+                moodleUpdating: moodleBusy,
+                moodleEnabled: settings.moodleSyncEnabled,
+                onUpdate: enabled ? _update : null,
+                onMoodleUpdate: enabled && settings.moodleSyncEnabled
+                    ? _syncMoodle
+                    : null,
               ),
-              if (settings.lastSummary case final summary?)
+              if (details.isNotEmpty)
                 Row(
                   children: [
                     Expanded(
                       child: Text(
-                        l.wemustSummary(
-                          summary.termCode,
-                          summary.total,
-                          _changes(l, summary),
-                        ),
+                        details.join('\n'),
                         style: _secondaryStyle(context),
                       ),
                     ),
                     if (wemustExamDiagnosticsText(l, summary)
-                        case final details?)
+                        case final diagnostics?)
                       IconButton(
                         tooltip: l.wemustExamDiagnostics,
                         icon: const Icon(Icons.info_outline),
@@ -485,7 +481,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                           builder: (context) => AlertDialog(
                             scrollable: true,
                             title: Text(l.wemustExamDiagnostics),
-                            content: SelectableText(details),
+                            content: SelectableText(diagnostics),
                             actions: [
                               TextButton(
                                 onPressed: () => Navigator.pop(context),
@@ -501,296 +497,46 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                       ),
                   ],
                 ),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-        _moodleSettings(
-          context,
-          settings,
-          enabled: enabled,
-          busy: moodleBusy,
-          failure: moodleErrorInAccountNotice ? null : moodleFailure,
-        ),
-        const Divider(height: 1),
-        _autoSettings(context, settings, enabled: enabled),
-        const Divider(height: 1),
-        SwitchListTile(
-          key: const Key('wemust-attendance-toggle'),
-          title: Text(l.attendanceMonitoring),
-          subtitle: Text(l.attendanceMonitoringHint),
-          value: settings.attendanceMonitoringEnabled,
-          onChanged: enabled
-              ? (value) =>
-                    _save((s) => s.copyWith(attendanceMonitoringEnabled: value))
-              : null,
-        ),
-        SettingsSubpanel(
-          expanded: settings.attendanceMonitoringEnabled,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SwitchListTile(
-                key: const Key('wemust-background-checkin'),
-                title: Text(l.attendanceBackground),
-                subtitle: Text(l.attendanceBackgroundHint),
-                value: settings.backgroundCheckInAlertEnabled,
-                onChanged: enabled
-                    ? (value) => _save(
-                        (s) => s.copyWith(backgroundCheckInAlertEnabled: value),
-                      )
-                    : null,
-              ),
-              if (settings.backgroundCheckInAlertEnabled) ...[
-                SwitchListTile(
-                  key: const Key('wemust-strong-first'),
-                  title: Text(l.attendanceStrongFirst),
-                  value: settings.strongAlertFirstCheckIn,
-                  onChanged: enabled
-                      ? (value) => _save(
-                          (s) => s.copyWith(strongAlertFirstCheckIn: value),
-                        )
+              if (settings.moodleSyncEnabled &&
+                  moodleFailure != null &&
+                  !moodleErrorInAccountNotice)
+                WemustSyncNotice.moodle(
+                  l,
+                  moodleFailure,
+                  onRelogin: enabled
+                      ? () => _signIn(studentNo: settings.studentNo)
                       : null,
                 ),
-                SwitchListTile(
-                  key: const Key('wemust-strong-later'),
-                  title: Text(l.attendanceStrongLater),
-                  subtitle: Text(l.attendanceStrongLaterHint),
-                  value: settings.strongAlertSubsequentCheckIn,
-                  onChanged: enabled
-                      ? (value) => _save(
-                          (s) =>
-                              s.copyWith(strongAlertSubsequentCheckIn: value),
-                        )
-                      : null,
-                ),
-              ],
-              if (settings.attendanceMonitoringEnabled)
-                WemustAttendanceHistoryActions(enabled: enabled),
             ],
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _moodleSettings(
-    BuildContext context,
-    WemustSyncSettings settings, {
-    required bool enabled,
-    required bool busy,
-    required WemustAuthErrorCode? failure,
-  }) {
-    final l = AppLocalizations.of(context)!;
-    final summary = settings.moodleLastSummary;
-    final syncedAt = summary?.syncedAt ?? settings.moodleLastUpdatedAt;
-    final details = summary != null && summary.hasChanges
-        ? moodleSyncResultMessage(l, summary)
-        : syncedAt != null
-        ? l.moodleLastSynced(_dateLabel(context, syncedAt))
-        : null;
-    final needsSignIn = _needsSignIn(failure);
-    final actionLabel = busy ? l.moodleSyncInProgress : l.moodleSyncTitle;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SwitchListTile(
-            key: const Key('wemust-moodle-toggle'),
-            contentPadding: EdgeInsets.zero,
-            title: Text(l.moodleSyncTitle),
-            subtitle: Text(l.moodleSyncDescription),
-            value: settings.moodleSyncEnabled,
-            onChanged: enabled
-                ? (value) => _save((s) => s.copyWith(moodleSyncEnabled: value))
-                : null,
+        const Divider(height: 1),
+        ListTile(
+          key: const Key('wemust-online-sync-settings'),
+          leading: const Icon(Icons.tune_rounded),
+          title: Text(l.wemustOnlineSyncSettings),
+          subtitle: Text(
+            settings.attendanceMonitoringEnabled
+                ? l.wemustSyncAttendanceOn(interval)
+                : l.wemustSyncAttendanceOff(interval),
           ),
-          if (settings.moodleSyncEnabled) ...[
-            SwitchListTile(
-              key: const Key('wemust-moodle-shift-midnight'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(l.wemustMoodleShiftMidnight),
-              value: settings.shiftMidnightDeadlines,
-              onChanged: enabled
-                  ? (value) =>
-                        _save((s) => s.copyWith(shiftMidnightDeadlines: value))
-                  : null,
-            ),
-            if (details != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(details, style: _secondaryStyle(context)),
-              ),
-            _NoticeTransition(
-              child: failure == null
-                  ? null
-                  : Padding(
-                      key: ValueKey(failure),
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: _Notice(
-                        message: moodleSyncErrorMessage(l, failure),
-                        warning: needsSignIn,
-                        action: needsSignIn
-                            ? TextButton(
-                                key: const Key('wemust-moodle-relogin'),
-                                onPressed: enabled
-                                    ? () =>
-                                          _signIn(studentNo: settings.studentNo)
-                                    : null,
-                                child: Text(l.wemustRelogin),
-                              )
-                            : null,
-                      ),
-                    ),
-            ),
-            _ActionRow(
-              children: [
-                Tooltip(
-                  message: actionLabel,
-                  excludeFromSemantics: true,
-                  child: FilledButton.icon(
-                    key: const Key('wemust-moodle-sync'),
-                    onPressed: enabled ? _syncMoodle : null,
-                    icon: _syncIcon(busy, Icons.cloud_sync_outlined),
-                    label: _SyncLabel(
-                      actionLabel,
-                      other: l.wemustUpdateSchedule,
-                    ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _accountAction
+              ? null
+              : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => WemustSyncSettingsPage(onRelogin: _signIn),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _autoSettings(
-    BuildContext context,
-    WemustSyncSettings settings, {
-    required bool enabled,
-  }) {
-    final l = AppLocalizations.of(context)!;
-    final duration = settings.autoUpdateInterval.duration;
-    final animation = _motionDuration(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        MergeSemantics(
-          child: Semantics(
-            expanded: _expanded,
-            child: ListTile(
-              key: const Key('wemust-auto-update'),
-              title: Text(l.wemustAutoUpdateTitle),
-              subtitle: Text(
-                duration == null
-                    ? l.wemustManualOnlyDescription
-                    : l.wemustAutoUpdateDescription(
-                        l.wemustEveryHours(duration.inHours),
-                        settings.wifiOnly
-                            ? l.wemustUnmeteredNetwork
-                            : l.wemustAnyNetwork,
-                      ),
-              ),
-              onTap: () => setState(() => _expanded = !_expanded),
-              trailing: AnimatedRotation(
-                turns: _expanded ? .5 : 0,
-                duration: animation,
-                curve: Curves.easeOutCubic,
-                child: const Icon(Icons.expand_more),
-              ),
-            ),
-          ),
         ),
-        _SizeTransition(
-          duration: animation,
-          child: _expanded
-              ? Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _intervalControl(context, settings, enabled: enabled),
-                      _SizeTransition(
-                        duration: animation,
-                        child: duration == null
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: SwitchListTile(
-                                  key: const Key('wemust-wifi-only'),
-                                  title: Text(l.wemustWifiOnly),
-                                  value: settings.wifiOnly,
-                                  contentPadding: EdgeInsets.zero,
-                                  onChanged: enabled
-                                      ? (wifiOnly) => _save(
-                                          (s) => s.copyWith(wifiOnly: wifiOnly),
-                                        )
-                                      : null,
-                                ),
-                              ),
-                      ),
-                    ],
-                  ),
-                )
-              : const SizedBox.shrink(),
+        const Divider(height: 1, indent: 16, endIndent: 16),
+        ListTile(
+          key: const Key('wemust-switch-account'),
+          leading: const Icon(Icons.switch_account_outlined),
+          title: Text(l.wemustSwitchAccount),
+          onTap: _accountAction ? null : _signOut,
         ),
       ],
-    );
-  }
-
-  Widget _intervalControl(
-    BuildContext context,
-    WemustSyncSettings settings, {
-    required bool enabled,
-  }) {
-    final l = AppLocalizations.of(context)!;
-    const key = Key('wemust-interval');
-    const values = WemustAutoUpdateInterval.values;
-    String label(WemustAutoUpdateInterval value) {
-      final hours = value.duration?.inHours;
-      return hours == null ? l.wemustManualOnly : l.wemustHours(hours);
-    }
-
-    void select(WemustAutoUpdateInterval value) {
-      _save((settings) => settings.copyWith(autoUpdateInterval: value));
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth < 360 || _largeText(context)) {
-          return DropdownButtonFormField<WemustAutoUpdateInterval>(
-            key: key,
-            initialValue: settings.autoUpdateInterval,
-            isExpanded: true,
-            items: [
-              for (final value in values)
-                DropdownMenuItem(value: value, child: Text(label(value))),
-            ],
-            onChanged: enabled
-                ? (value) {
-                    if (value != null) select(value);
-                  }
-                : null,
-          );
-        }
-        return SegmentedButton<WemustAutoUpdateInterval>(
-          key: key,
-          showSelectedIcon: false,
-          segments: [
-            for (final value in values)
-              ButtonSegment(value: value, label: Text(label(value))),
-          ],
-          selected: {settings.autoUpdateInterval},
-          onSelectionChanged: enabled
-              ? (values) => select(values.single)
-              : null,
-        );
-      },
     );
   }
 }
@@ -858,35 +604,64 @@ Widget _syncIcon(bool busy, IconData icon) => SizedBox.square(
   child: Center(child: busy ? const _BusyIndicator() : Icon(icon, size: 18)),
 );
 
-/// The two labels can wrap at different widths, especially with large text.
-/// Reserve the taller label's height using the button's actual text style.
-class _SyncLabel extends StatelessWidget {
-  const _SyncLabel(this.text, {required this.other});
-  final String text;
-  final String? other;
+class _SyncActions extends StatelessWidget {
+  const _SyncActions({
+    required this.updating,
+    required this.moodleUpdating,
+    required this.moodleEnabled,
+    required this.onUpdate,
+    required this.onMoodleUpdate,
+  });
+
+  final bool updating;
+  final bool moodleUpdating;
+  final bool moodleEnabled;
+  final VoidCallback? onUpdate;
+  final VoidCallback? onMoodleUpdate;
 
   @override
   Widget build(BuildContext context) {
-    final label = Text(text, textAlign: TextAlign.center);
-    if (other == null) return label;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final painter = TextPainter(
-          text: TextSpan(
-            text: other,
-            style: DefaultTextStyle.of(context).style,
+    final l = AppLocalizations.of(context)!;
+    final style = FilledButton.styleFrom(
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+    );
+    // Keep the two actions aligned even when only one translation wraps.
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              key: const Key('wemust-update'),
+              style: style,
+              icon: _syncIcon(updating, Icons.sync_rounded),
+              onPressed: onUpdate,
+              label: Text(l.wemustUpdateSchedule, textAlign: TextAlign.center),
+            ),
           ),
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-          locale: Localizations.localeOf(context),
-        )..layout(maxWidth: constraints.maxWidth);
-        final height = painter.height;
-        painter.dispose();
-        return ConstrainedBox(
-          constraints: BoxConstraints(minHeight: height),
-          child: Center(widthFactor: 1, heightFactor: 1, child: label),
-        );
-      },
+          Expanded(
+            child: Tooltip(
+              message: !moodleEnabled
+                  ? l.wemustMoodleDisabled
+                  : moodleUpdating
+                  ? l.moodleSyncInProgress
+                  : l.moodleSyncTitle,
+              child: FilledButton.tonalIcon(
+                key: const Key('wemust-moodle-sync'),
+                style: style,
+                onPressed: onMoodleUpdate,
+                icon: _syncIcon(moodleUpdating, Icons.cloud_sync_outlined),
+                label: Text(
+                  l.wemustUpdateDeadlines,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -908,10 +683,7 @@ class _ActionRow extends StatelessWidget {
       }
       return Row(
         spacing: 8,
-        children: [
-          for (final child in children) Expanded(child: child),
-          if (children.length == 1) const Spacer(),
-        ],
+        children: [for (final child in children) Expanded(child: child)],
       );
     },
   );
@@ -942,86 +714,6 @@ class _NoticeTransition extends StatelessWidget {
           ],
         ),
         child: child ?? const SizedBox.shrink(),
-      ),
-    );
-  }
-}
-
-class _SizeTransition extends StatelessWidget {
-  const _SizeTransition({required this.duration, required this.child});
-
-  final Duration duration;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (duration == Duration.zero) return child;
-    return AnimatedSize(
-      alignment: Alignment.topCenter,
-      duration: duration,
-      curve: Curves.easeInOutCubic,
-      child: child,
-    );
-  }
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice({required this.message, this.warning = false, this.action});
-
-  final String message;
-  final bool warning;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final foreground = warning
-        ? colors.onTertiaryContainer
-        : colors.onErrorContainer;
-    final style = theme.textTheme.bodyMedium?.copyWith(color: foreground);
-    final firstLineHeight =
-        MediaQuery.textScalerOf(context).scale(style?.fontSize ?? 14) *
-        (style?.height ?? 1.4);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: warning ? colors.tertiaryContainer : colors.errorContainer,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 8,
-          children: [
-            ExcludeSemantics(
-              child: SizedBox(
-                height: firstLineHeight,
-                child: Center(
-                  child: Icon(
-                    warning
-                        ? Icons.warning_amber_rounded
-                        : Icons.error_outline_rounded,
-                    color: foreground,
-                    size: 20,
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(message, style: style),
-                  ),
-                  ?action,
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1171,7 +863,9 @@ class _WemustLoginDialogState extends ConsumerState<_WemustLoginDialog> {
                     : Padding(
                         key: ValueKey(_failure),
                         padding: const EdgeInsets.only(top: 12),
-                        child: _Notice(message: _errorMessage(l, _failure!)),
+                        child: WemustSyncNotice(
+                          message: _errorMessage(l, _failure!),
+                        ),
                       ),
               ),
             ],
@@ -1310,16 +1004,6 @@ TextStyle? _secondaryStyle(BuildContext context) {
   );
 }
 
-String _dateLabel(BuildContext context, DateTime date) {
-  final local = date.toLocal();
-  final l = MaterialLocalizations.of(context);
-  final time = l.formatTimeOfDay(
-    TimeOfDay.fromDateTime(local),
-    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-  );
-  return '${l.formatCompactDate(local)} $time';
-}
-
 String _changes(AppLocalizations l, WemustSyncSummary summary) =>
     summary.hasChanges
     ? l.wemustChanges(summary.added, summary.updated, summary.removed)
@@ -1363,16 +1047,6 @@ WemustAuthErrorCode? _pausedCode(String? reason) => switch (reason) {
   'account_locked' => WemustAuthErrorCode.accountLocked,
   'captcha_required' => WemustAuthErrorCode.captchaRequired,
   _ => null,
-};
-
-bool _needsSignIn(WemustAuthErrorCode? code) => switch (code) {
-  WemustAuthErrorCode.invalidCredentials ||
-  WemustAuthErrorCode.missingCredentials ||
-  WemustAuthErrorCode.accountLocked ||
-  WemustAuthErrorCode.captchaRequired ||
-  WemustAuthErrorCode.tokenMissing ||
-  WemustAuthErrorCode.tokenExpired => true,
-  _ => false,
 };
 
 String _errorMessage(AppLocalizations l, WemustAuthErrorCode code) =>

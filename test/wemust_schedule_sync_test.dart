@@ -353,6 +353,28 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test(
+    'fresh and missing WeMUST settings have the same sync defaults',
+    () async {
+      for (final settings in [
+        const WemustSyncSettings(),
+        WemustSyncSettings.fromJson(const {}),
+        await SettingsService().loadWemustSyncSettings(),
+      ]) {
+        expect(settings.moodleSyncEnabled, isTrue);
+        expect(settings.shiftMidnightDeadlines, isTrue);
+        expect(
+          settings.autoUpdateInterval,
+          WemustAutoUpdateInterval.every12Hours,
+        );
+        expect(settings.attendanceMonitoringEnabled, isTrue);
+        expect(settings.backgroundCheckInAlertEnabled, isTrue);
+        expect(settings.strongAlertFirstCheckIn, isFalse);
+        expect(settings.strongAlertSubsequentCheckIn, isFalse);
+      }
+    },
+  );
+
   group('incremental plan', () {
     test(
       'migrates tagged exams and preserves both sides through seat changes and clearing',

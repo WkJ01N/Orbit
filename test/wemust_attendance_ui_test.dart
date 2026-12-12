@@ -198,6 +198,7 @@ final _edit = find.ancestor(
   matching: find.byType(OutlinedButton),
 );
 final _toggle = find.byKey(const Key('wemust-attendance-toggle'));
+final _onlineSettings = find.byKey(const Key('wemust-online-sync-settings'));
 
 Finder _in(Finder root, String text) =>
     find.descendant(of: root, matching: find.text(text));
@@ -748,6 +749,8 @@ void main() {
           ],
           size: const Size(550, 1050),
         );
+        expect(history, findsNothing);
+        await _tap(tester, _onlineSettings);
         await _tap(tester, history);
         expect(gridToggle, findsNothing);
         expect(_in(find.byType(SimpleDialog), '2609'), findsOneWidget);
@@ -795,6 +798,7 @@ void main() {
             historical,
           ],
         );
+        await _tap(tester, _onlineSettings);
         final run = f.monitor.runBatchCheck(
           scope: WemustAttendanceBatchScope.term,
           termCode: ' 2602 ',
@@ -853,6 +857,7 @@ void main() {
             _course.copyWith(id: 'exam', kind: SessionKind.exam),
           ],
         );
+        await _tap(tester, _onlineSettings);
         final background = find.byKey(const Key('wemust-background-checkin'));
         final first = find.byKey(const Key('wemust-strong-first'));
         final later = find.byKey(const Key('wemust-strong-later'));
@@ -994,6 +999,7 @@ void main() {
           ],
           size: const Size(550, 1050),
         );
+        await _tap(tester, _onlineSettings);
         await _tap(tester, history);
         expect(find.text('检查本周已结束课程'), findsOneWidget);
         expect(find.text('检查全部学期已结束课程'), findsOneWidget);
@@ -1535,6 +1541,8 @@ void main() {
       );
       expect(_banner, findsOneWidget);
       expect(f.state.isMonitoring, isTrue);
+      expect(_toggle, findsNothing);
+      await _tap(tester, _onlineSettings);
       expect(_in(_toggle, '课堂考勤监测'), findsOneWidget);
       await _tap(tester, _toggle);
       expect(tester.widget<SwitchListTile>(_toggle).value, isFalse);
@@ -1543,6 +1551,9 @@ void main() {
             .attendanceMonitoringEnabled,
         isFalse,
       );
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('考勤监测已关闭'), findsOneWidget);
       expect(_banner, findsNothing);
       expect(f.state.isMonitoring, isFalse);
       expect(f.state.bySession, isEmpty);
@@ -1550,7 +1561,11 @@ void main() {
       await f.tick(tester, const Duration(minutes: 6));
       expect(f.client.globalReads, before);
       f.client.end = _time(9, 30);
+      await _tap(tester, _onlineSettings);
       await _tap(tester, _toggle);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('考勤监测已开启'), findsOneWidget);
       expect(f.state.isMonitoring, isTrue);
       expect(f.client.globalReads, before + 1);
       expect(_banner, findsOneWidget);
