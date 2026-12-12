@@ -341,12 +341,13 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
         ? moodleCheck
         : timetableCheck;
     final counts = [
-      if (summary != null)
+      if (summary != null && current.lastError == null)
         l.wemustTimetableCount(summary.termCode, summary.total),
       if (settings.moodleSyncEnabled && moodleFailure == null && moodle != null)
         l.wemustDeadlineCount(moodle.total),
     ];
     final details = [
+      if (current.lastError != null && failure == null) l.wemustSyncFailed,
       if (counts.isNotEmpty)
         counts.join(localeListSeparator(Localizations.localeOf(context))),
       if (checked != null)
@@ -529,7 +530,7 @@ class _WemustImportCardState extends ConsumerState<WemustImportCard> {
                   ),
                 ),
         ),
-        const Divider(height: 1, indent: 16, endIndent: 16),
+        const Divider(height: 1),
         ListTile(
           key: const Key('wemust-switch-account'),
           leading: const Icon(Icons.switch_account_outlined),

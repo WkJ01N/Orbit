@@ -1414,6 +1414,18 @@ abstract class AppLocalizations {
   /// **'Automatic updates'**
   String get wemustAutoUpdateTitle;
 
+  /// No description provided for @wemustAutoUpdateHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Update the timetable on a schedule and include Moodle deadlines when enabled.'**
+  String get wemustAutoUpdateHint;
+
+  /// No description provided for @wemustUpdateInterval.
+  ///
+  /// In en, this message translates to:
+  /// **'Update frequency'**
+  String get wemustUpdateInterval;
+
   /// No description provided for @wemustManualOnly.
   ///
   /// In en, this message translates to:
@@ -1435,7 +1447,7 @@ abstract class AppLocalizations {
   /// No description provided for @wemustHours.
   ///
   /// In en, this message translates to:
-  /// **'{hours, plural, =1{1 hour} other{{hours} hours}}'**
+  /// **'{hours, plural, =1{Every hour} other{Every {hours} hours}}'**
   String wemustHours(int hours);
 
   /// No description provided for @wemustUnmeteredNetwork.

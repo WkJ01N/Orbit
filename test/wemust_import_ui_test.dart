@@ -9,6 +9,7 @@ import 'package:orbit/core/desktop/desktop_right_click_back.dart';
 import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
+import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/features/import/import_page.dart';
 import 'package:orbit/features/import/wemust_import_card.dart';
@@ -70,6 +71,7 @@ class _FakeWemustNotifier extends WemustSyncNotifier {
   final _settingsService = SettingsService();
   final bool signedIn;
   final String? pauseReason;
+  WemustClientException? automaticError;
   WemustClientException? loginError;
   WemustClientException? moodleError;
   Completer<void>? loginGate;
@@ -93,6 +95,7 @@ class _FakeWemustNotifier extends WemustSyncNotifier {
     final saved = await _settingsService.loadWemustSyncSettings();
     return WemustSyncState(
       isSignedIn: signedIn,
+      lastError: automaticError,
       settings: saved.copyWith(
         availableTerms: const ['2609', '2602'],
         studentName: signedIn ? _studentName : null,
@@ -714,6 +717,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'a failed automatic timetable check still shows fresh Moodle results',
+    (tester) async {
+      await SettingsService().saveWemustSyncSettings(
+        WemustSyncSettings(
+          lastSummary: _summary(),
+          moodleLastSummary: _moodleSummary,
+        ),
+      );
+      final notifier = _FakeWemustNotifier()
+        ..automaticError = const WemustClientException(
+          WemustAuthErrorCode.networkError,
+          'Raw error',
+        );
+      await _pump(tester, notifier);
+      expect(find.textContaining(_l10n.wemustSyncFailed), findsOneWidget);
+      expect(
+        find.textContaining(_l10n.wemustDeadlineCount(_moodleSummary.total)),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(_l10n.wemustTimetableCount('2609', 18)),
+        findsNothing,
+      );
+      expect(find.textContaining('Raw error'), findsNothing);
+      expect(_control('relogin'), findsNothing);
+    },
+  );
+
   testWidgets('standalone Moodle authentication error offers sign in again', (
     tester,
   ) async {
@@ -775,11 +807,95 @@ void main() {
     },
   );
 
+  testWidgets(
+    'sync entry has full dividers and switches meet their panels directly',
+    (tester) async {
+      await _pump(tester, _FakeWemustNotifier(), size: const Size(540, 1600));
+      final entry = _control('online-sync-settings');
+      final bounds = tester.getRect(entry);
+      final dividers = find.descendant(
+        of: find.byType(WemustImportCard),
+        matching: find.byType(Divider),
+      );
+      final lines = [
+        for (var i = 0; i < dividers.evaluate().length; i++) dividers.at(i),
+      ];
+      for (final edge in [bounds.top, bounds.bottom]) {
+        final line = lines.singleWhere((finder) {
+          final rect = tester.getRect(finder);
+          return rect.top == edge || rect.bottom == edge;
+        });
+        final divider = tester.widget<Divider>(line);
+        expect(tester.getSize(line).width, bounds.width);
+        expect(divider.height, 1);
+        expect(divider.indent ?? 0, 0);
+        expect(divider.endIndent ?? 0, 0);
+      }
+
+      await _tap(tester, entry);
+      expect(find.byType(SettingsGroup), findsNWidgets(3));
+      for (final name in [
+        'moodle-toggle',
+        'auto-update-toggle',
+        'attendance-toggle',
+      ]) {
+        final toggle = _control(name);
+        final group = find.ancestor(
+          of: toggle,
+          matching: find.byType(SettingsGroup),
+        );
+        final panel = find.descendant(
+          of: group,
+          matching: find.byType(SettingsSubpanel),
+        );
+        expect(tester.widget<SettingsGroup>(group).divided, isFalse);
+        expect(tester.widget<SettingsSubpanel>(panel).expanded, isTrue);
+        expect(tester.getTopLeft(panel).dy, tester.getBottomLeft(toggle).dy);
+      }
+      final inner = find.descendant(
+        of: _control('auto-update'),
+        matching: find.byType(Divider),
+      );
+      expect(tester.widget<Divider>(inner).indent, 16);
+      expect(tester.widget<Divider>(inner).endIndent, 16);
+      expect(
+        tester.getTopLeft(inner).dy,
+        greaterThan(tester.getBottomLeft(_control('interval')).dy),
+      );
+      expect(
+        tester.getBottomLeft(inner).dy,
+        tester.getTopLeft(_control('wifi-only')).dy,
+      );
+    },
+  );
+
+  testWidgets('legacy manual-only settings resume at twelve hours', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      WemustSyncSettings.storageKey: '{"autoUpdateInterval":"manualOnly"}',
+    });
+    await _pump(tester, _FakeWemustNotifier());
+    await _tap(tester, _control('online-sync-settings'));
+    final toggle = _control('auto-update-toggle');
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    await _tap(tester, toggle);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(
+      (await SettingsService().loadWemustSyncSettings()).autoUpdateInterval,
+      WemustAutoUpdateInterval.every12Hours,
+    );
+  });
+
   testWidgets('update intervals persist and control the Wi-Fi option', (
     tester,
   ) async {
     final notifier = _FakeWemustNotifier();
-    await _pump(tester, notifier, size: const Size(1100, 900));
+    final container = await _pump(
+      tester,
+      notifier,
+      size: const Size(1100, 900),
+    );
     final card = find.descendant(
       of: find.byType(WemustImportCard),
       matching: find.byType(Card),
@@ -794,9 +910,29 @@ void main() {
       BorderRadius.circular(16),
     );
     final interval = _control('interval');
+    final auto = _control('auto-update-toggle');
     final wifi = _control('wifi-only');
     expect(interval, findsNothing);
     await _tap(tester, _control('online-sync-settings'));
+    expect(tester.widget<SwitchListTile>(auto).value, isTrue);
+    expect(find.text(_l10n.wemustAutoUpdateHint), findsOneWidget);
+    final dropdown = find.descendant(
+      of: interval,
+      matching: find.byWidgetPredicate(
+        (w) => w is DropdownButton<WemustAutoUpdateInterval>,
+      ),
+    );
+    expect(
+      tester
+          .widget<DropdownButton<WemustAutoUpdateInterval>>(dropdown)
+          .items!
+          .map((item) => item.value),
+      [
+        WemustAutoUpdateInterval.every6Hours,
+        WemustAutoUpdateInterval.every12Hours,
+        WemustAutoUpdateInterval.every24Hours,
+      ],
+    );
     expect(
       tester.state<FormFieldState<WemustAutoUpdateInterval>>(interval).value,
       WemustAutoUpdateInterval.every12Hours,
@@ -809,24 +945,47 @@ void main() {
       (6, WemustAutoUpdateInterval.every6Hours),
       (24, WemustAutoUpdateInterval.every24Hours),
       (12, WemustAutoUpdateInterval.every12Hours),
-      (0, WemustAutoUpdateInterval.manualOnly),
       (6, WemustAutoUpdateInterval.every6Hours),
     ]) {
       await _tap(tester, interval);
-      final label = hours == 0
-          ? _l10n.wemustManualOnly
-          : _l10n.wemustHours(hours);
+      final label = _l10n.wemustHours(hours);
       await _tap(tester, find.text(label).last);
       expect(notifier.settings.autoUpdateInterval, value);
       final saved = await stored.loadWemustSyncSettings();
       expect(saved.autoUpdateInterval, value);
       expect(saved.wifiOnly, isTrue);
-      if (hours == 0) {
-        expect(wifi, findsNothing);
-      } else {
-        expect(tester.widget<SwitchListTile>(wifi).value, isTrue);
-      }
+      expect(tester.widget<SwitchListTile>(wifi).value, isTrue);
     }
+    await _tap(tester, auto);
+    expect(tester.widget<SwitchListTile>(auto).value, isFalse);
+    expect(interval.hitTestable(), findsNothing);
+    expect(wifi.hitTestable(), findsNothing);
+    expect(
+      (await stored.loadWemustSyncSettings()).autoUpdateInterval,
+      WemustAutoUpdateInterval.manualOnly,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    container.invalidate(wemustSyncProvider);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        _l10n.wemustSyncAttendanceOn(_l10n.wemustManualOnlyDescription),
+      ),
+      findsOneWidget,
+    );
+    await _tap(tester, _control('online-sync-settings'));
+    expect(tester.widget<SwitchListTile>(auto).value, isFalse);
+    await _tap(tester, auto);
+    expect(
+      tester.state<FormFieldState<WemustAutoUpdateInterval>>(interval).value,
+      WemustAutoUpdateInterval.every6Hours,
+    );
+    expect(tester.widget<SwitchListTile>(wifi).value, isTrue);
+    expect(
+      (await stored.loadWemustSyncSettings()).autoUpdateInterval,
+      WemustAutoUpdateInterval.every6Hours,
+    );
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(
@@ -1023,7 +1182,7 @@ void main() {
       );
       expect(
         tester.getTopLeft(_control('interval')).dx -
-            tester.getTopLeft(_control('auto-update')).dx,
+            tester.getTopLeft(_control('wifi-only')).dx,
         16,
       );
       await tester.scrollUntilVisible(

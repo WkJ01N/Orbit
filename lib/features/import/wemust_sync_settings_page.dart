@@ -44,6 +44,7 @@ class WemustSyncSettingsPage extends ConsumerWidget {
   ) {
     final l = AppLocalizations.of(context)!;
     final settings = current.settings;
+    final autoUpdateEnabled = settings.autoUpdateInterval.duration != null;
     final enabled =
         current.isSignedIn && !current.isSyncing && !current.isMoodleSyncing;
 
@@ -71,7 +72,6 @@ class WemustSyncSettingsPage extends ConsumerWidget {
       children: [
         SettingsGroup(
           horizontalMargin: 0,
-          divided: settings.moodleSyncEnabled,
           children: [
             toggle(
               'wemust-moodle-toggle',
@@ -105,54 +105,68 @@ class WemustSyncSettingsPage extends ConsumerWidget {
         SettingsGroup(
           key: const Key('wemust-auto-update'),
           horizontalMargin: 0,
-          divided: true,
           children: [
-            SettingsFormFields(
-              children: [
-                PageModule(
-                  child: DropdownButtonFormField<WemustAutoUpdateInterval>(
-                    key: const Key('wemust-interval'),
-                    initialValue: settings.autoUpdateInterval,
-                    decoration: InputDecoration(
-                      labelText: l.wemustAutoUpdateTitle,
-                    ),
-                    isExpanded: true,
-                    items: [
-                      for (final interval in WemustAutoUpdateInterval.values)
-                        DropdownMenuItem(
-                          value: interval,
-                          child: Text(
-                            interval.duration == null
-                                ? l.wemustManualOnly
-                                : l.wemustHours(interval.duration!.inHours),
-                          ),
-                        ),
-                    ],
-                    onChanged: enabled
-                        ? (value) {
-                            if (value != null) {
-                              save(
-                                (s) => s.copyWith(autoUpdateInterval: value),
-                              );
-                            }
-                          }
-                        : null,
-                  ),
-                ),
-              ],
-            ),
-            if (settings.autoUpdateInterval.duration != null)
-              toggle(
-                'wemust-wifi-only',
-                l.wemustWifiOnly,
-                settings.wifiOnly,
-                (s, v) => s.copyWith(wifiOnly: v),
+            toggle(
+              'wemust-auto-update-toggle',
+              l.wemustAutoUpdateTitle,
+              autoUpdateEnabled,
+              (s, v) => s.copyWith(
+                autoUpdateInterval: v
+                    ? s.lastAutoUpdateInterval
+                    : WemustAutoUpdateInterval.manualOnly,
               ),
+              hint: l.wemustAutoUpdateHint,
+            ),
+            SettingsSubpanel(
+              expanded: autoUpdateEnabled,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: PageModule(
+                      child: DropdownButtonFormField<WemustAutoUpdateInterval>(
+                        key: const Key('wemust-interval'),
+                        initialValue: settings.lastAutoUpdateInterval,
+                        decoration: InputDecoration(
+                          labelText: l.wemustUpdateInterval,
+                        ),
+                        isExpanded: true,
+                        items: [
+                          for (final interval
+                              in WemustAutoUpdateInterval.values)
+                            if (interval.duration case final duration?)
+                              DropdownMenuItem(
+                                value: interval,
+                                child: Text(l.wemustHours(duration.inHours)),
+                              ),
+                        ],
+                        onChanged: enabled && autoUpdateEnabled
+                            ? (value) {
+                                if (value != null) {
+                                  save(
+                                    (s) =>
+                                        s.copyWith(autoUpdateInterval: value),
+                                  );
+                                }
+                              }
+                            : null,
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1, indent: 16, endIndent: 16),
+                  toggle(
+                    'wemust-wifi-only',
+                    l.wemustWifiOnly,
+                    settings.wifiOnly,
+                    (s, v) => s.copyWith(wifiOnly: v),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
         SettingsGroup(
           horizontalMargin: 0,
-          divided: settings.attendanceMonitoringEnabled,
           children: [
             toggle(
               'wemust-attendance-toggle',

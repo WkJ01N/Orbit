@@ -565,6 +565,21 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         lastError: failure,
         lastErrorWasManual: request.manualSchedule,
       );
+      // A temporary timetable outage need not cost a full interval of DDL
+      // updates. Moodle preserves the timetable error and finishes both jobs.
+      if (!request.manualSchedule &&
+          settings.moodleSyncEnabled &&
+          _signOut == null &&
+          (failure.code == WemustAuthErrorCode.networkError ||
+              failure.code == WemustAuthErrorCode.apiError)) {
+        await _performMoodleSync(
+          failed,
+          ref.read(wemustClockProvider)(),
+          request: request,
+          scheduleChanged: scheduleChanged,
+        );
+        return;
+      }
       if (!_disposed) state = AsyncData(failed);
       try {
         if (reason != null) {
@@ -810,6 +825,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       }
       final next = WemustSyncSettings(
         autoUpdateInterval: current.settings.autoUpdateInterval,
+        lastAutoUpdateInterval: current.settings.lastAutoUpdateInterval,
         wifiOnly: current.settings.wifiOnly,
         hideStudentIdentity: current.settings.hideStudentIdentity,
         moodleSyncEnabled: current.settings.moodleSyncEnabled,

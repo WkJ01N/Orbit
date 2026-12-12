@@ -692,6 +692,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wemustAutoUpdateTitle => '自动更新';
 
   @override
+  String get wemustAutoUpdateHint => '按周期更新课表，开启 Moodle 同步后同时更新 DDL。';
+
+  @override
+  String get wemustUpdateInterval => '更新频率';
+
+  @override
   String get wemustManualOnly => '仅手动';
 
   @override
@@ -704,7 +710,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String wemustHours(int hours) {
-    return '$hours 小时';
+    return '每 $hours 小时';
   }
 
   @override
@@ -3945,6 +3951,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get wemustAutoUpdateTitle => '自动更新';
 
   @override
+  String get wemustAutoUpdateHint => '按周期更新课表，开启 Moodle 同步后同时更新 DDL。';
+
+  @override
+  String get wemustUpdateInterval => '更新频率';
+
+  @override
   String get wemustManualOnly => '仅手动';
 
   @override
@@ -3957,7 +3969,7 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String wemustHours(int hours) {
-    return '$hours 小时';
+    return '每 $hours 小时';
   }
 
   @override
@@ -7198,6 +7210,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get wemustAutoUpdateTitle => '自動更新';
 
   @override
+  String get wemustAutoUpdateHint => '按週期更新課表，開啟 Moodle 同步後同時更新 DDL。';
+
+  @override
+  String get wemustUpdateInterval => '更新頻率';
+
+  @override
   String get wemustManualOnly => '僅手動';
 
   @override
@@ -7210,7 +7228,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String wemustHours(int hours) {
-    return '$hours 小時';
+    return '每 $hours 小時';
   }
 
   @override

@@ -161,6 +161,8 @@ class WemustSyncSettings {
     this.selectedTerm,
     this.availableTerms = const [],
     this.autoUpdateInterval = WemustAutoUpdateInterval.every12Hours,
+    WemustAutoUpdateInterval lastAutoUpdateInterval =
+        WemustAutoUpdateInterval.every12Hours,
     this.wifiOnly = false,
     this.autoUpdatePausedReason,
     this.lastCheckedAt,
@@ -180,7 +182,12 @@ class WemustSyncSettings {
     this.moodleLastSummary,
     this.moodleKnownActionableIds = const [],
     this.recentNewMoodleDeadlineIds = const [],
-  });
+  }) : lastAutoUpdateInterval =
+           autoUpdateInterval != WemustAutoUpdateInterval.manualOnly
+           ? autoUpdateInterval
+           : lastAutoUpdateInterval == WemustAutoUpdateInterval.manualOnly
+           ? WemustAutoUpdateInterval.every12Hours
+           : lastAutoUpdateInterval;
 
   static const storageKey = 'wemust_sync_settings_v1';
   static const _unchanged = Object();
@@ -188,6 +195,9 @@ class WemustSyncSettings {
   final String? selectedTerm;
   final List<String> availableTerms;
   final WemustAutoUpdateInterval autoUpdateInterval;
+
+  /// The active period, or the period to restore when automatic updates resume.
+  final WemustAutoUpdateInterval lastAutoUpdateInterval;
   final bool wifiOnly;
   final String? autoUpdatePausedReason;
   final DateTime? lastCheckedAt;
@@ -240,6 +250,7 @@ class WemustSyncSettings {
         ? this.availableTerms
         : List.unmodifiable(availableTerms),
     autoUpdateInterval: autoUpdateInterval ?? this.autoUpdateInterval,
+    lastAutoUpdateInterval: lastAutoUpdateInterval,
     wifiOnly: wifiOnly ?? this.wifiOnly,
     autoUpdatePausedReason: _replaceNullable(
       autoUpdatePausedReason,
@@ -290,6 +301,8 @@ class WemustSyncSettings {
     'selectedTerm': selectedTerm,
     'availableTerms': availableTerms,
     'autoUpdateInterval': autoUpdateInterval.name,
+    if (autoUpdateInterval == WemustAutoUpdateInterval.manualOnly)
+      'lastAutoUpdateInterval': lastAutoUpdateInterval.name,
     'wifiOnly': wifiOnly,
     'autoUpdatePausedReason': autoUpdatePausedReason,
     'lastCheckedAt': lastCheckedAt?.toIso8601String(),
@@ -312,6 +325,11 @@ class WemustSyncSettings {
   factory WemustSyncSettings.fromJson(Map<String, dynamic> json) {
     final terms = json['availableTerms'];
     final reason = _nonEmptyString(json['autoUpdatePausedReason']);
+    WemustAutoUpdateInterval interval(Object? name) =>
+        WemustAutoUpdateInterval.values.firstWhere(
+          (value) => value.name == name,
+          orElse: () => WemustAutoUpdateInterval.every12Hours,
+        );
     List<String> ids(Object? values) => values is List
         ? List.unmodifiable(
             values.map(_nonEmptyString).whereType<String>().toSet(),
@@ -324,10 +342,8 @@ class WemustSyncSettings {
               terms.map(_nonEmptyString).whereType<String>().toSet(),
             )
           : const [],
-      autoUpdateInterval: WemustAutoUpdateInterval.values.firstWhere(
-        (interval) => interval.name == json['autoUpdateInterval'],
-        orElse: () => WemustAutoUpdateInterval.every12Hours,
-      ),
+      autoUpdateInterval: interval(json['autoUpdateInterval']),
+      lastAutoUpdateInterval: interval(json['lastAutoUpdateInterval']),
       wifiOnly: json['wifiOnly'] == true,
       autoUpdatePausedReason: switch (reason) {
         'invalid_credentials' ||

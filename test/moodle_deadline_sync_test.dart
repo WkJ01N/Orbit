@@ -1393,6 +1393,160 @@ void main() {
   });
 
   group('Moodle sync provider', () {
+    for (final changed in [true, false]) {
+      test(
+        'automatic timetable sync checks Moodle once even with changes=$changed',
+        () async {
+          final client = _MoodleClient(_fetchResult(events: [_event('new')]));
+          final harness = _Harness(client: client, database: _Database());
+          harness.timetable.changes = changed;
+          final notifier = await harness.start();
+          await harness.store.saveMoodleToken(_cachedMoodleToken);
+          await notifier.maybeAutoSync();
+          await notifier.maybeAutoSync();
+
+          expect(harness.timetable.syncCalls, 1);
+          expect(client.requestedTokens, [_cachedMoodleToken]);
+          expect(harness.state.settings.lastSummary?.hasChanges, changed);
+          expect(harness.state.settings.moodleLastSummary?.added, 1);
+          expect(
+            harness.container.read(scheduleRefreshProvider),
+            changed ? 1 : 0,
+          );
+          expect(harness.container.read(deadlinesRefreshProvider), 1);
+          expect(harness.reminders.refreshes, 1);
+        },
+      );
+    }
+
+    test(
+      'disabling Moodle prevents both automatic paths from requesting deadlines',
+      () async {
+        final client = _MoodleClient();
+        final harness = _Harness(client: client, database: _Database());
+        final notifier = await harness.start();
+        await notifier.updateSettings(
+          (s) => s.copyWith(moodleSyncEnabled: false),
+        );
+        await notifier.maybeAutoSync();
+        expect(harness.state.settings.lastSummary?.added, 1);
+        harness.now = _now.add(const Duration(hours: 12));
+        harness.timetable.error = WemustAuthErrorCode.networkError;
+        await notifier.maybeAutoSync();
+        await notifier.syncMoodleOnly(manual: false);
+        expect(harness.timetable.syncCalls, 2);
+        expect(harness.state.settings.moodleLastCheckedAt, isNull);
+        expect(client.loginCalls, 0);
+        expect(client.requestedTokens, isEmpty);
+        expect(client.webCalls, 0);
+      },
+    );
+
+    test(
+      'manual-only blocks both automatic paths but permits an explicit update',
+      () async {
+        final client = _MoodleClient();
+        final harness = _Harness(client: client, database: _Database());
+        final notifier = await harness.start();
+        await notifier.updateSettings(
+          (s) => s.copyWith(
+            autoUpdateInterval: WemustAutoUpdateInterval.manualOnly,
+          ),
+        );
+        await notifier.maybeAutoSync();
+        await notifier.syncMoodleOnly(manual: false);
+        expect(harness.timetable.syncCalls, 0);
+        expect(client.loginCalls, 0);
+        expect(client.requestedTokens, isEmpty);
+        expect(client.webCalls, 0);
+        expect(harness.state.settings.lastCheckedAt, isNull);
+        expect(harness.state.settings.moodleLastCheckedAt, isNull);
+        await notifier.syncNow();
+        expect(harness.timetable.syncCalls, 1);
+        expect(client.requestedTokens, hasLength(1));
+      },
+    );
+
+    for (final failure in [
+      WemustAuthErrorCode.networkError,
+      WemustAuthErrorCode.apiError,
+    ]) {
+      test(
+        'automatic timetable ${failure.name} preserves the error and still saves Moodle deadlines',
+        () async {
+          final client = _MoodleClient(_fetchResult(events: [_event('new')]));
+          final harness = _Harness(client: client, database: _Database());
+          final notifier = await harness.start();
+          harness.timetable.error = failure;
+          await notifier.maybeAutoSync();
+          await notifier.maybeAutoSync();
+          expect(harness.timetable.syncCalls, 1);
+          expect(client.requestedTokens, hasLength(1));
+          expect(harness.state.isSyncing, isFalse);
+          expect(harness.state.isMoodleSyncing, isFalse);
+          expect(harness.state.lastError, _error(failure));
+          expect(harness.state.lastErrorWasManual, isFalse);
+          expect(harness.state.moodleLastError, isNull);
+          expect(harness.database.deadlines, contains('moodle:new'));
+          expect(harness.container.read(scheduleRefreshProvider), 0);
+          expect(harness.container.read(deadlinesRefreshProvider), 1);
+          expect(harness.reminders.refreshes, 1);
+          final saved = await SettingsService().loadWemustSyncSettings();
+          expect(saved.lastCheckedAt, _now);
+          expect(saved.moodleLastCheckedAt, _now);
+          expect(saved.moodleLastSummary?.added, 1);
+        },
+      );
+    }
+
+    test(
+      'automatic checks keep independent errors until the next successful interval',
+      () async {
+        final client = _MoodleClient()
+          ..fetchError = WemustAuthErrorCode.networkError;
+        final harness = _Harness(client: client, database: _Database());
+        final notifier = await harness.start();
+        harness.timetable.error = WemustAuthErrorCode.apiError;
+        await notifier.maybeAutoSync();
+        expect(harness.state.lastError, _error(WemustAuthErrorCode.apiError));
+        expect(
+          harness.state.moodleLastError,
+          _error(WemustAuthErrorCode.networkError),
+        );
+        expect(harness.state.isSyncing, isFalse);
+        expect(harness.state.isMoodleSyncing, isFalse);
+        expect(harness.reminders.refreshes, 0);
+
+        harness.now = _now.add(const Duration(hours: 12));
+        harness.timetable.error = null;
+        client.fetchError = null;
+        await notifier.maybeAutoSync();
+        expect(harness.state.lastError, isNull);
+        expect(harness.state.moodleLastError, isNull);
+        expect(harness.state.settings.lastSummary, isNotNull);
+        expect(harness.state.settings.moodleLastSummary, isNotNull);
+      },
+    );
+
+    test(
+      'automatic timetable authentication errors do not trigger another sign-in via Moodle',
+      () async {
+        final client = _MoodleClient();
+        final harness = _Harness(client: client, database: _Database());
+        final notifier = await harness.start();
+        harness.timetable.error = WemustAuthErrorCode.invalidCredentials;
+        await notifier.maybeAutoSync();
+        expect(
+          harness.state.settings.autoUpdatePausedReason,
+          'invalid_credentials',
+        );
+        expect(harness.state.settings.moodleLastCheckedAt, isNull);
+        expect(client.loginCalls, 0);
+        expect(client.requestedTokens, isEmpty);
+        expect(client.webCalls, 0);
+      },
+    );
+
     test(
       'sign-out frees a blocked refresh and rejects late deadlines and tokens',
       () async {
@@ -1507,7 +1661,7 @@ void main() {
     );
 
     test(
-      'a combined update skips Moodle after timetable failure or when disabled',
+      'a manual combined update skips Moodle after timetable failure or when disabled',
       () async {
         final client = _MoodleClient();
         final harness = _Harness(client: client, database: _Database());

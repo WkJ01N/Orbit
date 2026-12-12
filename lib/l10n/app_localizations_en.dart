@@ -761,6 +761,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get wemustAutoUpdateTitle => 'Automatic updates';
 
   @override
+  String get wemustAutoUpdateHint =>
+      'Update the timetable on a schedule and include Moodle deadlines when enabled.';
+
+  @override
+  String get wemustUpdateInterval => 'Update frequency';
+
+  @override
   String get wemustManualOnly => 'Manual';
 
   @override
@@ -782,8 +789,8 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       hours,
       locale: localeName,
-      other: '$hours hours',
-      one: '1 hour',
+      other: 'Every $hours hours',
+      one: 'Every hour',
     );
     return '$_temp0';
   }

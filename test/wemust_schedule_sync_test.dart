@@ -375,6 +375,32 @@ void main() {
     },
   );
 
+  test('manual mode remembers only a valid automatic period', () {
+    for (final period in WemustAutoUpdateInterval.values.where(
+      (value) => value.duration != null,
+    )) {
+      final disabled = WemustSyncSettings(
+        autoUpdateInterval: period,
+      ).copyWith(autoUpdateInterval: WemustAutoUpdateInterval.manualOnly);
+      final restored = WemustSyncSettings.fromJson(
+        disabled.toJson(),
+      ).copyWith(wifiOnly: true);
+      expect(restored.autoUpdateInterval, WemustAutoUpdateInterval.manualOnly);
+      expect(restored.lastAutoUpdateInterval, period);
+    }
+    for (final invalid in [null, 'manualOnly', 'invalid']) {
+      final settings = WemustSyncSettings.fromJson({
+        'autoUpdateInterval': 'manualOnly',
+        'lastAutoUpdateInterval': invalid,
+      });
+      expect(settings.autoUpdateInterval, WemustAutoUpdateInterval.manualOnly);
+      expect(
+        settings.lastAutoUpdateInterval,
+        WemustAutoUpdateInterval.every12Hours,
+      );
+    }
+  });
+
   group('incremental plan', () {
     test(
       'migrates tagged exams and preserves both sides through seat changes and clearing',
@@ -1968,6 +1994,36 @@ void main() {
         },
       );
     }
+
+    test(
+      'sign-out preserves the paused interval and Wi-Fi preference',
+      () async {
+        final harness = _SyncHarness(
+          client: _Client(),
+          repository: _Repository(),
+        );
+        final notifier = await harness.start();
+        await notifier.updateSettings(
+          (s) => s.copyWith(
+            autoUpdateInterval: WemustAutoUpdateInterval.every24Hours,
+            wifiOnly: true,
+          ),
+        );
+        await notifier.updateSettings(
+          (s) => s.copyWith(
+            autoUpdateInterval: WemustAutoUpdateInterval.manualOnly,
+          ),
+        );
+        await notifier.signOut();
+        final saved = await SettingsService().loadWemustSyncSettings();
+        expect(saved.autoUpdateInterval, WemustAutoUpdateInterval.manualOnly);
+        expect(
+          saved.lastAutoUpdateInterval,
+          WemustAutoUpdateInterval.every24Hours,
+        );
+        expect(saved.wifiOnly, isTrue);
+      },
+    );
 
     test(
       'automatic checks wait for the full interval and respect manual-only',
