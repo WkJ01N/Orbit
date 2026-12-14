@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
+import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/widgets/accent_card.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/orbit_detail_card.dart';
 import 'package:orbit/data/database/app_database.dart';
@@ -32,6 +34,110 @@ void main() {
     dueAt: dueAt ?? DateTime(2026, 10, 1, 12),
     leadMinutes: const [1440, 60],
   );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'DDL capsule and default stripe track exact limits in $brightness',
+      (tester) async {
+        final now = DateTime(2026, 12, 14, 15, 30);
+        final dark = brightness == Brightness.dark;
+        final theme = dark ? AppTheme.dark() : AppTheme.light();
+        final colors = theme.colorScheme;
+        final overdue = (
+          colors.errorContainer,
+          colors.onErrorContainer,
+          colors.error,
+        );
+        final amber = dark
+            ? const (Color(0xFF423308), Color(0xFFF5CF6B), Color(0xFFF5C34F))
+            : const (Color(0xFFFFF3CC), Color(0xFF7A5300), Color(0xFFB77900));
+        final blue = (
+          colors.tertiaryContainer,
+          colors.onTertiaryContainer,
+          colors.tertiary,
+        );
+        final neutral = (
+          colors.surfaceContainerHighest,
+          colors.onSurfaceVariant,
+          colors.primary,
+        );
+        final done = (
+          colors.secondaryContainer,
+          colors.onSecondaryContainer,
+          colors.outline,
+        );
+
+        for (final (remaining, completed, expected) in [
+          (const Duration(minutes: -1), false, overdue),
+          (Duration.zero, false, overdue),
+          (const Duration(seconds: 1), false, amber),
+          (const Duration(hours: 12), false, amber),
+          (const Duration(hours: 24), false, amber),
+          (const Duration(hours: 24, minutes: 1), false, blue),
+          (const Duration(hours: 72), false, blue),
+          (const Duration(hours: 72, minutes: 1), false, neutral),
+          (const Duration(hours: -1), true, done),
+          (const Duration(hours: 12), true, done),
+        ]) {
+          final deadline = sample(
+            dueAt: now.add(remaining),
+          ).copyWith(completedAt: completed ? now : null);
+          await tester.pumpWidget(
+            ProviderScope(
+              child: MaterialApp(
+                theme: theme,
+                locale: const Locale('en'),
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                home: Scaffold(
+                  body: DeadlineCard(deadline: deadline, now: now),
+                ),
+              ),
+            ),
+          );
+          final pill = find.byKey(const Key('deadline-status-ddl-1'));
+          final decoration =
+              tester.widget<DecoratedBox>(pill).decoration as ShapeDecoration;
+          final label = tester.widget<Text>(
+            find.descendant(of: pill, matching: find.byType(Text)),
+          );
+          final card = tester.widget<AccentCard>(
+            find.byKey(const Key('deadline-ddl-1')),
+          );
+          expect(
+            (decoration.color, label.style!.color, card.accent),
+            expected,
+            reason: 'remaining=$remaining, completed=$completed',
+          );
+          if (completed) {
+            expect(label.data, 'Completed');
+          } else if (remaining <= Duration.zero) {
+            expect(label.data, 'Overdue');
+          }
+        }
+      },
+    );
+  }
+
+  testWidgets('the day list marks the exact due instant as overdue', (
+    tester,
+  ) async {
+    final deadline = sample(dueAt: DateTime(2040, 1, 1));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          currentTimeClockProvider.overrideWithValue(() => deadline.dueAt),
+        ],
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: DeadlineListTile(deadline: deadline)),
+        ),
+      ),
+    );
+    expect(find.text('Overdue'), findsOneWidget);
+  });
 
   for (final width in [320.0, 1100.0]) {
     testWidgets('DDL details use aligned actions at ${width.toInt()}dp', (
@@ -102,7 +208,11 @@ void main() {
       }
       expect(find.byType(OrbitDetailCard), findsOneWidget);
       expect(find.byType(OrbitDetailRow), findsNWidgets(4));
-      expect(find.text('1 hour left'), findsOneWidget);
+      final timeLeft = find.text('1 hour left');
+      expect(
+        tester.widget<Text>(timeLeft).style!.color,
+        const Color(0xFF7A5300),
+      );
       expect(find.text('1d, 1h'), findsOneWidget);
       expect(
         find.text('Open Orbit to stop this strong reminder.'),

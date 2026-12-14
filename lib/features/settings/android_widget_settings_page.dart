@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/background/background_scope.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/theme/status_colors.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/settings_choice_tile.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
@@ -391,7 +392,12 @@ class _WidgetPreviewCard extends StatelessWidget {
                     ),
                   ),
                   _pill(context, text.previewNextClassBadge),
-                  _pill(context, text.previewNextClassCountdown, accent: true),
+                  _pill(
+                    context,
+                    text.previewNextClassCountdown,
+                    fill: colors.primaryContainer,
+                    ink: colors.onPrimaryContainer,
+                  ),
                 ],
               ),
             ),
@@ -426,6 +432,7 @@ class _WidgetPreviewCard extends StatelessWidget {
     final date = MaterialLocalizations.of(
       context,
     ).formatMediumDate(DateTime.now());
+    final todayDeadline = amberStatusColors(colors);
     final todaySchedule = _frame(
       key: const Key('widget-preview-today-schedule'),
       colors: colors,
@@ -485,6 +492,7 @@ class _WidgetPreviewCard extends StatelessWidget {
           _scheduleRow(
             key: const Key('widget-preview-deadline'),
             colors: colors,
+            accent: todayDeadline.accent,
             title: Text(l10n.widgetPreviewDeadlineName, style: rowTitle),
             description: Text(
               course,
@@ -496,10 +504,15 @@ class _WidgetPreviewCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               spacing: 2,
               children: [
-                _pill(context, 'DDL', accent: true),
+                _pill(
+                  context,
+                  'DDL',
+                  fill: todayDeadline.fill,
+                  ink: todayDeadline.ink,
+                ),
                 Text(
                   '${l10n.groupToday} 23:59',
-                  style: timeStyle?.copyWith(color: colors.primary),
+                  style: timeStyle?.copyWith(color: todayDeadline.ink),
                   textAlign: TextAlign.end,
                 ),
               ],
@@ -571,12 +584,12 @@ class _WidgetPreviewCard extends StatelessWidget {
     ),
   );
 
-  Widget _pill(BuildContext context, String label, {bool accent = false}) {
+  Widget _pill(BuildContext context, String label, {Color? fill, Color? ink}) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: accent ? colors.primaryContainer : colors.surfaceContainerLow,
+        color: fill ?? colors.surfaceContainerLow,
         shape: const StadiumBorder(),
       ),
       child: Padding(
@@ -584,7 +597,7 @@ class _WidgetPreviewCard extends StatelessWidget {
         child: Text(
           label,
           style: theme.textTheme.labelSmall?.copyWith(
-            color: accent ? colors.onPrimaryContainer : colors.onSurfaceVariant,
+            color: ink ?? colors.onSurfaceVariant,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -594,6 +607,7 @@ class _WidgetPreviewCard extends StatelessWidget {
 
   Widget _scheduleRow({
     Key? key,
+    Color? accent,
     required ColorScheme colors,
     required Widget title,
     required Widget description,
@@ -612,7 +626,7 @@ class _WidgetPreviewCard extends StatelessWidget {
         builder: (context, constraints) => Row(
           spacing: 8,
           children: [
-            _accent(colors.primary),
+            _accent(accent ?? colors.primary),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

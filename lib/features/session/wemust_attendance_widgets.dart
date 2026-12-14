@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/formatters/date_time_formatters.dart';
+import 'package:orbit/core/theme/status_colors.dart';
 import 'package:orbit/features/session/session_pill_label.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/wemust_attendance.dart';
@@ -36,6 +37,7 @@ Color attendanceActiveStroke(ColorScheme scheme) =>
   WemustAttendanceKind kind,
 ) {
   final dark = scheme.brightness == Brightness.dark;
+  final amber = amberStatusColors(scheme);
   return switch (kind) {
     WemustAttendanceKind.active =>
       dark
@@ -45,10 +47,7 @@ Color attendanceActiveStroke(ColorScheme scheme) =>
       dark
           ? (ink: const Color(0xFF8BE2B0), fill: const Color(0xFF103D29))
           : (ink: const Color(0xFF14643C), fill: const Color(0xFFDCF7E7)),
-    WemustAttendanceKind.partial =>
-      dark
-          ? (ink: const Color(0xFFF5CF6B), fill: const Color(0xFF423308))
-          : (ink: const Color(0xFF7A5300), fill: const Color(0xFFFFF3CC)),
+    WemustAttendanceKind.partial => (ink: amber.ink, fill: amber.fill),
     WemustAttendanceKind.missed =>
       dark
           ? (ink: const Color(0xFFFFB4B2), fill: const Color(0xFF551B20))

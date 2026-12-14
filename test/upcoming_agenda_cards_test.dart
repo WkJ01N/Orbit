@@ -215,8 +215,8 @@ void main() {
                 as ShapeDecoration)
             .color!;
     expect(capsule('late'), theme.colorScheme.errorContainer);
-    expect(capsule('soon'), theme.colorScheme.tertiaryContainer);
-    expect(capsule('later'), theme.colorScheme.surfaceContainerHighest);
+    expect(capsule('soon'), const Color(0xFF423308));
+    expect(capsule('later'), theme.colorScheme.tertiaryContainer);
     expect(find.text('Overdue'), findsOneWidget);
     expect(find.text('4 hours left'), findsOneWidget);
     expect(find.text('3 days left'), findsOneWidget);

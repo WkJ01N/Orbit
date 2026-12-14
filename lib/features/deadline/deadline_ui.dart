@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/motion/page_module.dart';
 import 'package:orbit/core/theme/layout_breakpoints.dart';
+import 'package:orbit/core/theme/status_colors.dart';
 import 'package:orbit/core/widgets/accent_card.dart';
 import 'package:orbit/core/widgets/adaptive_bottom_sheet.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
@@ -73,19 +74,19 @@ Future<void> showDeadlinesForDay(
   ),
 );
 
-class DeadlineListTile extends StatelessWidget {
+class DeadlineListTile extends ConsumerWidget {
   const DeadlineListTile({super.key, required this.deadline, this.onTap});
 
   final Deadline deadline;
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final text = DeadlineText.of(context);
     final theme = Theme.of(context);
     final status = deadline.completed
         ? text.completed
-        : deadline.dueAt.isBefore(DateTime.now())
+        : !deadline.dueAt.isAfter(ref.read(currentTimeClockProvider)())
         ? text.overdue
         : null;
     return PageModule(
@@ -329,26 +330,8 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final text = DeadlineText.of(context);
-    final remaining = deadline.dueAt.difference(widget.now);
-    final overdue = !deadline.completed && remaining <= Duration.zero;
-    final dueSoon =
-        !deadline.completed && !overdue && remaining <= const Duration(days: 1);
     // Keep the status capsule's geometry stable until the item changes groups.
-    final (label, background, foreground) = _deadlineStatus(
-      deadline,
-      remaining,
-      text,
-      colors,
-    );
-    final accent =
-        widget.courseAccent ??
-        (deadline.completed
-            ? colors.outline
-            : overdue
-            ? colors.error
-            : dueSoon
-            ? colors.tertiary
-            : colors.primary);
+    final (label, status) = _deadlineStatus(deadline, widget.now, text, colors);
     final tooltip = completed ? text.reopen : text.complete;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final checkIcon = Icon(
@@ -372,7 +355,7 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
         final feedback = _checkFill.evaluate(_completionFeedback);
         return AccentCard(
           key: Key('deadline-${deadline.id}'),
-          accent: accent,
+          accent: widget.courseAccent ?? status.accent,
           surface: reduceMotion || feedback == 0
               ? null
               : Color.alphaBlend(
@@ -414,7 +397,7 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
                     DecoratedBox(
                       key: Key('deadline-status-${deadline.id}'),
                       decoration: ShapeDecoration(
-                        color: background,
+                        color: status.fill,
                         shape: const StadiumBorder(),
                       ),
                       child: Padding(
@@ -425,7 +408,7 @@ class _DeadlineCardState extends ConsumerState<DeadlineCard>
                         child: Text(
                           label,
                           style: theme.textTheme.labelMedium?.copyWith(
-                            color: foreground,
+                            color: status.ink,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -521,33 +504,54 @@ String _saveError(BuildContext context, Object error) {
   };
 }
 
-(String, Color, Color) _deadlineStatus(
+(String, StatusColors) _deadlineStatus(
   Deadline deadline,
-  Duration remaining,
+  DateTime now,
   DeadlineText text,
   ColorScheme colors,
 ) {
   if (deadline.completed) {
     return (
       text.completed,
-      colors.secondaryContainer,
-      colors.onSecondaryContainer,
+      (
+        fill: colors.secondaryContainer,
+        ink: colors.onSecondaryContainer,
+        accent: colors.outline,
+      ),
     );
   }
+  final remaining = deadline.dueAt.difference(now);
   if (remaining <= Duration.zero) {
-    return (text.overdue, colors.errorContainer, colors.onErrorContainer);
-  }
-  if (remaining <= const Duration(days: 1)) {
     return (
-      text.timeLeft(remaining),
-      colors.tertiaryContainer,
-      colors.onTertiaryContainer,
+      text.overdue,
+      (
+        fill: colors.errorContainer,
+        ink: colors.onErrorContainer,
+        accent: colors.error,
+      ),
+    );
+  }
+  final label = text.timeLeft(remaining);
+  if (remaining <= const Duration(hours: 24)) {
+    return (label, amberStatusColors(colors));
+  }
+  if (remaining <= const Duration(days: 3)) {
+    return (
+      label,
+      (
+        fill: colors.tertiaryContainer,
+        ink: colors.onTertiaryContainer,
+        accent: colors.tertiary,
+      ),
     );
   }
   return (
-    text.timeLeft(remaining),
-    colors.surfaceContainerHighest,
-    colors.onSurfaceVariant,
+    label,
+    (
+      fill: colors.surfaceContainerHighest,
+      ink: colors.onSurfaceVariant,
+      accent: colors.primary,
+    ),
   );
 }
 
@@ -1544,12 +1548,7 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
     final strong = DeadlineStrongText.of(context);
     final l10n = AppLocalizations.of(context)!;
     final now = ref.read(currentTimeClockProvider)();
-    final (status, background, foreground) = _deadlineStatus(
-      deadline,
-      deadline.dueAt.difference(now),
-      text,
-      colors,
-    );
+    final (status, statusColors) = _deadlineStatus(deadline, now, text, colors);
     final leads =
         deadline.leadMinutes.where(deadline.reminderEnabledAt).toList()
           ..sort((a, b) => b.compareTo(a));
@@ -1600,7 +1599,7 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
               spacing: 8,
               runSpacing: 6,
               children: [
-                badge(status, background, foreground),
+                badge(status, statusColors.fill, statusColors.ink),
                 badge(
                   deadline.subject,
                   colors.surfaceContainerHighest,

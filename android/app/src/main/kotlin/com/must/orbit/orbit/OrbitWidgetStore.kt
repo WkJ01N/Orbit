@@ -5,27 +5,57 @@ import android.content.res.Configuration
 import org.json.JSONObject
 import java.io.File
 
+internal data class WidgetDeadlineStyle(
+    val fill: Int,
+    val ink: Int,
+    val accent: Int,
+    val overdue: Boolean = false,
+)
+
 data class OrbitWidgetPalette(
     val surface: Int,
     val surfaceContainer: Int,
+    val surfaceContainerHighest: Int,
     val onSurface: Int,
     val onSurfaceVariant: Int,
     val primary: Int,
     val primaryContainer: Int,
     val onPrimaryContainer: Int,
+    val tertiary: Int,
+    val tertiaryContainer: Int,
+    val onTertiaryContainer: Int,
+    val amber: Int,
+    val amberContainer: Int,
+    val onAmberContainer: Int,
     val outlineVariant: Int,
     val error: Int,
     val errorContainer: Int,
     val onErrorContainer: Int,
 ) {
+    internal fun deadlineStyle(remainingMillis: Long): WidgetDeadlineStyle = when {
+        remainingMillis <= 0 -> WidgetDeadlineStyle(errorContainer, onErrorContainer, error, overdue = true)
+        remainingMillis <= WidgetDeadlineItem.DAY_MILLIS ->
+            WidgetDeadlineStyle(amberContainer, onAmberContainer, amber)
+        remainingMillis <= WidgetDeadlineItem.THREE_DAYS_MILLIS ->
+            WidgetDeadlineStyle(tertiaryContainer, onTertiaryContainer, tertiary)
+        else -> WidgetDeadlineStyle(surfaceContainerHighest, onSurfaceVariant, primary)
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("surface", surface)
         put("surfaceContainer", surfaceContainer)
+        put("surfaceContainerHighest", surfaceContainerHighest)
         put("onSurface", onSurface)
         put("onSurfaceVariant", onSurfaceVariant)
         put("primary", primary)
         put("primaryContainer", primaryContainer)
         put("onPrimaryContainer", onPrimaryContainer)
+        put("tertiary", tertiary)
+        put("tertiaryContainer", tertiaryContainer)
+        put("onTertiaryContainer", onTertiaryContainer)
+        put("amber", amber)
+        put("amberContainer", amberContainer)
+        put("onAmberContainer", onAmberContainer)
         put("outlineVariant", outlineVariant)
         put("error", error)
         put("errorContainer", errorContainer)
@@ -36,11 +66,18 @@ data class OrbitWidgetPalette(
         val defaultLight = OrbitWidgetPalette(
             surface = 0xFFF4FBFB.toInt(),
             surfaceContainer = 0xFFE8F1F0.toInt(),
+            surfaceContainerHighest = 0xFFDDE4E2.toInt(),
             onSurface = 0xFF161D1C.toInt(),
             onSurfaceVariant = 0xFF3F4947.toInt(),
             primary = 0xFF006A63.toInt(),
             primaryContainer = 0xFF9EF2E8.toInt(),
             onPrimaryContainer = 0xFF00201E.toInt(),
+            tertiary = 0xFF48617A.toInt(),
+            tertiaryContainer = 0xFFCFE5FF.toInt(),
+            onTertiaryContainer = 0xFF304962.toInt(),
+            amber = 0xFFB77900.toInt(),
+            amberContainer = 0xFFFFF3CC.toInt(),
+            onAmberContainer = 0xFF7A5300.toInt(),
             outlineVariant = 0xFFBEC9C6.toInt(),
             error = 0xFFBA1A1A.toInt(),
             errorContainer = 0xFFFFDAD6.toInt(),
@@ -50,11 +87,18 @@ data class OrbitWidgetPalette(
         val defaultDark = OrbitWidgetPalette(
             surface = 0xFF101817.toInt(),
             surfaceContainer = 0xFF1B2524.toInt(),
+            surfaceContainerHighest = 0xFF2F3635.toInt(),
             onSurface = 0xFFDDE4E2.toInt(),
             onSurfaceVariant = 0xFFBEC9C6.toInt(),
             primary = 0xFF6DD8CD.toInt(),
             primaryContainer = 0xFF00504A.toInt(),
             onPrimaryContainer = 0xFF9EF2E8.toInt(),
+            tertiary = 0xFFAFC9E7.toInt(),
+            tertiaryContainer = 0xFF304962.toInt(),
+            onTertiaryContainer = 0xFFCFE5FF.toInt(),
+            amber = 0xFFF5C34F.toInt(),
+            amberContainer = 0xFF423308.toInt(),
+            onAmberContainer = 0xFFF5CF6B.toInt(),
             outlineVariant = 0xFF3F4947.toInt(),
             error = 0xFFFFB4AB.toInt(),
             errorContainer = 0xFF93000A.toInt(),
@@ -66,11 +110,18 @@ data class OrbitWidgetPalette(
             return OrbitWidgetPalette(
                 surface = json.optInt("surface", fallback.surface),
                 surfaceContainer = json.optInt("surfaceContainer", fallback.surfaceContainer),
+                surfaceContainerHighest = json.optInt("surfaceContainerHighest", fallback.surfaceContainerHighest),
                 onSurface = json.optInt("onSurface", fallback.onSurface),
                 onSurfaceVariant = json.optInt("onSurfaceVariant", fallback.onSurfaceVariant),
                 primary = json.optInt("primary", fallback.primary),
                 primaryContainer = json.optInt("primaryContainer", fallback.primaryContainer),
                 onPrimaryContainer = json.optInt("onPrimaryContainer", fallback.onPrimaryContainer),
+                tertiary = json.optInt("tertiary", fallback.tertiary),
+                tertiaryContainer = json.optInt("tertiaryContainer", fallback.tertiaryContainer),
+                onTertiaryContainer = json.optInt("onTertiaryContainer", fallback.onTertiaryContainer),
+                amber = json.optInt("amber", fallback.amber),
+                amberContainer = json.optInt("amberContainer", fallback.amberContainer),
+                onAmberContainer = json.optInt("onAmberContainer", fallback.onAmberContainer),
                 outlineVariant = json.optInt("outlineVariant", fallback.outlineVariant),
                 error = json.optInt("error", fallback.error),
                 errorContainer = json.optInt("errorContainer", fallback.errorContainer),

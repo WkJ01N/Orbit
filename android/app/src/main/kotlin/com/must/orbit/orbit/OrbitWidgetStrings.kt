@@ -123,8 +123,8 @@ internal class OrbitWidgetStrings(private val locale: OrbitNativeLocale) {
         }
     }
 
-    fun formatDeadlineDue(dueLocal: LocalDateTime, today: LocalDate, nowMillis: Long, dueMillis: Long): String {
-        if (dueMillis < nowMillis) return overdueLabel
+    fun formatDeadlineDue(dueLocal: LocalDateTime, today: LocalDate, overdue: Boolean): String {
+        if (overdue) return overdueLabel
         val dueDate = dueLocal.toLocalDate()
         val timeText = formatTime(dueLocal)
         return when {

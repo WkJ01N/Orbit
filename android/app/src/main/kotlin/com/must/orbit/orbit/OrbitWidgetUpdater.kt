@@ -237,33 +237,29 @@ object OrbitWidgetUpdater {
         }
 
         if (urgentDdl != null) {
-            val overdue = urgentDdl.dueAtMillis < snapshot.nowMillis
-            val badgeBg = if (overdue) palette.errorContainer else palette.primaryContainer
-            val badgeText = if (overdue) palette.onErrorContainer else palette.onPrimaryContainer
-            val accent = if (overdue) palette.error else palette.primary
+            val style = palette.deadlineStyle(urgentDdl.dueAtMillis - snapshot.nowMillis)
             val dueText = strings.formatDeadlineDue(
                 dueLocal = urgentDdl.dueAtLocal,
                 today = snapshot.today,
-                nowMillis = snapshot.nowMillis,
-                dueMillis = urgentDdl.dueAtMillis,
+                overdue = style.overdue,
             )
-            views.setInt(R.id.widget_badge_bg, "setColorFilter", opaqueColor(badgeBg))
+            views.setInt(R.id.widget_badge_bg, "setColorFilter", opaqueColor(style.fill))
             views.setTextViewText(
                 R.id.widget_badge_text,
-                if (overdue) strings.overdueLabel else strings.upcomingDdlBadge,
+                if (style.overdue) strings.overdueLabel else strings.upcomingDdlBadge,
             )
-            views.setTextColor(R.id.widget_badge_text, badgeText)
+            views.setTextColor(R.id.widget_badge_text, style.ink)
             views.setViewVisibility(
                 R.id.widget_badge_pill,
                 if (compactWidth) View.GONE else View.VISIBLE,
             )
             styleCountdown(
                 views,
-                if (overdue && !compactWidth) "" else dueText,
-                badgeBg,
-                badgeText,
+                if (style.overdue && !compactWidth) "" else dueText,
+                style.fill,
+                style.ink,
             )
-            views.setInt(R.id.widget_accent_bar, "setColorFilter", opaqueColor(accent))
+            views.setInt(R.id.widget_accent_bar, "setColorFilter", opaqueColor(style.accent))
             views.setTextViewText(R.id.widget_title, urgentDdl.title)
             views.setTextColor(R.id.widget_title, palette.onSurface)
             views.setTextViewText(

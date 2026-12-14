@@ -57,12 +57,17 @@ void main() {
           expect(nextBounds.right, lessThan(todayBounds.left));
           expect(nextBounds.top, todayBounds.top);
         }
+        final deadline = find.descendant(
+          of: today,
+          matching: find.byKey(const Key('widget-preview-deadline')),
+        );
+        expect(deadline, findsOneWidget);
+        final badge = find.descendant(of: deadline, matching: find.text('DDL'));
         expect(
-          find.descendant(
-            of: today,
-            matching: find.byKey(const Key('widget-preview-deadline')),
-          ),
-          findsOneWidget,
+          tester.widget<Text>(badge).style!.color,
+          brightness == Brightness.dark
+              ? const Color(0xFFF5CF6B)
+              : const Color(0xFF7A5300),
         );
         for (final preview in [next, today]) {
           final decoration = tester.widget<DecoratedBox>(preview).decoration;

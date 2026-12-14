@@ -213,14 +213,32 @@ void main() {
       expect(payload['backgroundOpacity'], 80);
       expect(payload['showDeadlines'], isFalse);
       expect(payload['deadlineLookaheadDays'], 7);
-      expect(
-        (payload['paletteLight'] as Map<String, int>)['surface'],
-        isNotNull,
-      );
-      expect(
-        (payload['paletteDark'] as Map<String, int>)['primaryContainer'],
-        isNotNull,
-      );
+      for (final (key, theme) in [
+        ('paletteLight', AppTheme.light(style: AppThemeStyle.colorful)),
+        ('paletteDark', AppTheme.dark(style: AppThemeStyle.colorful)),
+      ]) {
+        final palette = payload[key] as Map<String, int>;
+        final colors = theme.colorScheme;
+        final dark = colors.brightness == Brightness.dark;
+        expect(palette['surface'], colors.surface.toARGB32());
+        expect(palette['primaryContainer'], colors.primaryContainer.toARGB32());
+        expect(
+          palette['surfaceContainerHighest'],
+          colors.surfaceContainerHighest.toARGB32(),
+        );
+        expect(palette['tertiary'], colors.tertiary.toARGB32());
+        expect(
+          palette['tertiaryContainer'],
+          colors.tertiaryContainer.toARGB32(),
+        );
+        expect(
+          palette['onTertiaryContainer'],
+          colors.onTertiaryContainer.toARGB32(),
+        );
+        expect(palette['amber'], dark ? 0xFFF5C34F : 0xFFB77900);
+        expect(palette['amberContainer'], dark ? 0xFF423308 : 0xFFFFF3CC);
+        expect(palette['onAmberContainer'], dark ? 0xFFF5CF6B : 0xFF7A5300);
+      }
       expect(
         (payload['courseColorsLight'] as Map<String, int>)['CS101'],
         customOverride.toARGB32(),

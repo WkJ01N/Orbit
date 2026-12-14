@@ -5,10 +5,13 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.res.Configuration
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
@@ -247,6 +250,98 @@ class OrbitWidgetTest {
 
         val afterDdlBeforeEnd = OrbitWidgetRepository.loadSnapshot(context, config, millis(2026, 11, 27, 11, 0), zone)
         assertEquals(millis(2026, 11, 27, 11, 30) + 2_000L, afterDdlBeforeEnd.nextRefreshAtMillis)
+    }
+
+    @Test
+    fun bothWidgetsUseElapsedTimeForDeadlineBadgesAndAccents() {
+        val due = millis(2026, 11, 30, 11, 0)
+        insertDeadline("d1", "Essay", "2026-11-30T03:00:00Z")
+        val hour = 3_600_000L
+        fun View.assertTint(id: Int, color: Int) {
+            assertEquals(
+                PorterDuffColorFilter(color, PorterDuff.Mode.SRC_ATOP),
+                findViewById<ImageView>(id).colorFilter,
+            )
+        }
+
+        for (mode in listOf("light", "dark")) {
+            val config = OrbitWidgetStore.load(context).copy(
+                themeMode = mode,
+                localeTag = "en",
+                deadlineLookaheadDays = 7,
+            )
+            OrbitWidgetStore.save(context, config)
+            val palette = if (mode == "light") config.paletteLight else config.paletteDark
+            val overdue = WidgetDeadlineStyle(palette.errorContainer, palette.onErrorContainer, palette.error, true)
+            val amber = WidgetDeadlineStyle(palette.amberContainer, palette.onAmberContainer, palette.amber)
+            val blue = WidgetDeadlineStyle(palette.tertiaryContainer, palette.onTertiaryContainer, palette.tertiary)
+            val neutral = WidgetDeadlineStyle(palette.surfaceContainerHighest, palette.onSurfaceVariant, palette.primary)
+            val factory = OrbitTodayScheduleFactory(context)
+            for ((remaining, expected) in listOf(
+                -60_000L to overdue,
+                0L to overdue,
+                1L to amber,
+                12 * hour to amber,
+                24 * hour to amber,
+                24 * hour + 60_000L to blue,
+                72 * hour to blue,
+                72 * hour + 60_000L to neutral,
+            )) {
+                val now = due - remaining
+                val snapshot = OrbitWidgetRepository.loadSnapshot(context, config, now, zone)
+                val next = OrbitWidgetUpdater.buildNextClassViews(context, snapshot, config)
+                    .apply(context, FrameLayout(context))
+                val badge = next.findViewById<TextView>(R.id.widget_badge_text)
+                assertEquals(if (expected.overdue) "Overdue" else "DDL", badge.text.toString())
+                assertEquals(expected.ink, badge.currentTextColor)
+                next.assertTint(R.id.widget_badge_bg, expected.fill)
+                next.assertTint(R.id.widget_accent_bar, expected.accent)
+                next.assertTint(R.id.widget_countdown_bg, expected.fill)
+                assertEquals(expected.ink, next.findViewById<TextView>(R.id.widget_countdown_text).currentTextColor)
+
+                factory.loadRows(now)
+                val row = factory.getViewAt(1).apply(context, FrameLayout(context))
+                row.assertTint(R.id.widget_ddl_accent, expected.accent)
+                row.assertTint(R.id.widget_ddl_badge_bg, expected.fill)
+                assertEquals(expected.ink, row.findViewById<TextView>(R.id.widget_ddl_badge_text).currentTextColor)
+                val time = row.findViewById<TextView>(R.id.widget_ddl_due)
+                assertEquals(expected.overdue, time.text.toString() == "Overdue")
+                assertEquals(expected.ink, time.currentTextColor)
+            }
+        }
+    }
+
+    @Test
+    fun deadlineRefreshIncludesBothColorChangesBeforeExpiry() {
+        insertDeadline("d1", "Essay", "2026-11-30T03:00:00Z")
+        val config = OrbitWidgetStore.load(context).copy(deadlineLookaheadDays = 7)
+        for (day in listOf(27, 29, 30)) {
+            val now = millis(2026, 11, day, 10, 0)
+            val snapshot = OrbitWidgetRepository.loadSnapshot(context, config, now, zone)
+            assertEquals(millis(2026, 11, day, 11, 0) + 2_000L, snapshot.nextRefreshAtMillis)
+        }
+    }
+
+    @Test
+    fun deadlinePalettePersistsFlutterColorsAndFillsMissingLegacyFields() {
+        val custom = mapOf(
+            "surfaceContainerHighest" to 0xFF112233L,
+            "tertiary" to 0xFF18385FL,
+            "tertiaryContainer" to 0xFFBBDDEEL,
+            "onTertiaryContainer" to 0xFF121234L,
+        )
+        val config = OrbitWidgetConfig.fromMap(mapOf("paletteLight" to custom, "paletteDark" to emptyMap<String, Int>()))
+        OrbitWidgetStore.save(context, config)
+        val loaded = OrbitWidgetStore.load(context)
+        val light = loaded.paletteLight
+        assertEquals(0xFF112233.toInt(), light.surfaceContainerHighest)
+        assertEquals(0xFF18385F.toInt(), light.tertiary)
+        assertEquals(0xFFBBDDEE.toInt(), light.tertiaryContainer)
+        assertEquals(0xFF121234.toInt(), light.onTertiaryContainer)
+        assertEquals(0xFFFFF3CC.toInt(), light.amberContainer)
+        assertEquals(0xFF7A5300.toInt(), light.onAmberContainer)
+        assertEquals(0xFF423308.toInt(), loaded.paletteDark.amberContainer)
+        assertEquals(0xFFF5CF6B.toInt(), loaded.paletteDark.onAmberContainer)
     }
 
     @Test

@@ -181,16 +181,14 @@ internal class OrbitTodayScheduleFactory(
         baseOpacityFactor: Int,
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_deadline_row)
-        val overdue = deadline.dueAtMillis < snapshot.nowMillis
-        val accent = if (overdue) palette.error else palette.primary
-        val rowBg = if (overdue) palette.errorContainer else palette.surfaceContainer
-        val titleColor = if (overdue) palette.onErrorContainer else palette.onSurface
-        val subColor = if (overdue) palette.onErrorContainer else palette.onSurfaceVariant
+        val style = palette.deadlineStyle(deadline.dueAtMillis - snapshot.nowMillis)
+        val rowBg = if (style.overdue) palette.errorContainer else palette.surfaceContainer
+        val titleColor = if (style.overdue) palette.onErrorContainer else palette.onSurface
+        val subColor = if (style.overdue) palette.onErrorContainer else palette.onSurfaceVariant
         val dueText = strings.formatDeadlineDue(
             dueLocal = deadline.dueAtLocal,
             today = snapshot.today,
-            nowMillis = snapshot.nowMillis,
-            dueMillis = deadline.dueAtMillis,
+            overdue = style.overdue,
         )
 
         views.setInt(R.id.widget_ddl_bg, "setColorFilter", OrbitWidgetUpdater.opaqueColor(rowBg))
@@ -199,18 +197,16 @@ internal class OrbitTodayScheduleFactory(
             "setImageAlpha",
             ((baseOpacityFactor * 225) / 255).coerceIn(80, 255),
         )
-        views.setInt(R.id.widget_ddl_accent, "setColorFilter", OrbitWidgetUpdater.opaqueColor(accent))
+        views.setInt(R.id.widget_ddl_accent, "setColorFilter", OrbitWidgetUpdater.opaqueColor(style.accent))
         views.setTextViewText(R.id.widget_ddl_title, deadline.title)
         views.setTextColor(R.id.widget_ddl_title, titleColor)
         views.setTextViewText(R.id.widget_ddl_subject, deadline.subject)
         views.setTextColor(R.id.widget_ddl_subject, subColor)
-        val badgeBg = if (overdue) palette.error else palette.primaryContainer
-        val badgeText = if (overdue) palette.surface else palette.onPrimaryContainer
-        views.setInt(R.id.widget_ddl_badge_bg, "setColorFilter", OrbitWidgetUpdater.opaqueColor(badgeBg))
+        views.setInt(R.id.widget_ddl_badge_bg, "setColorFilter", OrbitWidgetUpdater.opaqueColor(style.fill))
         views.setTextViewText(R.id.widget_ddl_badge_text, strings.upcomingDdlBadge)
-        views.setTextColor(R.id.widget_ddl_badge_text, badgeText)
+        views.setTextColor(R.id.widget_ddl_badge_text, style.ink)
         views.setTextViewText(R.id.widget_ddl_due, dueText)
-        views.setTextColor(R.id.widget_ddl_due, subColor)
+        views.setTextColor(R.id.widget_ddl_due, style.ink)
 
         views.setOnClickFillInIntent(
             R.id.widget_ddl_root,

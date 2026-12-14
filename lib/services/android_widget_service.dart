@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/theme/app_theme.dart';
+import 'package:orbit/core/theme/status_colors.dart';
 import 'package:orbit/models/android_widget_settings.dart';
 import 'package:orbit/models/course_operation.dart';
 import 'package:orbit/models/course_session.dart';
@@ -33,19 +34,29 @@ class AndroidWidgetStatus {
   };
 }
 
-Map<String, int> _extractWidgetPalette(ColorScheme scheme) => {
-  'surface': scheme.surface.toARGB32(),
-  'surfaceContainer': scheme.surfaceContainerLow.toARGB32(),
-  'onSurface': scheme.onSurface.toARGB32(),
-  'onSurfaceVariant': scheme.onSurfaceVariant.toARGB32(),
-  'primary': scheme.primary.toARGB32(),
-  'primaryContainer': scheme.primaryContainer.toARGB32(),
-  'onPrimaryContainer': scheme.onPrimaryContainer.toARGB32(),
-  'outlineVariant': scheme.outlineVariant.toARGB32(),
-  'error': scheme.error.toARGB32(),
-  'errorContainer': scheme.errorContainer.toARGB32(),
-  'onErrorContainer': scheme.onErrorContainer.toARGB32(),
-};
+Map<String, int> _extractWidgetPalette(ColorScheme scheme) {
+  final amber = amberStatusColors(scheme);
+  return {
+    'surface': scheme.surface.toARGB32(),
+    'surfaceContainer': scheme.surfaceContainerLow.toARGB32(),
+    'surfaceContainerHighest': scheme.surfaceContainerHighest.toARGB32(),
+    'onSurface': scheme.onSurface.toARGB32(),
+    'onSurfaceVariant': scheme.onSurfaceVariant.toARGB32(),
+    'primary': scheme.primary.toARGB32(),
+    'primaryContainer': scheme.primaryContainer.toARGB32(),
+    'onPrimaryContainer': scheme.onPrimaryContainer.toARGB32(),
+    'tertiary': scheme.tertiary.toARGB32(),
+    'tertiaryContainer': scheme.tertiaryContainer.toARGB32(),
+    'onTertiaryContainer': scheme.onTertiaryContainer.toARGB32(),
+    'amber': amber.accent.toARGB32(),
+    'amberContainer': amber.fill.toARGB32(),
+    'onAmberContainer': amber.ink.toARGB32(),
+    'outlineVariant': scheme.outlineVariant.toARGB32(),
+    'error': scheme.error.toARGB32(),
+    'errorContainer': scheme.errorContainer.toARGB32(),
+    'onErrorContainer': scheme.onErrorContainer.toARGB32(),
+  };
+}
 
 /// Builds the full native widget configuration payload consumed by
 /// `OrbitWidgetStore` on Android.

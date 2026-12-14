@@ -48,7 +48,12 @@ data class WidgetDeadlineItem(
     val title: String,
     val dueAtMillis: Long,
     val dueAtLocal: LocalDateTime,
-)
+) {
+    companion object {
+        const val DAY_MILLIS = 24 * 60 * 60 * 1_000L
+        const val THREE_DAYS_MILLIS = 3 * DAY_MILLIS
+    }
+}
 
 data class OrbitWidgetSnapshot(
     val nowMillis: Long,
@@ -311,8 +316,12 @@ object OrbitWidgetRepository {
                 if (endTrigger > nowMillis) add(endTrigger)
             }
             for (d in upcomingDeadlines) {
-                val dueTrigger = d.dueAtMillis + 2_000L
-                if (dueTrigger > nowMillis) add(dueTrigger)
+                // The badge also changes before the due date, between midnight refreshes.
+                val threeDays = d.dueAtMillis - WidgetDeadlineItem.THREE_DAYS_MILLIS
+                val oneDay = d.dueAtMillis - WidgetDeadlineItem.DAY_MILLIS
+                if (threeDays > nowMillis) add(threeDays + 2_000L)
+                if (oneDay > nowMillis) add(oneDay + 2_000L)
+                if (d.dueAtMillis > nowMillis) add(d.dueAtMillis + 2_000L)
             }
         }
         val minTrigger = candidates.minOrNull() ?: midnightMillis
