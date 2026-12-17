@@ -29,6 +29,7 @@ import 'package:orbit/features/grid/grid_selection.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/account_sync_providers.dart';
+import 'package:orbit/providers/campus_notice_providers.dart';
 import 'package:orbit/providers/quick_action_providers.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/providers/wemust_attendance_providers.dart';
@@ -206,6 +207,7 @@ class _WemustAutoSyncLifecycleHostState
     extends ConsumerState<_WemustAutoSyncLifecycleHost>
     with WidgetsBindingObserver {
   Timer? _startupTimer;
+  Timer? _noticeTimer;
   bool _startupReady = false;
 
   @override
@@ -228,15 +230,38 @@ class _WemustAutoSyncLifecycleHostState
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _noticeTimer?.cancel();
     if (_startupReady && state == AppLifecycleState.resumed) _maybeAutoSync();
   }
 
   void _maybeAutoSync() {
-    unawaited(ref.read(wemustSyncProvider.notifier).maybeAutoSync());
+    _noticeTimer?.cancel();
+    _noticeTimer = Timer.periodic(
+      const Duration(minutes: 30),
+      (_) => _checkNotices(),
+    );
+    unawaited(
+      ref
+          .read(wemustSyncProvider.notifier)
+          .maybeAutoSync()
+          .whenComplete(_checkNotices),
+    );
+  }
+
+  Future<void> _checkNotices() async {
+    try {
+      await ref.read(wemustSyncProvider.future);
+      if (mounted && _noticeTimer?.isActive == true) {
+        await ref.read(campusNoticesProvider.notifier).checkAutomatically();
+      }
+    } catch (_) {
+      // The campus feed is independent of timetable and Moodle sync.
+    }
   }
 
   @override
   void dispose() {
+    _noticeTimer?.cancel();
     _startupTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

@@ -9,6 +9,7 @@ import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/features/session/session_metadata.dart';
+import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/archive_settings.dart';
 import 'package:orbit/models/course_operation.dart';
 import 'package:orbit/models/course_session.dart';
@@ -16,6 +17,8 @@ import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/orbit_feature_text.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/archive_providers.dart';
+import 'package:orbit/services/course_import_identity.dart';
+import 'package:orbit/services/moodle_deadline_mapper.dart';
 
 class ArchiveEntry {
   ArchiveEntry({
@@ -27,7 +30,19 @@ class ArchiveEntry {
   final String key, name;
   final List<CourseSession> sessions;
   final List<Deadline> deadlines;
-  String? get _deadlineSubject => deadlines.firstOrNull?.subject.trim();
+  late final String? _deadlineSubject = deadlines.isEmpty
+      ? null
+      : deadlineCourseLabel(deadlines.first).trim();
+  bool matches(String query) {
+    if (query.isEmpty) return true;
+    return [
+      name,
+      for (final d in deadlines) ...[d.subject, ?d.courseKey],
+      for (final s in sessions)
+        '${s.courseName} ${s.courseCode} ${s.section} ${s.semester}',
+    ].any((field) => courseSearchKey(field).contains(query));
+  }
+
   String get _sortName => [?_deadlineSubject, name].join('\n').toLowerCase();
   DateTime get archivedAt => [
     ...sessions.map((s) => s.archivedAt!),
@@ -215,14 +230,8 @@ class _ArchivePageState extends ConsumerState<ArchivePage> {
               'courseDescending': true,
             }),
     );
-    final filtered = entries
-        .where(
-          (e) =>
-              '${e._deadlineSubject ?? ''} ${e.name} ${e.sessions.map((s) => '${s.courseCode} ${s.section} ${s.semester}').join(' ')}'
-                  .toLowerCase()
-                  .contains(_query.toLowerCase().trim()),
-        )
-        .toList();
+    final query = courseSearchKey(_query);
+    final filtered = entries.where((e) => e.matches(query)).toList();
     final selected = entries.where((e) => _selected.contains(e.key)).toList();
     final manual =
         history == null &&
@@ -373,7 +382,9 @@ class _ArchivePageState extends ConsumerState<ArchivePage> {
             child: TextField(
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.search),
-                labelText: text.search,
+                labelText: _ddl
+                    ? AppLocalizations.of(context)!.archiveDeadlineSearch
+                    : text.search,
               ),
               onChanged: (q) => setState(() {
                 _query = q;

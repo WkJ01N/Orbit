@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orbit/models/moodle_history.dart';
 import 'package:orbit/services/moodle_deadline_client.dart';
 import 'package:orbit/services/wemust_timetable_client.dart';
 
@@ -647,6 +648,90 @@ void main() {
   });
 
   group('Moodle web session deadlines', () {
+    test(
+      'historical calendar reads enrolled months and reports limited status coverage',
+      () async {
+        WemustHttpResponse month(List<Object?> events) => _json([
+          {
+            'error': false,
+            'data': {
+              'weeks': [
+                {
+                  'days': [
+                    {'events': events},
+                  ],
+                },
+              ],
+            },
+          },
+        ]);
+        final past = _seconds(DateTime.utc(2026, 8, 2));
+        final transport = _MockTransport([
+          ..._webLogin(),
+          _json([
+            {
+              'error': false,
+              'data': {
+                'courses': [
+                  {'startdate': _seconds(DateTime.utc(2026, 8, 1))},
+                ],
+              },
+            },
+          ]),
+          month([_event(5)]),
+          month([
+            _event(1, timesort: past, actionable: null),
+            _event(1, timesort: past, actionable: null),
+            {..._event(2, timesort: past), 'modulename': 'quiz'},
+            _event(3, timesort: past, eventType: 'gradingdue'),
+            {..._event(6, timesort: past, eventType: 'close'), 'cmid': 91},
+            {..._event(7, timesort: past, eventType: 'close'), 'cmid': 92},
+            {..._event(8, timesort: past), 'cmid': 92},
+            {
+              ..._event(9, eventType: 'cutoff', timesort: 0, timestart: 0),
+              'cutoffdate': past,
+            },
+            {
+              ..._event(4, timesort: past),
+              'completiondata': {'state': 1, 'timecompleted': past},
+            },
+          ]),
+        ]);
+        final progress = <MoodleHistoryProgress>[];
+        final report = MoodleHistoryRun(onProgress: progress.add);
+        final result = await _client(transport).fetchDeadlinesViaWebSession(
+          username: _username,
+          password: _password,
+          history: true,
+          report: report,
+        );
+        final snapshot = report.snapshot(_now, MoodleHistoryOutcome.partial);
+        expect(snapshot.source, MoodleHistorySource.webCalendar);
+        expect(snapshot[MoodleCount.courses], 1);
+        expect(snapshot[MoodleCount.completionRequests], 0);
+        expect(snapshot[MoodleCount.submissionRequests], 0);
+        expect(progress.where((p) => p.total == 2).map((p) => p.finished), [
+          0,
+          1,
+          2,
+        ]);
+        expect(result.events.map((e) => e.eventId), ['1', '6', '8', '9', '4']);
+        expect(result.partial, isTrue);
+        expect(result.events.first.completedAt, isNull);
+        expect(
+          result.events.last.completedAt?.millisecondsSinceEpoch,
+          past * 1000,
+        );
+        expect(
+          _ajaxArgs(
+            transport.requests.last,
+            'core_calendar_get_calendar_monthly_view',
+          )['month'],
+          8,
+        );
+      },
+    );
+
     test(
       'expired AJAX page starts over with a fresh cookie and sesskey',
       () async {

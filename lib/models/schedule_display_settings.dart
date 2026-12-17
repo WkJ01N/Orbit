@@ -9,6 +9,10 @@ enum StrongCardGradient { upperHalf, fullCard, topQuarter }
 enum NarrowScheduleLayout { compactWeek, adaptive }
 
 class ScheduleDisplaySettings {
+  static const minNoticePull = 240;
+  static const maxNoticePull = 560;
+  static const noticePullStep = 10;
+  static const defaultNoticePull = 400;
   static const minVerticalScalePercent = 50;
   static const maxVerticalScalePercent = 150;
   static const verticalScaleStep = 5;
@@ -21,6 +25,7 @@ class ScheduleDisplaySettings {
     this.showUpcomingCourseDate = true,
     this.upcomingDateDisplay = UpcomingDateDisplay.dateAndWeekday,
     this.upcomingPullRefreshAction = UpcomingPullRefreshAction.ask,
+    this.noticePullDistance = defaultNoticePull,
     this.backToTopPosition = BackToTopPosition.smart,
     this.verticalScalePercent = 100,
     this.fitToPage = false,
@@ -36,12 +41,19 @@ class ScheduleDisplaySettings {
   final bool showUpcomingCourseDate;
   final UpcomingDateDisplay upcomingDateDisplay;
   final UpcomingPullRefreshAction upcomingPullRefreshAction;
+  final int noticePullDistance;
   final BackToTopPosition backToTopPosition;
   final int verticalScalePercent;
   final bool fitToPage;
   final bool hideUpcomingPage;
   final bool hideImportPage;
   final StrongCardGradient strongCardGradient;
+
+  static int normalizeNoticePull(Object? value) {
+    if (value is! num || !value.isFinite) return defaultNoticePull;
+    final bounded = value.clamp(minNoticePull, maxNoticePull);
+    return (bounded / noticePullStep).round() * noticePullStep;
+  }
 
   static int normalizeVerticalScalePercent(Object? value) {
     if (value is! num || !value.isFinite) return 100;
@@ -60,6 +72,7 @@ class ScheduleDisplaySettings {
     bool? showUpcomingCourseDate,
     UpcomingDateDisplay? upcomingDateDisplay,
     UpcomingPullRefreshAction? upcomingPullRefreshAction,
+    int? noticePullDistance,
     BackToTopPosition? backToTopPosition,
     int? verticalScalePercent,
     bool? fitToPage,
@@ -82,6 +95,9 @@ class ScheduleDisplaySettings {
       upcomingDateDisplay: upcomingDateDisplay ?? this.upcomingDateDisplay,
       upcomingPullRefreshAction:
           upcomingPullRefreshAction ?? this.upcomingPullRefreshAction,
+      noticePullDistance: normalizeNoticePull(
+        noticePullDistance ?? this.noticePullDistance,
+      ),
       backToTopPosition: backToTopPosition ?? this.backToTopPosition,
       verticalScalePercent: normalizeVerticalScalePercent(
         verticalScalePercent ?? this.verticalScalePercent,

@@ -150,6 +150,49 @@ Future<bool> archiveCourseAction(
   }
 }
 
+Future<void> archiveCompletedDeadlinesAction(
+  BuildContext context,
+  List<Deadline> deadlines,
+) async {
+  final ids = [
+    for (final d in deadlines)
+      if (d.completed && !d.deleted && !d.archived) d.id,
+  ];
+  if (ids.isEmpty) return;
+  final l = AppLocalizations.of(context)!;
+  final container = ProviderScope.containerOf(context, listen: false);
+  final hide = await confirmArchive(
+    context,
+    l.archiveCompletedDdls,
+    ids.length,
+  );
+  if (hide == null || !context.mounted) return;
+  try {
+    // Re-check completion and deletion inside the archive transaction.
+    final changed = await container
+        .read(appDatabaseProvider)
+        .updateArchive(
+          deadlineIds: ids,
+          action: ArchiveMutation.archive,
+          hide: hide,
+        );
+    container.read(deadlinesRefreshProvider.notifier).state++;
+    if (changed > 0) {
+      container.read(reminderSettingsProvider.notifier).scheduleResync();
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showAppSnackBar(SnackBar(content: Text(l.archivedDdls(changed))));
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showAppSnackBar(
+        SnackBar(content: Text(OrbitFeatureText.of(context).failed)),
+      );
+    }
+  }
+}
+
 Future<bool> archiveDeadlineAction(
   BuildContext context,
   WidgetRef ref,

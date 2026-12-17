@@ -13,6 +13,7 @@ import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/background_settings.dart';
+import 'package:orbit/models/archive_settings.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/deadline.dart';
 import 'package:orbit/models/reminder_settings.dart';
@@ -62,6 +63,28 @@ class _Database implements AppDatabase {
   final Map<String, Deadline> entries;
   Completer<void>? pendingSave;
   int writes = 0;
+  final archivedBatches = <List<String>>[];
+
+  @override
+  Future<int> updateArchive({
+    List<String> sessionIds = const [],
+    List<String> deadlineIds = const [],
+    required ArchiveMutation action,
+    bool hide = true,
+    DateTime? at,
+  }) async {
+    expect(action, ArchiveMutation.archive);
+    expect(sessionIds, isEmpty);
+    archivedBatches.add(deadlineIds);
+    var count = 0;
+    for (final id in deadlineIds) {
+      final d = entries[id]!;
+      if (!d.completed || d.archived || d.deleted) continue;
+      entries[id] = d.copyWith(archivedAt: _now, archiveHidden: hide);
+      count++;
+    }
+    return count;
+  }
 
   @override
   Future<List<Deadline>> getDeadlines({bool includeDeleted = false}) async =>
@@ -138,6 +161,44 @@ Future<void> _pumpUpcoming(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets(
+    'bulk archive confirms once and skips reopened or already archived deadlines',
+    (tester) async {
+      final db = _Database([
+        _deadline('open', Duration.zero),
+        for (final id in ['a', 'b', 'c'])
+          _deadline(id, Duration.zero, completed: true),
+        _deadline(
+          'kept',
+          Duration.zero,
+          completed: true,
+        ).copyWith(archivedAt: _now),
+      ]);
+      final reminders = _Reminders();
+      await _pumpUpcoming(tester, db, reminders: reminders);
+      final archive = find.byKey(const Key('upcoming-archive-completed'));
+      await tester.tap(archive);
+      await tester.pumpAndSettle();
+      expect(find.text('3 records'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(db.archivedBatches, isEmpty);
+      await tester.tap(archive);
+      await tester.pumpAndSettle();
+      db.entries['c'] = db.entries['c']!.copyWith(clearCompleted: true);
+      await tester.tap(find.text('Archive'));
+      await tester.pumpAndSettle();
+      expect(db.archivedBatches.single, ['a', 'b', 'c']);
+      expect(reminders.resyncs, 1);
+      expect(db.entries['a']!.archiveHidden, isTrue);
+      expect(db.entries['b']!.archiveHidden, isTrue);
+      expect(db.entries['kept']!.visible, isTrue);
+      expect(db.entries['c']!.archived, isFalse);
+      expect(archive, findsNothing);
+      expect(find.text('Completed (1)'), findsOneWidget);
+    },
+  );
 
   testWidgets('deadline card inherits the configured wallpaper opacity once', (
     tester,

@@ -232,6 +232,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
   final _previewKey = GlobalKey();
   final _sceneKey = GlobalKey();
   final _captureKey = GlobalKey();
+  final _effectPreview = ValueNotifier<BackgroundFraming?>(null);
 
   late final BackgroundEditSession _editSession;
   bool _busy = false, _browse = false, _saved = false, _mouse = false;
@@ -271,6 +272,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
       }
     }());
     _registry.dispose();
+    _effectPreview.dispose();
     super.dispose();
   }
 
@@ -594,14 +596,19 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
                               color: Theme.of(context).colorScheme.surface,
                             ),
                             if (asset != null)
-                              BackgroundMedia(
-                                key: ValueKey(
-                                  'editor-${settings.continuityKey(_page)}',
+                              ValueListenableBuilder<BackgroundFraming?>(
+                                valueListenable: _effectPreview,
+                                builder: (_, preview, _) => BackgroundMedia(
+                                  key: ValueKey(
+                                    'editor-${settings.continuityKey(_page)}',
+                                  ),
+                                  asset: asset,
+                                  framing:
+                                      preview ??
+                                      settings.resolved(_page).framing,
+                                  service: _service,
+                                  animate: settings.animate,
                                 ),
-                                asset: asset,
-                                framing: settings.resolved(_page).framing,
-                                service: _service,
-                                animate: settings.animate,
                               ),
                             Scaffold(
                               backgroundColor: Colors.transparent,
@@ -980,23 +987,19 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
         spacing: 12,
         children: [
           if (_step == 2) ...[
-            _slider(
+            _effectSlider(
               t.t('Background blur', '背景模糊', '背景模糊'),
-              frame.blur,
               1,
-              canFrame ? (v) => _updateFrame(frame.copyWith(blur: v)) : null,
+              (frame) => frame.blur,
+              (frame, value) => frame.copyWith(blur: value),
             ),
-            _slider(
+            _effectSlider(
               light ? l10n.backgroundLightFade : l10n.backgroundDarkDimming,
-              frame.overlayOpacity(brightness),
               BackgroundFraming.maxOverlayOpacity,
-              canFrame
-                  ? (v) => _updateFrame(
-                      light
-                          ? frame.copyWith(lightFade: v)
-                          : frame.copyWith(dim: v),
-                    )
-                  : null,
+              (frame) => frame.overlayOpacity(brightness),
+              (frame, value) => light
+                  ? frame.copyWith(lightFade: value)
+                  : frame.copyWith(dim: value),
               key: const Key('background-overlay-slider'),
             ),
             _slider(
@@ -1199,12 +1202,39 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
     );
   }
 
+  // Only the media layer and the controls need to follow a drag. Updating
+  // the page theme per pixel would also rebuild the live timetable preview.
+  Widget _effectSlider(
+    String title,
+    double max,
+    double Function(BackgroundFraming) read,
+    BackgroundFraming Function(BackgroundFraming, double) update, {
+    Key? key,
+  }) => ValueListenableBuilder<BackgroundFraming?>(
+    valueListenable: _effectPreview,
+    builder: (_, preview, _) {
+      final frame = _draft.resolved(_page).framing;
+      return _slider(
+        title,
+        read(preview ?? frame),
+        max,
+        _following ? null : (v) => _effectPreview.value = update(frame, v),
+        key: key,
+        onEnd: (v) {
+          _effectPreview.value = null;
+          setState(() => _draft = _draft.setFraming(_page, update(frame, v)));
+        },
+      );
+    },
+  );
+
   Widget _slider(
     String title,
     double value,
     double max,
     ValueChanged<double>? changed, {
     Key? key,
+    ValueChanged<double>? onEnd,
   }) => Row(
     children: [
       SizedBox(
@@ -1218,6 +1248,7 @@ class _BackgroundEditorPageState extends ConsumerState<BackgroundEditorPage> {
             value: value,
             max: max,
             onChanged: _busy ? null : changed,
+            onChangeEnd: _busy || changed == null ? null : onEnd,
           ),
         ),
       ),

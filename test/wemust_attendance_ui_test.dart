@@ -620,6 +620,19 @@ void main() {
       endAt: _time(10, 0).add(const Duration(days: 7)),
     );
     final menu = find.byKey(const Key('grid-more-actions'));
+    testWidgets('campus notices are reachable without attendance or a login', (
+      tester,
+    ) async {
+      final f = _Fixture();
+      await f.show(tester, const GridPage(), signedIn: false);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('grid-campus-notices')));
+      await tester.pumpAndSettle();
+      expect(find.text('校园公告'), findsOneWidget);
+      expect(find.text('请先在「导入课表」登录 WeMUST'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
     final gridToggle = find.byKey(const Key('grid-show-attendance'));
     final history = find.byKey(const Key('wemust-check-history'));
     final progress = find.byKey(const Key('attendance-check-progress'));
@@ -1609,7 +1622,7 @@ void main() {
       await f.show(tester, const UpcomingPage(), size: const Size(390, 750));
       expect(_banner, findsNothing);
       f.client.active = true;
-      await tester.drag(find.byType(RefreshIndicator), const Offset(0, 400));
+      await tester.drag(find.byType(RefreshIndicator), const Offset(0, 220));
       await tester.pumpAndSettle();
       expect(f.client.globalReads, 2);
       expect(f.client.mappingReads, 1);

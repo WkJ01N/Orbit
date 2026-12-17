@@ -515,6 +515,23 @@ void main() {
       expect(sliderValue(), .58);
       expect(find.text('Light mode fade 58%'), findsOneWidget);
       expectOverlay(Colors.white.withValues(alpha: .58));
+      final originalPage = scope();
+      final drag = await tester.startGesture(tester.getCenter(overlaySlider));
+      await drag.moveBy(const Offset(-26, 0));
+      await tester.pump();
+      await drag.moveBy(const Offset(-4, 0));
+      await tester.pump();
+      final interim = sliderValue();
+      expect(interim, lessThan(.45));
+      expect(previewFrame().lightFade, interim);
+      expectOverlay(Colors.white.withValues(alpha: interim));
+      expect(scope(), same(originalPage));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(
+        scope().settings.resolved(BackgroundPage.grid).framing.lightFade,
+        interim,
+      );
       await tester.tap(overlaySlider);
       await tester.pumpAndSettle();
       final lightFade = sliderValue();

@@ -11,10 +11,13 @@ import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/features/deadline/moodle_deadline_notices.dart';
 import 'package:orbit/features/import/wemust_import_card.dart';
+import 'package:orbit/features/settings/wemust_debug_page.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/deadline.dart';
+import 'package:orbit/models/moodle_history.dart';
+import 'package:orbit/models/navigation_assist_text.dart';
 import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/database_providers.dart';
@@ -111,11 +114,179 @@ class _ActionTransport implements WemustHttpTransport {
   @override
   Future<WemustHttpResponse> send(WemustHttpRequest request) async {
     final form = Uri.splitQueryString(request.body!);
+    if (form['wsfunction'] == 'core_calendar_get_calendar_events') {
+      return const WemustHttpResponse(statusCode: 200, body: '{"events":[]}');
+    }
+    if (form['wsfunction'] == 'mod_assign_get_assignments') {
+      return const WemustHttpResponse(statusCode: 200, body: '{"courses":[]}');
+    }
     expect(form['wsfunction'], _actionFunction);
     return WemustHttpResponse(
       statusCode: 200,
       body: jsonEncode({'events': events(form)}),
     );
+  }
+}
+
+class _AssignmentTransport implements WemustHttpTransport {
+  final calls = <String>[];
+  final lookedUp = <int>[];
+  bool denyStatus = false;
+  bool disappeared = false;
+  bool denyCompletion = false;
+  bool denyCatalogue = false;
+  bool inCalendar = false;
+  DateTime? closeAt;
+  Completer<void>? holdSubmissions;
+  final due = DateTime(2025, 4, 12);
+  int seconds(DateTime date) => date.millisecondsSinceEpoch ~/ 1000;
+
+  @override
+  Future<WemustHttpResponse> send(WemustHttpRequest request) async {
+    expect(request.method, 'POST');
+    expect(request.uri.path, '/webservice/rest/server.php');
+    final form = Uri.splitQueryString(request.body!);
+    final name = form['wsfunction']!;
+    calls.add(name);
+    Map<String, Object?> event(int id) => {
+      'id': 500 + id,
+      'name': 'Exercise $id',
+      'modulename': 'assign',
+      'courseid': 50,
+      'instance': id,
+      'eventtype': 'due',
+      'timestart': seconds(due),
+    };
+    final Map<String, Object?> response;
+    switch (name) {
+      case 'mod_assign_get_assignments':
+        if (denyCatalogue) {
+          return const WemustHttpResponse(
+            statusCode: 200,
+            body: '{"exception":"permission","errorcode":"nopermissions"}',
+          );
+        }
+        response = {
+          'courses': [
+            {
+              'id': 50,
+              'fullname': 'Example Algorithms',
+              'shortname': 'CS123',
+              'assignments': [
+                for (var i = 1; i <= 9; i++)
+                  {
+                    'id': i,
+                    'name': 'Exercise $i',
+                    'cmid': 100 + i,
+                    'course': 50,
+                    if (i == 8) 'gradingduedate': seconds(due),
+                    if (i == 8) 'allowsubmissionsfromdate': seconds(due) - 120,
+                    if (i == 8 && closeAt != null)
+                      'cutoffdate': seconds(closeAt!).toString(),
+                    if (i == 1) 'cutoffdate': seconds(due) + 3600,
+                    'duedate': i == 8
+                        ? 0
+                        : i == 9
+                        ? seconds(_now) + 30
+                        : seconds(due),
+                  },
+              ],
+            },
+          ],
+        };
+      case _actionFunction:
+        response = {
+          'events': [
+            if (inCalendar)
+              {
+                ...event(8),
+                'instance': 108,
+                'action': {'actionable': true},
+              },
+            if (!disappeared)
+              {
+                ...event(1),
+                'instance': 101,
+                'action': {'actionable': true},
+              },
+            {
+              ...event(3),
+              'instance': 103,
+              'action': {'actionable': false},
+            },
+          ],
+        };
+      case 'core_calendar_get_calendar_events':
+        expect(form['options[ignorehidden]'], '1');
+        response = {
+          'events': [
+            for (var i = 1; i <= 6; i++) event(i),
+            if (inCalendar) {...event(8), 'eventtype': 'close'},
+            {...event(7), 'eventtype': 'gradingdue'},
+          ],
+        };
+      case 'core_webservice_get_site_info':
+        response = {'userid': 301};
+      case 'core_completion_get_activities_completion_status':
+        if (denyCompletion) {
+          return const WemustHttpResponse(
+            statusCode: 200,
+            body: '{"exception":"forbidden","errorcode":"nopermissions"}',
+          );
+        }
+        expect(form['courseid'], '50');
+        expect(form['userid'], '301');
+        response = {
+          'statuses': [
+            if (disappeared)
+              {
+                'cmid': 101,
+                'instance': 1,
+                'modname': 'assign',
+                'tracking': 1,
+                'state': 1,
+                'timecompleted': seconds(due) - 120,
+              },
+            {'cmid': 103, 'instance': 3, 'modname': 'quiz', 'state': 1},
+            {'cmid': 103, 'instance': 3, 'modname': 'assign', 'state': 0},
+            {'cmid': 107, 'instance': 7, 'modname': 'assign', 'state': 2},
+          ],
+        };
+      case 'mod_assign_get_submission_status':
+        final id = int.parse(form['assignid']!);
+        lookedUp.add(id);
+        if (id >= 5) await holdSubmissions?.future;
+        expect(id, inInclusiveRange(1, 8));
+        response = denyStatus
+            ? {'exception': 'permission', 'errorcode': 'nopermissions'}
+            : {
+                'lastattempt': {
+                  'submission': {
+                    'status': id == 2 ? 'submitted' : 'draft',
+                    'timemodified': seconds(due) - 60,
+                    'plugins': [
+                      {
+                        'type': 'file',
+                        'fileareas': [
+                          {
+                            'files': [
+                              {'filename': 'draft.pdf'},
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                  if (id == 4 || id == 5)
+                    'teamsubmission': {'status': 'submitted'},
+                  if (id == 5) 'submissiongroupmemberswhoneedtosubmit': [301],
+                  if (id == 6) 'extensionduedate': seconds(_now) + 600,
+                },
+              };
+      default:
+        throw StateError('Unexpected Moodle read $name');
+    }
+    return WemustHttpResponse(statusCode: 200, body: jsonEncode(response));
   }
 }
 
@@ -132,6 +303,7 @@ class _UpcomingViewTransport implements WemustHttpTransport {
     final function = form['wsfunction'];
     functions.add(function);
     final payload = switch (function) {
+      'mod_assign_get_assignments' => {'courses': []},
       _actionFunction => {
         'exception': 'fixture_exception',
         'errorcode': 'invalidfunction',
@@ -181,8 +353,12 @@ class _MoodleClient implements MoodleDeadlineClient {
 
   @override
   Future<MoodleDeadlineFetchResult> fetchDeadlinesWithToken(
-    String wstoken,
-  ) async {
+    String wstoken, {
+    bool history = false,
+    MoodleHistoryRun? report,
+    Set<String>? pendingIds,
+    SchoolSyncRequest? request,
+  }) async {
     requestedTokens.add(wstoken);
     if (fetchStarted?.isCompleted == false) fetchStarted!.complete();
     await holdFetch;
@@ -197,6 +373,9 @@ class _MoodleClient implements MoodleDeadlineClient {
   Future<MoodleDeadlineFetchResult> fetchDeadlinesViaWebSession({
     required String username,
     required String password,
+    bool history = false,
+    MoodleHistoryRun? report,
+    SchoolSyncRequest? request,
   }) async {
     webCalls++;
     return result;
@@ -411,6 +590,7 @@ MoodleDeadlineFetchResult _fetchResult({
 
 MoodleDeadlineEvent _event(
   String id, {
+  DateTime? completedAt,
   String title = 'Exercise',
   DateTime? dueAt,
   bool actionable = true,
@@ -422,6 +602,7 @@ MoodleDeadlineEvent _event(
   dueAt: dueAt ?? _now.add(const Duration(hours: 1)),
   moduleName: 'assign',
   eventType: 'due',
+  completedAt: completedAt,
   actionable: actionable,
 );
 
@@ -673,6 +854,7 @@ void main() {
       expect(original.moodleSyncEnabled, isTrue);
       expect(original.shiftMidnightDeadlines, isTrue);
       expect(original.moodleKnownActionableIds, isEmpty);
+      expect(original.moodleKnownCompletedIds, isEmpty);
       expect(original.recentNewMoodleDeadlineIds, isEmpty);
       final updated = original.copyWith(
         moodleSyncEnabled: false,
@@ -687,6 +869,7 @@ void main() {
           syncedAt: _now,
         ),
         moodleKnownActionableIds: const ['fixture-event'],
+        moodleKnownCompletedIds: const ['moodle:done'],
         recentNewMoodleDeadlineIds: const ['moodle:fixture-event'],
       );
       final decoded = WemustSyncSettings.fromJson(
@@ -703,6 +886,383 @@ void main() {
   });
 
   group('Moodle synchronization engine', () {
+    testWidgets(
+      'past assignment button imports history once, silently and without restoring tombstones',
+      (tester) async {
+        final transport = _AssignmentTransport()
+          ..disappeared = true
+          ..holdSubmissions = Completer<void>();
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => _now,
+        );
+        addTearDown(client.close);
+        final db = _Database(
+          deadlines: [
+            _deadline('moodle:501'),
+            _deadline('moodle:505').copyWith(deletedAt: _now),
+          ],
+        );
+        final h = _Harness(client: client, database: db);
+        final notifier = await h.mount(tester, AppTab.import);
+        await h.store.saveMoodleToken(_cachedMoodleToken);
+        final lastCheck = _now.subtract(const Duration(hours: 1));
+        await notifier.updateSettings(
+          (s) => s.copyWith(moodleLastCheckedAt: lastCheck),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('wemust-online-sync-settings')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('wemust-moodle-history')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        final bar = find.byKey(const Key('wemust-moodle-history-progress'));
+        expect(tester.widget<LinearProgressIndicator>(bar).value, 3 / 5);
+        expect(find.textContaining('Checking submissions'), findsOneWidget);
+        transport.holdSubmissions!.complete();
+        await tester.pumpAndSettle();
+        expect(bar, findsNothing);
+        final report = h.state.settings.moodleHistoryDiagnostics!;
+        expect(report.source, MoodleHistorySource.assignments);
+        expect(report.outcome, MoodleHistoryOutcome.complete);
+        expect(report[MoodleCount.courses], 1);
+        expect(report[MoodleCount.assignments], 9);
+        expect(report[MoodleCount.noDate], 1);
+        expect(report[MoodleCount.future], 2);
+        expect(report[MoodleCount.past], 6);
+        expect(report[MoodleCount.completionRequests], 1);
+        expect(report[MoodleCount.completionResponses], 1);
+        expect(report[MoodleCount.completionMatches], 3);
+        expect(report[MoodleCount.completed], 2);
+        expect(report[MoodleCount.manualMatches], 1);
+        expect(report[MoodleCount.manuallyCompleted], 1);
+        expect(report[MoodleCount.submissionRequests], 5);
+        expect(report[MoodleCount.submissionResponses], 5);
+        expect(report[MoodleCount.submissionStatuses], 5);
+        expect(report[MoodleCount.submitted], 2);
+        expect(report[MoodleCount.drafts], 3);
+        expect(report[MoodleCount.added], 4);
+        expect(report[MoodleCount.markedComplete], 4);
+        final persisted = (await SettingsService().loadWemustSyncSettings())
+            .moodleHistoryDiagnostics!;
+        expect(persisted.toJson(), report.toJson());
+        final share = moodleHistoryDiagnosticsText(
+          NavigationAssistText(const Locale('en')),
+          persisted,
+        );
+        expect(share, contains('Mark as done  Valid responses 1/1'));
+        expect(share, contains('Submission  Valid responses 5/5'));
+        for (final secret in [
+          _username,
+          _password,
+          _cachedMoodleToken,
+          '301',
+          'draft.pdf',
+          'CS123',
+          'Exercise',
+          'Example Algorithms',
+          'moodle:',
+        ]) {
+          expect(share, isNot(contains(secret)));
+          expect(jsonEncode(persisted.toJson()), isNot(contains(secret)));
+        }
+        final summary = h.state.settings.moodleLastSummary!;
+        expect(summary.isHistory, isTrue);
+        expect(h.state.settings.moodleLastCheckedAt, lastCheck);
+        expect(summary.partial, isFalse);
+        expect(summary.added, 4);
+        expect(summary.completed, 4);
+        expect(transport.calls, isNot(contains(_actionFunction)));
+        expect(transport.lookedUp, unorderedEquals([2, 3, 4, 5, 6]));
+        expect(
+          db.deadlines['moodle:501']!.completedAt,
+          transport.due.subtract(const Duration(minutes: 2)),
+        );
+        expect(
+          db.deadlines['moodle:502']!.completedAt,
+          transport.due.subtract(const Duration(minutes: 1)),
+        );
+        expect(db.deadlines['moodle:503']!.completed, isFalse);
+        expect(
+          db.deadlines['moodle:503']!.dueAt,
+          transport.due.subtract(const Duration(minutes: 1)),
+        );
+        expect(db.deadlines['moodle:504']!.completed, isTrue);
+        expect(db.deadlines['moodle:505']!.deleted, isTrue);
+        expect(db.deadlines.containsKey('moodle:506'), isFalse);
+        expect(db.deadlines['moodle:assign:7']!.completed, isTrue);
+        expect(h.state.settings.recentNewMoodleDeadlineIds, isEmpty);
+        expect(h.state.moodleBatch, isNull);
+        expect(h.scheduler.messages, isEmpty);
+        expect(h.timetable.syncCalls, 0);
+        db.deadlines['moodle:502'] = db.deadlines['moodle:502']!.copyWith(
+          clearCompleted: true,
+        );
+        await notifier.syncMoodleHistory();
+        await tester.pumpAndSettle();
+        expect(h.state.settings.moodleLastSummary!.hasChanges, isFalse);
+        expect(db.deadlines['moodle:502']!.completed, isFalse);
+        expect(db.saves, hasLength(1));
+        final last = h.state.settings.moodleHistoryDiagnostics;
+        await notifier.syncMoodleOnly();
+        expect(h.state.settings.moodleHistoryDiagnostics, same(last));
+        await tester.pumpAndSettle();
+        unawaited(
+          Navigator.of(
+            tester.element(find.byKey(const Key('wemust-moodle-history'))),
+          ).push<void>(
+            MaterialPageRoute(builder: (_) => const WemustDebugPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Moodle assignment history'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Submission  Valid responses 5/5'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Example Algorithms'), findsNothing);
+      },
+    );
+
+    test(
+      'normal refresh confirms a disappeared assignment and ignores a closed draft',
+      () async {
+        final transport = _AssignmentTransport();
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => _now,
+        );
+        addTearDown(client.close);
+        final db = _Database(deadlines: [_deadline('moodle:503')]);
+        final h = _Harness(client: client, database: db);
+        final notifier = await h.start();
+        await h.store.saveMoodleToken(_cachedMoodleToken);
+        await notifier.updateSettings(
+          (s) => s.copyWith(moodleKnownActionableIds: ['503']),
+        );
+        await notifier.syncMoodleOnly();
+        expect(db.deadlines['moodle:501']!.completed, isFalse);
+        expect(db.deadlines['moodle:503']!.completed, isFalse);
+        transport.disappeared = true;
+        await notifier.syncMoodleOnly();
+        expect(db.deadlines['moodle:501']!.completed, isTrue);
+        expect(db.deadlines['moodle:503']!.completed, isFalse);
+        expect(h.state.settings.moodleLastSummary!.completed, 1);
+        expect(
+          transport.calls.where((f) => f == 'mod_assign_get_assignments'),
+          hasLength(2),
+        );
+        expect(transport.lookedUp, everyElement(anyOf(1, 3)));
+      },
+    );
+
+    test(
+      'past cutoff-only assignments import once, keep explicit due dates and ignore grading dates',
+      () async {
+        final cutoff = DateTime(2025, 5, 1, 18);
+        final transport = _AssignmentTransport()..closeAt = cutoff;
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => _now,
+        );
+        addTearDown(client.close);
+        final db = _Database();
+        final h = _Harness(client: client, database: db);
+        final notifier = await h.start();
+        await h.store.saveMoodleToken(_cachedMoodleToken);
+        await notifier.syncMoodleHistory();
+        final report = h.state.settings.moodleHistoryDiagnostics!;
+        expect(report[MoodleCount.past], 7);
+        expect(report[MoodleCount.cutoff], 1);
+        expect(report[MoodleCount.noDate], 0);
+        expect(db.deadlines['moodle:assign:8']!.dueAt, cutoff);
+        expect(db.deadlines['moodle:assign:8']!.completed, isFalse);
+        expect(
+          db.deadlines['moodle:501']!.dueAt,
+          transport.due.subtract(const Duration(minutes: 1)),
+        );
+        expect(h.scheduler.messages, isEmpty);
+        expect(h.container.read(moodleHistoryProgressProvider), isNull);
+        await notifier.syncMoodleHistory();
+        expect(h.state.settings.moodleLastSummary!.hasChanges, isFalse);
+        expect(db.saves, hasLength(1));
+        await notifier.signOut();
+        expect(h.state.settings.moodleHistoryDiagnostics, isNull);
+        expect(
+          (await SettingsService().loadWemustSyncSettings())
+              .moodleHistoryDiagnostics,
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'a calendar close fills a missing date only for a matching assignment',
+      () async {
+        final transport = _AssignmentTransport()..inCalendar = true;
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => _now,
+        );
+        addTearDown(client.close);
+        final h = _Harness(client: client, database: _Database());
+        final notifier = await h.start();
+        await h.store.saveMoodleToken(_cachedMoodleToken);
+        await notifier.syncMoodleHistory();
+        final report = h.state.settings.moodleHistoryDiagnostics!;
+        expect(report[MoodleCount.cutoff], 1);
+        expect(report[MoodleCount.noDate], 0);
+        expect(
+          h.database.deadlines['moodle:508']!.dueAt,
+          transport.due.subtract(const Duration(minutes: 1)),
+        );
+        expect(h.database.deadlines.containsKey('moodle:507'), isFalse);
+      },
+    );
+
+    test(
+      'a normal sync supplements the calendar with in-window cutoffs only',
+      () async {
+        final cutoff = _now.add(const Duration(days: 5));
+        final transport = _AssignmentTransport()..closeAt = cutoff;
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => _now,
+        );
+        addTearDown(client.close);
+        final db = _Database();
+        final h = _Harness(client: client, database: db);
+        final notifier = await h.start();
+        await h.store.saveMoodleToken(_cachedMoodleToken);
+        await notifier.syncMoodleOnly();
+        expect(db.deadlines['moodle:assign:8']!.dueAt, cutoff);
+        expect(h.state.settings.moodleHistoryDiagnostics, isNull);
+        expect(transport.lookedUp, unorderedEquals([1, 3, 8]));
+        transport.inCalendar = true;
+        await notifier.syncMoodleOnly();
+        expect(db.deadlines.containsKey('moodle:508'), isFalse);
+        expect(transport.lookedUp.where((i) => i == 8), hasLength(2));
+        transport.inCalendar = false;
+        transport.closeAt = _now.add(const Duration(days: 181));
+        await notifier.syncMoodleOnly();
+        expect(transport.lookedUp.where((i) => i == 8), hasLength(2));
+        transport.denyCatalogue = true;
+        await notifier.syncMoodleOnly();
+        expect(h.state.settings.moodleLastSummary!.partial, isTrue);
+        expect(db.deadlines.containsKey('moodle:501'), isTrue);
+      },
+    );
+
+    test(
+      'a denied completion service does not mask successful submissions',
+      () async {
+        final transport = _AssignmentTransport()..denyCompletion = true;
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => _now,
+        );
+        addTearDown(client.close);
+        final h = _Harness(client: client, database: _Database());
+        final notifier = await h.start();
+        await h.store.saveMoodleToken(_cachedMoodleToken);
+        await notifier.syncMoodleHistory();
+        final report = h.state.settings.moodleHistoryDiagnostics!;
+        expect(report.outcome, MoodleHistoryOutcome.partial);
+        expect(report[MoodleCount.completionRequests], 1);
+        expect(report[MoodleCount.completionResponses], 0);
+        expect(report[MoodleCount.submissionResponses], 7);
+        expect(report[MoodleCount.submitted], 2);
+        expect(h.database.deadlines['moodle:502']!.completed, isTrue);
+        expect(h.database.deadlines['moodle:assign:7']!.completed, isFalse);
+      },
+    );
+
+    test(
+      'history failure clears progress and only records safe counters',
+      () async {
+        final client = _MoodleClient()
+          ..fetchError = WemustAuthErrorCode.networkError;
+        final h = _Harness(client: client, database: _Database());
+        final notifier = await h.start();
+        await h.store.saveMoodleToken(_cachedMoodleToken);
+        await expectLater(
+          notifier.syncMoodleHistory(),
+          throwsA(isA<WemustClientException>()),
+        );
+        final report = (await SettingsService().loadWemustSyncSettings())
+            .moodleHistoryDiagnostics!;
+        expect(report.outcome, MoodleHistoryOutcome.failed);
+        expect(h.container.read(moodleHistoryProgressProvider), isNull);
+        final json = report.toJson()
+          ..addAll({
+            'payload': _username,
+            'token': _cachedMoodleToken,
+            'courses': _password,
+          });
+        final safe = MoodleHistoryDiagnostics.fromJson(json);
+        expect(safe.toJson(), report.toJson());
+        expect(
+          moodleHistoryDiagnosticsText(
+            NavigationAssistText(const Locale('zh')),
+            safe,
+          ),
+          contains('Submission  未查询'),
+        );
+      },
+    );
+
+    test(
+      'a disabled submission API preserves valid assignments and reports partial status',
+      () async {
+        final transport = _AssignmentTransport()..denyStatus = true;
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => _now,
+        );
+        addTearDown(client.close);
+        final db = _Database();
+        final h = _Harness(client: client, database: db);
+        await h.store.saveMoodleToken(_cachedMoodleToken);
+        final run = MoodleHistoryRun();
+        final result = await h.service.sync(
+          settings: const WemustSyncSettings(),
+          history: true,
+          report: run,
+        );
+        final report = run.snapshot(_now, MoodleHistoryOutcome.partial);
+        expect(report[MoodleCount.submissionRequests], greaterThan(0));
+        expect(report[MoodleCount.submissionResponses], 0);
+        expect(report[MoodleCount.completionResponses], 1);
+        expect(report[MoodleCount.completed], 1);
+        expect(result.summary.partial, isTrue);
+        expect(result.summary.added, 7);
+        expect(db.deadlines['moodle:502']!.completed, isFalse);
+        expect(db.deadlines['moodle:assign:7']!.completed, isTrue);
+      },
+    );
+
+    test(
+      'a team submission awaiting my confirmation is still pending',
+      () async {
+        final transport = _AssignmentTransport();
+        final client = MoodleDeadlineClient(
+          transport: transport,
+          now: () => _now,
+        );
+        addTearDown(client.close);
+        final fetched = await client.fetchDeadlinesWithToken(
+          _cachedMoodleToken,
+          history: true,
+        );
+        expect(fetched.completions.containsKey('504'), isTrue);
+        expect(fetched.completions.containsKey('505'), isFalse);
+        expect(fetched.completions.containsKey('503'), isFalse);
+      },
+    );
+
     test(
       'uses the cached token without CAS and imports only new actionable items',
       () async {
@@ -1038,7 +1598,10 @@ void main() {
         expect(harness.state.moodleBatch, isNull);
         expect(harness.state.settings.recentNewMoodleDeadlineIds, ['moodle:b']);
         client.result = _fetchResult(
-          events: [_event('b', actionable: false), _event('c')],
+          events: [
+            _event('b', actionable: false, completedAt: _now),
+            _event('c'),
+          ],
         );
         harness.now = _now.add(const Duration(days: 1));
         await harness.container
@@ -1259,7 +1822,7 @@ void main() {
         final client = _MoodleClient(
           _fetchResult(
             events: [
-              _event('submitted', actionable: false),
+              _event('submitted', actionable: false, completedAt: _now),
               _event('z-last'),
               _event('a-first'),
             ],
@@ -1292,6 +1855,7 @@ void main() {
         final next = await harness.service.sync(
           settings: WemustSyncSettings(
             moodleKnownActionableIds: result.nextKnownActionableIds,
+            moodleKnownCompletedIds: result.nextKnownCompletedIds,
           ),
         );
         expect(next.summary.hasChanges, isFalse);
@@ -1317,7 +1881,11 @@ void main() {
         settings: const WemustSyncSettings(),
       );
 
-      expect(transport.functions, [_actionFunction, _upcomingFunction]);
+      expect(transport.functions, [
+        _actionFunction,
+        _upcomingFunction,
+        'mod_assign_get_assignments',
+      ]);
       expect(result.summary.added, 1);
       expect(result.summary.completed, 0);
       final deadline = database.deadlines.values.single;
@@ -1370,7 +1938,7 @@ void main() {
       final harness = _Harness(
         client: _MoodleClient(
           _fetchResult(
-            events: [_event('submitted', actionable: false)],
+            events: [_event('submitted', actionable: false, completedAt: _now)],
             hasCompleteActionEvents: false,
           ),
         ),
@@ -1547,32 +2115,42 @@ void main() {
       },
     );
 
-    test(
-      'sign-out frees a blocked refresh and rejects late deadlines and tokens',
-      () async {
-        final release = Completer<void>();
-        final client = _MoodleClient(_fetchResult(events: [_event('late')]))
-          ..fetchStarted = Completer<void>()
-          ..holdFetch = release.future;
-        final harness = _Harness(client: client, database: _Database());
-        final notifier = await harness.start();
-        final pending = notifier.syncMoodleOnly();
-        try {
-          await client.fetchStarted!.future;
-          await notifier.signOut().timeout(const Duration(seconds: 2));
-          await pending.timeout(const Duration(seconds: 2));
-          expect(harness.state.isSignedIn, isFalse);
-          expect(await harness.store.readCredentials(), isNull);
-        } finally {
-          release.complete();
-        }
-        await Future<void>.delayed(Duration.zero);
-        expect(await harness.store.readCachedMoodleToken(), isNull);
-        expect(harness.database.saves, isEmpty);
-        expect(harness.state.settings.moodleLastSummary, isNull);
-        expect(harness.reminders.refreshes, 0);
-      },
-    );
+    for (final history in [false, true]) {
+      test(
+        'sign-out frees a blocked refresh and rejects late deadlines and tokens (history=$history)',
+        () async {
+          final release = Completer<void>();
+          final client = _MoodleClient(_fetchResult(events: [_event('late')]))
+            ..fetchStarted = Completer<void>()
+            ..holdFetch = release.future;
+          final harness = _Harness(client: client, database: _Database());
+          final notifier = await harness.start();
+          final pending = history
+              ? notifier.syncMoodleHistory()
+              : notifier.syncMoodleOnly();
+          try {
+            await client.fetchStarted!.future;
+            expect(
+              harness.container.read(moodleHistoryProgressProvider) != null,
+              history,
+            );
+            await notifier.signOut().timeout(const Duration(seconds: 2));
+            await pending.timeout(const Duration(seconds: 2));
+            expect(harness.state.isSignedIn, isFalse);
+            expect(await harness.store.readCredentials(), isNull);
+          } finally {
+            release.complete();
+          }
+          await Future<void>.delayed(Duration.zero);
+          expect(await harness.store.readCachedMoodleToken(), isNull);
+          expect(harness.database.saves, isEmpty);
+          expect(harness.state.settings.moodleLastSummary, isNull);
+          expect(harness.state.settings.moodleHistoryDiagnostics, isNull);
+          expect(harness.container.read(moodleHistoryProgressProvider), isNull);
+          expect(harness.reminders.refreshes, 0);
+        },
+      );
+    }
 
     test(
       'manual DDL refresh cannot override the timetable Wi-Fi policy',
@@ -1787,6 +2365,10 @@ void main() {
         (settings) => settings.copyWith(
           moodleLastCheckedAt: _now,
           moodleKnownActionableIds: ['previous-account'],
+          moodleHistoryDiagnostics: MoodleHistoryRun().snapshot(
+            _now,
+            MoodleHistoryOutcome.complete,
+          ),
           recentNewMoodleDeadlineIds: ['moodle:previous-account'],
         ),
       );
@@ -1799,6 +2381,7 @@ void main() {
       expect(client.requestedTokens, [_freshMoodleToken]);
       expect(client.loginCalls, 1);
       expect(harness.state.settings.moodleKnownActionableIds, ['new-account']);
+      expect(harness.state.settings.moodleHistoryDiagnostics, isNull);
       expect(harness.state.settings.recentNewMoodleDeadlineIds, isEmpty);
       expect(harness.state.moodleBatch, isNull);
       expect(harness.state.settings.moodleLastSummary?.completed, 0);

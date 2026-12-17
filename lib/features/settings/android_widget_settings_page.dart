@@ -9,6 +9,7 @@ import 'package:orbit/core/theme/status_colors.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/settings_choice_tile.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
+import 'package:orbit/core/widgets/settings_slider.dart';
 import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/android_widget_settings.dart';
@@ -32,6 +33,7 @@ class _AndroidWidgetSettingsPageState
   AndroidWidgetKind? _pinning;
   ({AndroidWidgetKind kind, String id, int previousCount})? _pendingPin;
   Timer? _pinTimer;
+  final _opacityPreview = ValueNotifier<int?>(null);
 
   @override
   void initState() {
@@ -55,6 +57,7 @@ class _AndroidWidgetSettingsPageState
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _opacityPreview.dispose();
     _pinTimer?.cancel();
     super.dispose();
   }
@@ -205,7 +208,15 @@ class _AndroidWidgetSettingsPageState
           SettingsGroup(
             horizontalMargin: 0,
             title: text.previewSection,
-            children: [_WidgetPreviewCard(settings: settings, text: text)],
+            children: [
+              ValueListenableBuilder<int?>(
+                valueListenable: _opacityPreview,
+                builder: (context, opacity, _) => _WidgetPreviewCard(
+                  settings: settings.copyWith(backgroundOpacity: opacity),
+                  text: text,
+                ),
+              ),
+            ],
           ),
           SettingsGroup(
             horizontalMargin: 0,
@@ -304,27 +315,31 @@ class _AndroidWidgetSettingsPageState
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          text.opacitySubtitle(settings.backgroundOpacity),
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(
-                                color: Theme.of(context).colorScheme.primary,
-                                fontWeight: FontWeight.w600,
-                              ),
+                        ValueListenableBuilder<int?>(
+                          valueListenable: _opacityPreview,
+                          builder: (context, opacity, _) => Text(
+                            text.opacitySubtitle(
+                              opacity ?? settings.backgroundOpacity,
+                            ),
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                          ),
                         ),
                       ],
                     ),
-                    Slider(
-                      key: const Key('widget-opacity-slider'),
-                      value: settings.backgroundOpacity.toDouble(),
-                      min: AndroidWidgetSettings.minOpacity.toDouble(),
-                      max: AndroidWidgetSettings.maxOpacity.toDouble(),
-                      divisions:
-                          AndroidWidgetSettings.maxOpacity -
-                          AndroidWidgetSettings.minOpacity,
-                      label: '${settings.backgroundOpacity}%',
-                      onChanged: (value) =>
-                          notifier.setBackgroundOpacity(value.round()),
+                    SettingsSlider(
+                      sliderKey: const Key('widget-opacity-slider'),
+                      value: settings.backgroundOpacity,
+                      min: AndroidWidgetSettings.minOpacity,
+                      max: AndroidWidgetSettings.maxOpacity,
+                      onPreview: (value) => _opacityPreview.value = value,
+                      onCommit: notifier.setBackgroundOpacity,
                     ),
                   ],
                 ),

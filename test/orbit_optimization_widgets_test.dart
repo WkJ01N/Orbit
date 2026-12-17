@@ -21,11 +21,12 @@ import 'archive_and_first_class_test.dart' show sampleClass;
 Widget app(
   Widget home, {
   Locale locale = const Locale('en'),
+  List<Deadline> archivedDeadlines = const [],
   List<Override> overrides = const [],
 }) => ProviderScope(
   overrides: [
     deadlinesProvider.overrideWith((ref) async => []),
-    allDeadlinesProvider.overrideWith((ref) async => []),
+    allDeadlinesProvider.overrideWith((ref) async => archivedDeadlines),
     ...overrides,
   ],
   child: MaterialApp(
@@ -67,11 +68,11 @@ void main() {
       expect(find.text('Mathematics'), findsOneWidget);
       await tester.pump(const Duration(minutes: 1));
       expect(find.text('Mathematics'), findsOneWidget);
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 220));
       await tester.pumpAndSettle();
       expect(queries, 2);
       expect(find.text('Mathematics'), findsNothing);
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 220));
       await tester.pumpAndSettle();
       expect(queries, 3);
       await tester.pumpWidget(const SizedBox());
@@ -99,7 +100,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 220));
     await tester.pumpAndSettle();
     expect(find.text('Mathematics'), findsOneWidget);
     expect(
@@ -156,6 +157,64 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'archived DDL finds course aliases and renders short names without resync',
+    (tester) async {
+      final now = DateTime.now();
+      const raw = 'UNIVERSITY CALCULUS II(大學微積分II) - 2602-BE102EX2-5AD303';
+      await tester.pumpWidget(
+        app(
+          const ArchivePage(),
+          archivedDeadlines: [
+            Deadline(
+              id: 'moodle:123',
+              subject: raw,
+              title: 'Homework 4 is due',
+              archivedAt: now,
+              dueAt: now,
+              leadMinutes: const [],
+            ),
+            Deadline(
+              id: 'manual',
+              subject: 'Lab',
+              courseKey: '2509|PH101|大学物理',
+              title: 'Report',
+              archivedAt: now,
+              dueAt: now,
+              leadMinutes: const [],
+            ),
+          ],
+          overrides: [sessionsProvider.overrideWith((ref) async => [])],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('DDL'));
+      await tester.pumpAndSettle();
+      expect(find.text(raw), findsNothing);
+      expect(find.text('大學微積分II'), findsOneWidget);
+      final field = find.byType(TextField);
+      for (final term in ['大学微积分Ⅱ', 'BE102', 'calculus', 'homework 4']) {
+        await tester.enterText(field, term);
+        await tester.pumpAndSettle();
+        expect(find.text('Homework 4 is due'), findsOneWidget);
+        expect(find.text('Report'), findsNothing);
+      }
+      for (final term in ['大學物理', 'ph101', 'Lab']) {
+        await tester.enterText(field, term);
+        await tester.pumpAndSettle();
+        expect(find.text('Report'), findsOneWidget);
+        expect(find.text('Homework 4 is due'), findsNothing);
+      }
+      await tester.enterText(field, '微積分');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Homework 4 is due'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('5AD303'), findsNothing);
+      expect(find.text('大學微積分II'), findsAtLeastNWidgets(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('grouped archive opens lazily loaded individual class history', (
     tester,

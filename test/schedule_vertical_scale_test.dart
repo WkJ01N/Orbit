@@ -767,9 +767,35 @@ void main() {
       expect(slider.divisions, 20);
       expect(slider.value, 100);
       final rect = tester.getRect(sliderFinder);
-      await tester.tapAt(Offset(rect.left + rect.width * 0.25, rect.center.dy));
+      final drag = await tester.startGesture(rect.center);
+      await drag.moveBy(Offset(-rect.width * .20, 0));
+      await tester.pump();
+      await drag.moveBy(Offset(-rect.width * .05, 0));
+      await tester.pump();
+      final moving = tester.widget<Slider>(sliderFinder);
+      expect(moving.divisions, isNull);
+      expect(moving.value, lessThan(100));
+      final preview = ScheduleDisplaySettings.normalizeVerticalScalePercent(
+        moving.value,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const Key('schedule-vertical-scale-value')),
+            )
+            .data,
+        '$preview%',
+      );
+      expect(
+        (await SettingsService().loadScheduleDisplaySettings())
+            .verticalScalePercent,
+        100,
+      );
+      await drag.up();
       await tester.pumpAndSettle();
       final changed = tester.widget<Slider>(sliderFinder).value.round();
+      expect(changed, preview);
+      expect(tester.widget<Slider>(sliderFinder).divisions, 20);
       expect(changed, lessThan(100));
       expect(changed % 5, 0);
       expect(
@@ -821,6 +847,20 @@ void main() {
       expect(
         (await SettingsService().loadScheduleDisplaySettings()).fitToPage,
         isFalse,
+      );
+      // A track tap has no intervening drag frames. It still commits one step.
+      await tester.ensureVisible(sliderFinder);
+      await tester.pumpAndSettle();
+      final track = tester.getRect(sliderFinder);
+      await tester.tapAt(track.centerLeft + Offset(track.width * .25, 0));
+      await tester.pumpAndSettle();
+      final tapped = tester.widget<Slider>(sliderFinder).value;
+      expect(tapped, lessThan(100));
+      expect(tapped % 5, 0);
+      expect(
+        (await SettingsService().loadScheduleDisplaySettings())
+            .verticalScalePercent,
+        tapped,
       );
       expect(tester.takeException(), isNull);
     },

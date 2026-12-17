@@ -180,6 +180,7 @@ class PortableSettings {
       'upcomingDateDisplay': scheduleDisplay.upcomingDateDisplay.name,
       'upcomingPullRefreshAction':
           scheduleDisplay.upcomingPullRefreshAction.name,
+      'noticePullDistance': scheduleDisplay.noticePullDistance,
       'backToTopPosition': scheduleDisplay.backToTopPosition.name,
       'verticalScalePercent':
           ScheduleDisplaySettings.normalizeVerticalScalePercent(
@@ -306,6 +307,9 @@ class PortableSettings {
         upcomingDateDisplay: UpcomingDateDisplay.values.firstWhere(
           (value) => value.name == display['upcomingDateDisplay'],
           orElse: () => UpcomingDateDisplay.dateAndWeekday,
+        ),
+        noticePullDistance: ScheduleDisplaySettings.normalizeNoticePull(
+          display['noticePullDistance'],
         ),
         upcomingPullRefreshAction: UpcomingPullRefreshAction.values.firstWhere(
           (value) => value.name == display['upcomingPullRefreshAction'],

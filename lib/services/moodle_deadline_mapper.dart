@@ -16,6 +16,28 @@ final _courseCode = RegExp(
 final _termPrefix = RegExp(
   r'^(?:[\[【]\s*\d{4}\s*[\]】]\s*[-–—_:：]?|\d{4}\s*[-–—_:：])\s*',
 );
+// Require a term and course code before stripping a trailing class/group.
+final _classSuffix = RegExp(
+  r'(?:^|\s*[-–—]\s*)(\d{2}(?:0[1-9]|1[0-2]))\s*-\s*'
+  r'([A-Za-z]{2,6}\d{3,4})(?:[Ee][Xx]\d+|([A-Za-z])?)'
+  r'(?:\s*-\s*[A-Za-z0-9]+)*\s*$',
+);
+final _bilingualName = RegExp(
+  r'^[A-Za-z][^()（）\u3400-\u9fff]*[（(]\s*([^()（）]*[\u3400-\u9fff][^()（）]*)[)）]$',
+);
+
+String _cleanCourseName(String value) {
+  final plain = value.trim().replaceFirst(_classSuffix, '').trim();
+  final name = (plain.isEmpty ? value.trim() : plain)
+      .replaceFirst(_termPrefix, '')
+      .trim();
+  return _bilingualName.firstMatch(name)?[1]?.trim() ?? name;
+}
+
+// Also clean older local/archived records on display, without a migration.
+String deadlineCourseLabel(Deadline deadline) => isMoodleDeadlineId(deadline.id)
+    ? _cleanCourseName(deadline.subject)
+    : deadline.subject;
 
 ({String? courseKey, String subject}) matchMoodleCourse(
   MoodleDeadlineEvent event,
@@ -23,10 +45,21 @@ final _termPrefix = RegExp(
 ) {
   final courseName = _cleanCourseName(event.courseName);
   final shortName = _cleanCourseName(event.courseShortName);
+  final suffix =
+      _classSuffix.firstMatch(event.courseName.trim()) ??
+      _classSuffix.firstMatch(event.courseShortName.trim());
+  final term = suffix?[1];
+  final code = suffix == null
+      ? null
+      : '${suffix[2]}${suffix[3] ?? ''}'.toUpperCase();
   final active = sessions.where(
-    (session) => !session.isExam && session.deletedAt == null,
+    (session) =>
+        !session.isExam &&
+        session.deletedAt == null &&
+        (term == null || session.semester.trim() == term),
   );
   final codes = {
+    ?code,
     for (final name in [event.courseShortName, event.courseName])
       for (final match in _courseCode.allMatches(name)) match[1]!.toUpperCase(),
   };
@@ -39,23 +72,20 @@ final _termPrefix = RegExp(
     if (match != null) return _linkedCourse(match);
   }
 
-  final names = {
-    normalizeImportIdentity(courseName),
-    normalizeImportIdentity(shortName),
-  }..remove('');
+  final names = {courseSearchKey(courseName), courseSearchKey(shortName)}
+    ..remove('');
   if (names.isNotEmpty) {
     final exact = <CourseSession>[];
     final partial = <String, CourseSession>{};
     for (final session in active) {
-      final name = normalizeImportIdentity(
-        _cleanCourseName(session.courseName),
-      );
+      final name = courseSearchKey(_cleanCourseName(session.courseName));
       if (name.isEmpty) continue;
       if (names.contains(name)) {
         exact.add(session);
-      } else if (names.any(
-        (candidate) => candidate.contains(name) || name.contains(candidate),
-      )) {
+      } else if (code == null &&
+          names.any(
+            (candidate) => candidate.contains(name) || name.contains(candidate),
+          )) {
         // Multiple classes for the same course still represent one possible match.
         partial.putIfAbsent(_courseKey(session), () => session);
       }
@@ -66,13 +96,14 @@ final _termPrefix = RegExp(
     if (match != null) return _linkedCourse(match);
   }
 
+  final subject = courseName.isNotEmpty
+      ? courseName
+      : shortName.isNotEmpty
+      ? shortName
+      : 'Moodle';
   return (
-    courseKey: null,
-    subject: courseName.isNotEmpty
-        ? courseName
-        : shortName.isNotEmpty
-        ? shortName
-        : 'Moodle',
+    courseKey: term != null && code != null ? '$term|$code|$subject' : null,
+    subject: subject,
   );
 }
 
@@ -99,9 +130,6 @@ Deadline mapMoodleEventToNewDeadline(
     countsTowardStatistics: true,
   );
 }
-
-String _cleanCourseName(String value) =>
-    value.trim().replaceFirst(_termPrefix, '').trim();
 
 String _courseKey(CourseSession session) =>
     '${session.semester}|${session.courseCode}|${session.courseName}';

@@ -9,6 +9,164 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get moodleFetchingAssignments => 'Loading assignments…';
+
+  @override
+  String get moodleReadingCalendar => 'Reading calendar…';
+
+  @override
+  String get moodleCheckingCompletion => 'Checking course completion records';
+
+  @override
+  String get moodleCheckingSubmissions => 'Checking submissions';
+
+  @override
+  String get moodleSavingAssignments => 'Saving assignments…';
+
+  @override
+  String get archiveDeadlineSearch => 'Search by title, course or code';
+
+  @override
+  String get archiveCompletedDdls => 'Archive all completed deadlines';
+
+  @override
+  String archivedDdls(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count deadlines archived',
+      one: '1 deadline archived',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get moodleHistory => 'Sync past assignments';
+
+  @override
+  String moodleHistorySummary(int added, int updated, int completed) {
+    return 'Past assignments — $added added, $updated updated, $completed marked complete.';
+  }
+
+  @override
+  String get moodleHistoryPartial =>
+      'Moodle returned incomplete assignment or completion data. Unconfirmed statuses were left unchanged.';
+
+  @override
+  String get noticePullDistance => 'Pull distance for notices';
+
+  @override
+  String get noticeNewHint => 'New notices';
+
+  @override
+  String get campusNotices => 'Campus notices';
+
+  @override
+  String get noticeAll => 'All';
+
+  @override
+  String get noticeImportant => 'Important';
+
+  @override
+  String get noticeLatest => 'Latest notices';
+
+  @override
+  String get noticeDefenses => 'Defenses';
+
+  @override
+  String get noticeNews => 'University news';
+
+  @override
+  String get noticeActivities => 'Events';
+
+  @override
+  String get noticeOffCampus => 'Off campus';
+
+  @override
+  String get noticePull => 'Pull further for campus notices';
+
+  @override
+  String get noticeRelease => 'Release for campus notices';
+
+  @override
+  String get noticeSearch => 'Search loaded notices';
+
+  @override
+  String get noticeEmpty => 'No notices yet';
+
+  @override
+  String get noticeNoMatches => 'No matching notices';
+
+  @override
+  String get noticeMore => 'Load more';
+
+  @override
+  String get noticeFailed => 'Some notices couldn’t be updated';
+
+  @override
+  String get noticeSignIn => 'Sign in to WeMUST in Import timetable first';
+
+  @override
+  String get noticeOriginal => 'View original and attachments';
+
+  @override
+  String get noticeOpenFailed => 'Couldn’t open the original notice';
+
+  @override
+  String noticeExpires(String date) {
+    return 'Valid until $date';
+  }
+
+  @override
+  String get noticeAlerts => 'Campus notice alerts';
+
+  @override
+  String get noticeAsk => 'Get system notifications for new campus notices?';
+
+  @override
+  String get noticeTiming =>
+      'Orbit checks when you open or return to the app and every 30 minutes while in use.';
+
+  @override
+  String get noticeAllow => 'Enable';
+
+  @override
+  String get noticeDecline => 'Not now';
+
+  @override
+  String get noticeSystem => 'System notifications';
+
+  @override
+  String get noticePermission => 'Allow notifications in system settings';
+
+  @override
+  String get noticeChannels => 'Notify me about';
+
+  @override
+  String get noticeDepartments => 'Publishing departments';
+
+  @override
+  String get noticeKeywords => 'Keywords';
+
+  @override
+  String get noticeFilterHint =>
+      'Separate entries with commas. Leave blank for all. Both Chinese scripts match.';
+
+  @override
+  String noticeNew(int count) {
+    return 'New campus notices ($count)';
+  }
+
+  @override
+  String get noticeUnread => 'Unread';
+
+  @override
+  String get noticeSaveError => 'Couldn’t save notice preferences';
+
+  @override
+  String get noticeMarkRead => 'Mark all as read';
+
+  @override
   String get importAuto => 'Auto detect';
 
   @override

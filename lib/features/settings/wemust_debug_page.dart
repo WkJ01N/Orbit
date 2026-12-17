@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/features/import/wemust_exam_diagnostics.dart';
 import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/moodle_history.dart';
 import 'package:orbit/models/navigation_assist_text.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
 import 'package:orbit/services/wemust_launcher.dart';
@@ -66,24 +67,22 @@ class _WemustDebugPageState extends ConsumerState<WemustDebugPage> {
   Widget build(BuildContext context) {
     final t = NavigationAssistText.of(context);
     final l = AppLocalizations.of(context)!;
-    final summary = ref.watch(
-      wemustSyncProvider.select(
-        (state) => state.valueOrNull?.settings.lastSummary,
-      ),
+    final settings = ref.watch(
+      wemustSyncProvider.select((state) => state.valueOrNull?.settings),
     );
-    final exams = wemustExamDiagnosticsText(l, summary);
+    final exams = wemustExamDiagnosticsText(l, settings?.lastSummary);
+    final canLaunch = ref.watch(wemustLauncherProvider).supported;
     final launch =
         'WeMust: ${_version ?? "—"}\n${WemustLauncher.targetPackage}\n${WemustLauncher.timetableUri}\n${_testedAt?.toIso8601String() ?? "—"}\n${_timetable ? "timetable" : "app"}: ${_status(t)}';
     final diagnostic = [
+      moodleHistoryDiagnosticsText(t, settings?.moodleHistoryDiagnostics),
       if (exams != null) '${l.wemustExamDiagnostics}\n$exams',
-      launch,
+      if (canLaunch) launch,
     ].join('\n\n');
     return Scaffold(
       appBar: AppBar(
         title: PageModule(
-          child: Text(
-            t.pick('WeMust diagnostics', 'WeMust 跳转调试', 'WeMust 跳轉偵錯'),
-          ),
+          child: Text(t.pick('WeMust diagnostics', 'WeMust 调试', 'WeMust 偵錯')),
         ),
       ),
       body: OrbitPageBody(
@@ -93,39 +92,15 @@ class _WemustDebugPageState extends ConsumerState<WemustDebugPage> {
             SettingsGroup(
               horizontalMargin: 0,
               children: [
-                SettingsFormFields(children: [SelectableText(diagnostic)]),
-              ],
-            ),
-            SettingsGroup(
-              horizontalMargin: 0,
-              children: [
                 SettingsFormFields(
                   children: [
-                    PageModule(child: Text(t.manualPath)),
+                    SelectableText(diagnostic),
                     PageModule(
-                      child: FilledButton(
-                        onPressed: _busy ? null : () => _test(true),
-                        child: Text(t.openTimetable),
-                      ),
-                    ),
-                    PageModule(
-                      child: OutlinedButton(
-                        onPressed: _busy ? null : () => _test(false),
-                        child: Text(
-                          t.pick(
-                            'Open WeMust only',
-                            '仅打开 WeMust',
-                            '僅開啟 WeMust',
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (_busy) const LinearProgressIndicator(),
-                    PageModule(
-                      child: TextButton(
+                      child: TextButton.icon(
                         onPressed: () =>
                             Clipboard.setData(ClipboardData(text: diagnostic)),
-                        child: Text(
+                        icon: const Icon(Icons.copy_outlined),
+                        label: Text(
                           t.pick('Copy diagnostics', '复制诊断信息', '複製診斷資訊'),
                         ),
                       ),
@@ -134,9 +109,155 @@ class _WemustDebugPageState extends ConsumerState<WemustDebugPage> {
                 ),
               ],
             ),
+            if (canLaunch)
+              SettingsGroup(
+                horizontalMargin: 0,
+                children: [
+                  SettingsFormFields(
+                    children: [
+                      PageModule(child: Text(t.manualPath)),
+                      PageModule(
+                        child: FilledButton(
+                          onPressed: _busy ? null : () => _test(true),
+                          child: Text(t.openTimetable),
+                        ),
+                      ),
+                      PageModule(
+                        child: OutlinedButton(
+                          onPressed: _busy ? null : () => _test(false),
+                          child: Text(
+                            t.pick(
+                              'Open WeMust only',
+                              '仅打开 WeMust',
+                              '僅開啟 WeMust',
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_busy) const LinearProgressIndicator(),
+                    ],
+                  ),
+                ],
+              ),
           ],
         ),
       ),
     );
   }
+}
+
+String moodleHistoryDiagnosticsText(
+  NavigationAssistText t,
+  MoodleHistoryDiagnostics? report,
+) {
+  final title = t.pick(
+    'Moodle assignment history',
+    'Moodle 历史作业',
+    'Moodle 歷史作業',
+  );
+  if (report == null) {
+    return '$title  ${t.pick('Not synced yet', '尚未同步', '尚未同步')}';
+  }
+  final outcome = switch (report.outcome) {
+    MoodleHistoryOutcome.complete => t.pick('Finished', '已完成', '已完成'),
+    MoodleHistoryOutcome.partial => t.pick('Partial results', '数据不完整', '資料不完整'),
+    MoodleHistoryOutcome.failed => t.pick('Sync failed', '同步失败', '同步失敗'),
+  };
+  final source = switch (report.source) {
+    MoodleHistorySource.assignments => t.pick('Assignment API', '作业接口', '作業介面'),
+    MoodleHistorySource.calendar => t.pick(
+      'Calendar fallback',
+      '日历回退',
+      '行事曆備援',
+    ),
+    MoodleHistorySource.webCalendar => t.pick('Web calendar', '网页日历', '網頁行事曆'),
+  };
+  String calls(MoodleCount requests, MoodleCount responses) {
+    final total = report[requests];
+    final valid = report[responses];
+    if (total == 0) return t.pick('Not queried', '未查询', '未查詢');
+    if (valid == 0) {
+      return t.pick(
+        'No valid response (0/$total)',
+        '未获取成功（0/$total）',
+        '未成功取得（0/$total）',
+      );
+    }
+    return t.pick(
+      'Valid responses $valid/$total',
+      '有效响应 $valid/$total',
+      '有效回應 $valid/$total',
+    );
+  }
+
+  final courses = report[MoodleCount.courses];
+  final raw = report[MoodleCount.assignments];
+  final past = report[MoodleCount.past];
+  final future = report[MoodleCount.future];
+  final cutoff = report[MoodleCount.cutoff];
+  final noDate = report[MoodleCount.noDate];
+  final matched = report[MoodleCount.completionMatches];
+  final done = report[MoodleCount.completed];
+  final manual = report[MoodleCount.manualMatches];
+  final markedManually = report[MoodleCount.manuallyCompleted];
+  final embedded = report[MoodleCount.embeddedCompletions];
+  final statuses = report[MoodleCount.submissionStatuses];
+  final submitted = report[MoodleCount.submitted];
+  final drafts = report[MoodleCount.drafts];
+  final added = report[MoodleCount.added];
+  final updated = report[MoodleCount.updated];
+  final marked = report[MoodleCount.markedComplete];
+  return [
+    '$title  $outcome',
+    '${report.at.toLocal().toString().split('.').first}  $source',
+    if (report.source == MoodleHistorySource.assignments) ...[
+      t.pick(
+        'Courses $courses, assignments $raw, past $past',
+        '课程 $courses，原始作业 $raw，历史作业 $past',
+        '課程 $courses，原始作業 $raw，歷史作業 $past',
+      ),
+      t.pick(
+        'Cutoff used $cutoff, no date $noDate, future $future',
+        '采用提交关闭时间 $cutoff，无日期 $noDate，未到期 $future',
+        '採用提交關閉時間 $cutoff，無日期 $noDate，未到期 $future',
+      ),
+    ] else
+      t.pick(
+        'Courses $courses, past $past (calendar only)',
+        '课程 $courses，历史作业 $past（仅限日历）',
+        '課程 $courses，歷史作業 $past（僅限行事曆）',
+      ),
+    if (embedded > 0)
+      t.pick(
+        'Already complete in source $embedded',
+        '来源自带完成记录 $embedded',
+        '來源自帶完成記錄 $embedded',
+      ),
+    'Mark as done  ${calls(MoodleCount.completionRequests, MoodleCount.completionResponses)}',
+    if (report[MoodleCount.completionResponses] > 0)
+      t.pick(
+        'Matched $matched, completed $done (including automatic)',
+        '匹配作业 $matched，已完成 $done（含自动完成）',
+        '符合的作業 $matched，已完成 $done（含自動完成）',
+      ),
+    if (manual > 0)
+      t.pick(
+        'Manually marked $markedManually/$manual',
+        '手动标记完成 $markedManually/$manual',
+        '手動標記完成 $markedManually/$manual',
+      ),
+    'Submission  ${calls(MoodleCount.submissionRequests, MoodleCount.submissionResponses)}',
+    if (report[MoodleCount.submissionResponses] > 0)
+      t.pick(
+        'Statuses $statuses, submitted $submitted, drafts $drafts',
+        '获取状态 $statuses，已提交 $submitted，草稿 $drafts',
+        '取得狀態 $statuses，已提交 $submitted，草稿 $drafts',
+      ),
+    if (report.outcome != MoodleHistoryOutcome.failed)
+      t.pick(
+        'Added $added, updated $updated, marked done $marked',
+        '新增 $added，更新 $updated，标为完成 $marked',
+        '新增 $added，更新 $updated，標為完成 $marked',
+      ),
+  ].join('\n');
 }

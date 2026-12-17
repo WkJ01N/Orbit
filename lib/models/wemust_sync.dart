@@ -1,3 +1,5 @@
+import 'package:orbit/models/moodle_history.dart';
+
 enum WemustAutoUpdateInterval {
   manualOnly(null),
   every6Hours(Duration(hours: 6)),
@@ -118,6 +120,8 @@ class WemustSyncSummary {
 
 class MoodleSyncSummary {
   const MoodleSyncSummary({
+    this.isHistory = false,
+    this.partial = false,
     required this.added,
     required this.updated,
     required this.completed,
@@ -128,6 +132,8 @@ class MoodleSyncSummary {
   final int added;
   final int updated;
   final int completed;
+  final bool isHistory;
+  final bool partial;
   final int total;
   final DateTime syncedAt;
 
@@ -137,6 +143,8 @@ class MoodleSyncSummary {
     'added': added,
     'updated': updated,
     'completed': completed,
+    if (isHistory) 'isHistory': true,
+    if (partial) 'partial': true,
     'total': total,
     'syncedAt': syncedAt.toIso8601String(),
   };
@@ -147,6 +155,8 @@ class MoodleSyncSummary {
       throw const FormatException('Invalid Moodle sync summary.');
     }
     return MoodleSyncSummary(
+      isHistory: json['isHistory'] == true,
+      partial: json['partial'] == true,
       added: _nonNegativeInt(json['added']),
       updated: _nonNegativeInt(json['updated']),
       completed: _nonNegativeInt(json['completed']),
@@ -180,7 +190,9 @@ class WemustSyncSettings {
     this.moodleLastCheckedAt,
     this.moodleLastUpdatedAt,
     this.moodleLastSummary,
+    this.moodleHistoryDiagnostics,
     this.moodleKnownActionableIds = const [],
+    this.moodleKnownCompletedIds = const [],
     this.recentNewMoodleDeadlineIds = const [],
   }) : lastAutoUpdateInterval =
            autoUpdateInterval != WemustAutoUpdateInterval.manualOnly
@@ -218,7 +230,9 @@ class WemustSyncSettings {
   final DateTime? moodleLastCheckedAt;
   final DateTime? moodleLastUpdatedAt;
   final MoodleSyncSummary? moodleLastSummary;
+  final MoodleHistoryDiagnostics? moodleHistoryDiagnostics;
   final List<String> moodleKnownActionableIds;
+  final List<String> moodleKnownCompletedIds;
   final List<String> recentNewMoodleDeadlineIds;
 
   WemustSyncSettings copyWith({
@@ -242,7 +256,9 @@ class WemustSyncSettings {
     Object? moodleLastCheckedAt = _unchanged,
     Object? moodleLastUpdatedAt = _unchanged,
     Object? moodleLastSummary = _unchanged,
+    Object? moodleHistoryDiagnostics = _unchanged,
     List<String>? moodleKnownActionableIds,
+    List<String>? moodleKnownCompletedIds,
     List<String>? recentNewMoodleDeadlineIds,
   }) => WemustSyncSettings(
     selectedTerm: _replaceNullable(selectedTerm, this.selectedTerm),
@@ -285,9 +301,16 @@ class WemustSyncSettings {
       moodleLastSummary,
       this.moodleLastSummary,
     ),
+    moodleHistoryDiagnostics: _replaceNullable(
+      moodleHistoryDiagnostics,
+      this.moodleHistoryDiagnostics,
+    ),
     moodleKnownActionableIds: moodleKnownActionableIds == null
         ? this.moodleKnownActionableIds
         : List.unmodifiable(moodleKnownActionableIds),
+    moodleKnownCompletedIds: moodleKnownCompletedIds == null
+        ? this.moodleKnownCompletedIds
+        : List.unmodifiable(moodleKnownCompletedIds),
     recentNewMoodleDeadlineIds: recentNewMoodleDeadlineIds == null
         ? this.recentNewMoodleDeadlineIds
         : List.unmodifiable(recentNewMoodleDeadlineIds),
@@ -318,7 +341,10 @@ class WemustSyncSettings {
     'moodleLastCheckedAt': moodleLastCheckedAt?.toIso8601String(),
     'moodleLastUpdatedAt': moodleLastUpdatedAt?.toIso8601String(),
     'moodleLastSummary': moodleLastSummary?.toJson(),
+    if (moodleHistoryDiagnostics != null)
+      'moodleHistoryDiagnostics': moodleHistoryDiagnostics!.toJson(),
     'moodleKnownActionableIds': moodleKnownActionableIds,
+    'moodleKnownCompletedIds': moodleKnownCompletedIds,
     'recentNewMoodleDeadlineIds': recentNewMoodleDeadlineIds,
   };
 
@@ -369,7 +395,12 @@ class WemustSyncSettings {
         json['moodleLastSummary'],
         MoodleSyncSummary.fromJson,
       ),
+      moodleHistoryDiagnostics: _summary(
+        json['moodleHistoryDiagnostics'],
+        MoodleHistoryDiagnostics.fromJson,
+      ),
       moodleKnownActionableIds: ids(json['moodleKnownActionableIds']),
+      moodleKnownCompletedIds: ids(json['moodleKnownCompletedIds']),
       recentNewMoodleDeadlineIds: ids(json['recentNewMoodleDeadlineIds']),
     );
   }

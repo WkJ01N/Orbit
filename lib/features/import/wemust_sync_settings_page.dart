@@ -7,10 +7,13 @@ import 'package:orbit/core/widgets/settings_group.dart';
 import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
 import 'package:orbit/features/import/wemust_sync_feedback.dart';
+import 'package:orbit/features/notices/notice_settings_page.dart';
 import 'package:orbit/features/session/wemust_attendance_batch.dart';
 import 'package:orbit/l10n/app_localizations.dart';
+import 'package:orbit/models/moodle_history.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/must_cas_client.dart';
 
 class WemustSyncSettingsPage extends ConsumerWidget {
   const WemustSyncSettingsPage({super.key, required this.onRelogin});
@@ -91,12 +94,36 @@ class WemustSyncSettingsPage extends ConsumerWidget {
                     settings.shiftMidnightDeadlines,
                     (s, v) => s.copyWith(shiftMidnightDeadlines: v),
                   ),
-                  if (_moodleStatus(context, current, enabled)
-                      case final status?)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                      child: status,
-                    ),
+                  ListTile(
+                    key: const Key('wemust-moodle-history'),
+                    title: Text(l.moodleHistory),
+                    trailing: const Icon(Icons.history_rounded),
+                    enabled: enabled && settings.moodleSyncEnabled,
+                    onTap: enabled && settings.moodleSyncEnabled
+                        ? () async {
+                            try {
+                              await ref
+                                  .read(wemustSyncProvider.notifier)
+                                  .syncMoodleHistory();
+                            } on WemustClientException {
+                              // The shared status panel shows the error and re-login action.
+                            }
+                          }
+                        : null,
+                  ),
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final progress = ref.watch(moodleHistoryProgressProvider);
+                      final status = progress != null
+                          ? _historyProgress(context, progress)
+                          : _moodleStatus(context, current, enabled);
+                      if (status == null) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                        child: status,
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
@@ -212,6 +239,41 @@ class WemustSyncSettingsPage extends ConsumerWidget {
           ],
         ),
         SettingsDescription(l.attendanceMonitoringHint, small: true),
+        const SettingsGroup(
+          horizontalMargin: 0,
+          children: [NoticeSettingsTile()],
+        ),
+      ],
+    );
+  }
+
+  Widget _historyProgress(
+    BuildContext context,
+    MoodleHistoryProgress progress,
+  ) {
+    final l = AppLocalizations.of(context)!;
+    final label = switch (progress.stage) {
+      MoodleHistoryStage.catalogue => l.moodleFetchingAssignments,
+      MoodleHistoryStage.calendar => l.moodleReadingCalendar,
+      MoodleHistoryStage.completion => l.moodleCheckingCompletion,
+      MoodleHistoryStage.submission => l.moodleCheckingSubmissions,
+      MoodleHistoryStage.saving => l.moodleSavingAssignments,
+    };
+    final finished = progress.finished;
+    final total = progress.total;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        Text(
+          total > 0 ? '$label  $finished/$total' : label,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        LinearProgressIndicator(
+          key: const Key('wemust-moodle-history-progress'),
+          value: total > 0 ? finished / total : null,
+          semanticsLabel: label,
+        ),
       ],
     );
   }
@@ -241,8 +303,9 @@ class WemustSyncSettingsPage extends ConsumerWidget {
       else ...[
         if (syncedAt != null)
           l.moodleLastSynced(wemustDateLabel(context, syncedAt)),
-        if (summary != null && summary.hasChanges)
+        if (summary != null && (summary.hasChanges || summary.isHistory))
           moodleSyncResultMessage(l, summary),
+        if (summary?.partial == true) l.moodleHistoryPartial,
       ],
     ];
     if (details.isEmpty) return null;

@@ -25,7 +25,9 @@ Future<void> acknowledgeMoodleDeadlines(
 }
 
 String moodleSyncResultMessage(AppLocalizations l, MoodleSyncSummary summary) =>
-    summary.hasChanges
+    summary.isHistory
+    ? l.moodleHistorySummary(summary.added, summary.updated, summary.completed)
+    : summary.hasChanges
     ? l.moodleSyncSummary(
         summary.total,
         summary.added,

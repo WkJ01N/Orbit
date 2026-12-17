@@ -40,7 +40,8 @@ class _DebugPageState extends ConsumerState<DebugPage> {
             horizontalMargin: 0,
             divided: true,
             children: [
-              if (ref.watch(wemustLauncherProvider).supported)
+              if (Platform.isWindows ||
+                  ref.watch(wemustLauncherProvider).supported)
                 PageModule(
                   child: ListTile(
                     key: const Key('wemust-debug'),

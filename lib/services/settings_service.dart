@@ -55,6 +55,7 @@ class SettingsService {
   static const _upcomingShowCourseDateKey = 'upcoming_show_course_date';
   static const _upcomingDateDisplayKey = 'upcoming_date_display';
   static const _upcomingPullRefreshKey = 'upcoming_pull_refresh_action';
+  static const _noticePullKey = 'upcoming_notice_pull_distance';
   static const _batchFirstWeekMondayKey = 'batch_first_week_monday';
   static const _batchTotalWeeksKey = 'batch_total_weeks';
   static const _autoSyncSettingsKey = 'auto_sync_settings_v1';
@@ -617,6 +618,9 @@ class SettingsService {
         (display) => display.name == prefs.getString(_upcomingDateDisplayKey),
         orElse: () => UpcomingDateDisplay.dateAndWeekday,
       ),
+      noticePullDistance: ScheduleDisplaySettings.normalizeNoticePull(
+        prefs.get(_noticePullKey),
+      ),
       upcomingPullRefreshAction: UpcomingPullRefreshAction.values.firstWhere(
         (action) => action.name == prefs.getString(_upcomingPullRefreshKey),
         orElse: () => UpcomingPullRefreshAction.ask,
@@ -699,6 +703,12 @@ class SettingsService {
       settings.upcomingPullRefreshAction.name,
     )) {
       throw StateError('Could not save pull-to-refresh preference');
+    }
+    if (!await prefs.setInt(
+      _noticePullKey,
+      ScheduleDisplaySettings.normalizeNoticePull(settings.noticePullDistance),
+    )) {
+      throw StateError('Could not save notice pull distance');
     }
   }
 

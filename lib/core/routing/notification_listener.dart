@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/core/routing/app_tab.dart';
+import 'package:orbit/features/notices/campus_notices_page.dart';
 import 'package:orbit/features/grid/week_calendar_utils.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
@@ -193,6 +194,10 @@ class _OrbitNotificationListenerState
     }
 
     if (!context.mounted) return;
+    if (payload == campusNoticesPayload) {
+      CampusNoticesPage.show(context);
+      return;
+    }
     if (payload == newMoodleDeadlinesPayload) {
       openUpcomingDeadlines(context, ref);
       return;

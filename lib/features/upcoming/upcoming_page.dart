@@ -18,20 +18,20 @@ import 'package:orbit/core/l10n/locale_utils.dart';
 import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/empty_state.dart';
 import 'package:orbit/core/widgets/error_state.dart';
-import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
 import 'package:orbit/core/widgets/section_header.dart';
 import 'package:orbit/core/widgets/skeleton_box.dart';
-import 'package:orbit/features/search/session_search_page.dart';
 import 'package:orbit/features/deadline/deadline_ui.dart';
+import 'package:orbit/features/archive/archive_actions.dart';
 import 'package:orbit/features/deadline/moodle_deadline_notices.dart';
 import 'package:orbit/features/deadline/moodle_sync_feedback.dart';
 import 'package:orbit/features/session/session_action_menu.dart';
-import 'package:orbit/features/session/session_add_action.dart';
 import 'package:orbit/features/session/session_countdown.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/features/session/wemust_active_checkin_banner.dart';
 import 'package:orbit/features/session/wemust_attendance_widgets.dart';
 import 'package:orbit/features/upcoming/upcoming_scroll_to_top.dart';
+import 'package:orbit/features/upcoming/notice_pull.dart';
+import 'package:orbit/features/upcoming/upcoming_app_bar.dart';
 import 'package:orbit/core/l10n/error_messages.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
@@ -59,6 +59,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
   List<Deadline> _lastDeadlines = [];
   Future<void>? _refreshing;
   Future<void>? _pullRefreshing;
+  final _titleBlend = ValueNotifier<double>(0);
   Timer? _entryRefresh;
   List<CourseSession>? _groupSource;
   List<_SessionGroup> _groups = const [];
@@ -75,6 +76,7 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
 
   @override
   void dispose() {
+    _titleBlend.dispose();
     _entryRefresh?.cancel();
     super.dispose();
   }
@@ -96,8 +98,11 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
   Future<void> _refresh() =>
       _refreshing ??= _refreshData().whenComplete(() => _refreshing = null);
 
-  Future<void> _pullRefresh() => _pullRefreshing ??= _refreshFromGesture()
-      .whenComplete(() => _pullRefreshing = null);
+  Future<void> _pullRefresh() {
+    return _pullRefreshing ??= _refreshFromGesture().whenComplete(
+      () => _pullRefreshing = null,
+    );
+  }
 
   Future<void> _refreshFromGesture() async {
     await Future.wait([_refreshAgenda(), _refreshAttendance()]);
@@ -255,58 +260,24 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
         });
       }
     });
-    final l10n = AppLocalizations.of(context)!;
-    const actionWidth = 48.0;
 
     return Scaffold(
       appBar: BackgroundAppBar(
-        child: AppBar(
-          centerTitle: true,
-          titleSpacing: 4,
-          leadingWidth: actionWidth,
-          leading: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: SizedBox(
-              width: actionWidth,
-              child: widget.showBackButton
-                  ? const BackButton()
-                  : ref.watch(
-                      upcomingSessionsProvider.select(
-                        (value) => value.hasValue,
-                      ),
-                    )
-                  ? PageModule(
-                      child: IconButton(
-                        key: const Key('upcoming-add-session'),
-                        icon: const Icon(Icons.add, size: 21),
-                        tooltip: l10n.addSession,
-                        onPressed: () => showSessionAddAction(context),
-                      ),
-                    )
-                  : null,
-            ),
-          ),
-          title: PageModule(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(l10n.upcomingTitle, maxLines: 1, softWrap: false),
-            ),
-          ),
-          actions: [
-            PageModule(
-              child: IconButton(
-                key: const Key('upcoming-search'),
-                icon: const Icon(Icons.search),
-                tooltip: l10n.searchSessions,
-                onPressed: () => SessionSearchPage.show(context),
-              ),
-            ),
-          ],
+        child: UpcomingAppBar(
+          progress: _titleBlend,
+          showBackButton: widget.showBackButton,
         ),
       ),
       body: BackgroundRegion(
         region: BackgroundRegionId.content,
-        child: Consumer(builder: _buildBody),
+        child: NoticePull(
+          titleBlend: _titleBlend,
+          threshold: ref.watch(
+            scheduleDisplaySettingsProvider.select((v) => v.noticePullDistance),
+          ),
+          onRefresh: _pullRefresh,
+          child: Consumer(builder: _buildBody),
+        ),
       ),
     );
   }
@@ -328,28 +299,25 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
     }
     if (sessions == null || (sessions.isEmpty && _lastDeadlines.isEmpty)) {
       final l10n = AppLocalizations.of(context)!;
-      return RefreshIndicator(
-        onRefresh: _pullRefresh,
-        child: CustomScrollView(
-          physics: OrbitScrollBehavior.refreshPhysics(context),
-          slivers: [
-            const SliverToBoxAdapter(child: _UpcomingBanners()),
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: sessions != null
-                  ? const _EmptyState()
-                  : PageModule(
-                      child: ErrorState(
-                        message: l10n.upcomingLoadFailed(
-                          l10n.errorDetail(upcoming.error),
-                        ),
-                        retryLabel: l10n.actionRetry,
-                        onRetry: () => ref.invalidate(upcomingSessionsProvider),
+      return CustomScrollView(
+        physics: NoticePull.physics(context),
+        slivers: [
+          const SliverToBoxAdapter(child: _UpcomingBanners()),
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: sessions != null
+                ? const _EmptyState()
+                : PageModule(
+                    child: ErrorState(
+                      message: l10n.upcomingLoadFailed(
+                        l10n.errorDetail(upcoming.error),
                       ),
+                      retryLabel: l10n.actionRetry,
+                      onRetry: () => ref.invalidate(upcomingSessionsProvider),
                     ),
-            ),
-          ],
-        ),
+                  ),
+          ),
+        ],
       );
     }
     final clock = ref.watch(currentTimeClockProvider);
@@ -371,7 +339,6 @@ class _UpcomingPageState extends ConsumerState<UpcomingPage> {
       deadlines: _lastDeadlines,
       clock: clock,
       onRefresh: _refresh,
-      onPullRefresh: _pullRefresh,
     );
   }
 
@@ -544,7 +511,11 @@ class _UpcomingBanners extends StatelessWidget {
   Widget build(BuildContext context) => const Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [WemustActiveCheckInBanner(), NewMoodleDeadlinesBanner()],
+    children: [
+      NewNoticeHint(),
+      WemustActiveCheckInBanner(),
+      NewMoodleDeadlinesBanner(),
+    ],
   );
 }
 
@@ -557,10 +528,8 @@ class _UpcomingList extends StatefulWidget {
     required this.deadlines,
     required this.clock,
     required this.onRefresh,
-    required this.onPullRefresh,
   });
   final Future<void> Function() onRefresh;
-  final Future<void> Function() onPullRefresh;
 
   final BackToTopPosition position;
   final int scrollRequest;
@@ -830,7 +799,6 @@ class _UpcomingListState extends State<_UpcomingList>
         scrollRequest: widget.scrollRequest,
         position: widget.position,
         active: widget.active,
-        onRefresh: widget.onPullRefresh,
         sliver: SliverList.builder(
           itemCount: 1 + prefix + _courseItems.length,
           findChildIndexCallback: (key) {
@@ -946,11 +914,30 @@ class _CompletedDeadlines extends StatelessWidget {
                   ),
                   child: count,
                 ),
-                trailing: AnimatedRotation(
-                  turns: expanded ? .5 : 0,
-                  duration: duration,
-                  curve: Curves.easeOutCubic,
-                  child: const Icon(Icons.keyboard_arrow_down_rounded),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (deadlines.any((d) => !d.archived && !d.deleted))
+                      IconButton(
+                        key: const Key('upcoming-archive-completed'),
+                        tooltip: AppLocalizations.of(
+                          context,
+                        )!.archiveCompletedDdls,
+                        onPressed: completionMotions.isEmpty
+                            ? () => archiveCompletedDeadlinesAction(
+                                context,
+                                deadlines,
+                              )
+                            : null,
+                        icon: const Icon(Icons.archive_outlined),
+                      ),
+                    AnimatedRotation(
+                      turns: expanded ? .5 : 0,
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      child: const Icon(Icons.keyboard_arrow_down_rounded),
+                    ),
+                  ],
                 ),
                 onTap: onToggle,
               ),

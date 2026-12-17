@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
+import 'package:orbit/features/upcoming/notice_pull.dart';
 import 'package:orbit/models/schedule_display_settings.dart';
 import 'package:orbit/services/handedness_estimator.dart';
 import 'package:orbit/services/hand_motion_service.dart';
@@ -18,7 +18,6 @@ class UpcomingScrollToTop extends StatefulWidget {
   const UpcomingScrollToTop({
     super.key,
     required this.sliver,
-    this.onRefresh,
     this.position = BackToTopPosition.smart,
     this.active = true,
     this.motionSamples,
@@ -28,7 +27,6 @@ class UpcomingScrollToTop extends StatefulWidget {
   final int scrollRequest;
   final bool active;
   final Stream<HandMotionSample>? motionSamples;
-  final Future<void> Function()? onRefresh;
 
   final Widget sliver;
 
@@ -413,42 +411,37 @@ class _UpcomingScrollToTopState extends State<UpcomingScrollToTop>
             if (notification.depth == 0) _scheduleRefresh();
             return false;
           },
-          child: RefreshIndicator(
-            onRefresh: widget.onRefresh ?? () async {},
-            child: Stack(
-              children: [
-                CustomScrollView(
-                  key: const Key('upcoming-scroll-view'),
-                  physics: widget.onRefresh == null
-                      ? null
-                      : OrbitScrollBehavior.refreshPhysics(context),
-                  controller: _scrollController,
-                  slivers: [
-                    widget.sliver,
-                    SliverLayoutBuilder(
-                      builder: (context, constraints) {
-                        // Excluding the footer avoids manufacturing overflow for
-                        // short lists or toggling its height during transitions.
-                        _hasOverflow =
-                            constraints.precedingScrollExtent + 16 >
-                            constraints.viewportMainAxisExtent + 0.5;
-                        return _hasOverflow
-                            ? footer
-                            : const SliverToBoxAdapter(
-                                child: SizedBox(key: footerKey, height: 16),
-                              );
-                      },
-                    ),
-                  ],
-                ),
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 16,
-                  child: _alignedButton(_ButtonLocation.floating),
-                ),
-              ],
-            ),
+          child: Stack(
+            children: [
+              CustomScrollView(
+                key: const Key('upcoming-scroll-view'),
+                physics: NoticePull.physics(context),
+                controller: _scrollController,
+                slivers: [
+                  widget.sliver,
+                  SliverLayoutBuilder(
+                    builder: (context, constraints) {
+                      // Excluding the footer avoids manufacturing overflow for
+                      // short lists or toggling its height during transitions.
+                      _hasOverflow =
+                          constraints.precedingScrollExtent + 16 >
+                          constraints.viewportMainAxisExtent + 0.5;
+                      return _hasOverflow
+                          ? footer
+                          : const SliverToBoxAdapter(
+                              child: SizedBox(key: footerKey, height: 16),
+                            );
+                    },
+                  ),
+                ],
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 16,
+                child: _alignedButton(_ButtonLocation.floating),
+              ),
+            ],
           ),
         ),
       ),

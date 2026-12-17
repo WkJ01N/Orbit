@@ -16,6 +16,8 @@ const strongTestNotificationId = 2000003;
 const backgroundStrongTestNotificationId = 2000004;
 const newMoodleDeadlinesNotificationId = 2000005;
 const newMoodleDeadlinesPayload = 'moodle_new_deadlines';
+const campusNoticesNotificationId = 2000006;
+const campusNoticesPayload = 'campus_notices';
 
 bool isCourseReminderNotificationId(int id) {
   return (id >= classLeadAlarmBase && id < checkInAlarmLimit) ||

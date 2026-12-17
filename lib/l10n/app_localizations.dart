@@ -100,6 +100,288 @@ abstract class AppLocalizations {
     Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
   ];
 
+  /// No description provided for @moodleFetchingAssignments.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading assignments…'**
+  String get moodleFetchingAssignments;
+
+  /// No description provided for @moodleReadingCalendar.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading calendar…'**
+  String get moodleReadingCalendar;
+
+  /// No description provided for @moodleCheckingCompletion.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking course completion records'**
+  String get moodleCheckingCompletion;
+
+  /// No description provided for @moodleCheckingSubmissions.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking submissions'**
+  String get moodleCheckingSubmissions;
+
+  /// No description provided for @moodleSavingAssignments.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving assignments…'**
+  String get moodleSavingAssignments;
+
+  /// No description provided for @archiveDeadlineSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by title, course or code'**
+  String get archiveDeadlineSearch;
+
+  /// No description provided for @archiveCompletedDdls.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive all completed deadlines'**
+  String get archiveCompletedDdls;
+
+  /// No description provided for @archivedDdls.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 deadline archived} other{{count} deadlines archived}}'**
+  String archivedDdls(int count);
+
+  /// No description provided for @moodleHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync past assignments'**
+  String get moodleHistory;
+
+  /// No description provided for @moodleHistorySummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Past assignments — {added} added, {updated} updated, {completed} marked complete.'**
+  String moodleHistorySummary(int added, int updated, int completed);
+
+  /// No description provided for @moodleHistoryPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Moodle returned incomplete assignment or completion data. Unconfirmed statuses were left unchanged.'**
+  String get moodleHistoryPartial;
+
+  /// No description provided for @noticePullDistance.
+  ///
+  /// In en, this message translates to:
+  /// **'Pull distance for notices'**
+  String get noticePullDistance;
+
+  /// No description provided for @noticeNewHint.
+  ///
+  /// In en, this message translates to:
+  /// **'New notices'**
+  String get noticeNewHint;
+
+  /// No description provided for @campusNotices.
+  ///
+  /// In en, this message translates to:
+  /// **'Campus notices'**
+  String get campusNotices;
+
+  /// No description provided for @noticeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get noticeAll;
+
+  /// No description provided for @noticeImportant.
+  ///
+  /// In en, this message translates to:
+  /// **'Important'**
+  String get noticeImportant;
+
+  /// No description provided for @noticeLatest.
+  ///
+  /// In en, this message translates to:
+  /// **'Latest notices'**
+  String get noticeLatest;
+
+  /// No description provided for @noticeDefenses.
+  ///
+  /// In en, this message translates to:
+  /// **'Defenses'**
+  String get noticeDefenses;
+
+  /// No description provided for @noticeNews.
+  ///
+  /// In en, this message translates to:
+  /// **'University news'**
+  String get noticeNews;
+
+  /// No description provided for @noticeActivities.
+  ///
+  /// In en, this message translates to:
+  /// **'Events'**
+  String get noticeActivities;
+
+  /// No description provided for @noticeOffCampus.
+  ///
+  /// In en, this message translates to:
+  /// **'Off campus'**
+  String get noticeOffCampus;
+
+  /// No description provided for @noticePull.
+  ///
+  /// In en, this message translates to:
+  /// **'Pull further for campus notices'**
+  String get noticePull;
+
+  /// No description provided for @noticeRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'Release for campus notices'**
+  String get noticeRelease;
+
+  /// No description provided for @noticeSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search loaded notices'**
+  String get noticeSearch;
+
+  /// No description provided for @noticeEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No notices yet'**
+  String get noticeEmpty;
+
+  /// No description provided for @noticeNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching notices'**
+  String get noticeNoMatches;
+
+  /// No description provided for @noticeMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load more'**
+  String get noticeMore;
+
+  /// No description provided for @noticeFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Some notices couldn’t be updated'**
+  String get noticeFailed;
+
+  /// No description provided for @noticeSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to WeMUST in Import timetable first'**
+  String get noticeSignIn;
+
+  /// No description provided for @noticeOriginal.
+  ///
+  /// In en, this message translates to:
+  /// **'View original and attachments'**
+  String get noticeOriginal;
+
+  /// No description provided for @noticeOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t open the original notice'**
+  String get noticeOpenFailed;
+
+  /// No description provided for @noticeExpires.
+  ///
+  /// In en, this message translates to:
+  /// **'Valid until {date}'**
+  String noticeExpires(String date);
+
+  /// No description provided for @noticeAlerts.
+  ///
+  /// In en, this message translates to:
+  /// **'Campus notice alerts'**
+  String get noticeAlerts;
+
+  /// No description provided for @noticeAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'Get system notifications for new campus notices?'**
+  String get noticeAsk;
+
+  /// No description provided for @noticeTiming.
+  ///
+  /// In en, this message translates to:
+  /// **'Orbit checks when you open or return to the app and every 30 minutes while in use.'**
+  String get noticeTiming;
+
+  /// No description provided for @noticeAllow.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable'**
+  String get noticeAllow;
+
+  /// No description provided for @noticeDecline.
+  ///
+  /// In en, this message translates to:
+  /// **'Not now'**
+  String get noticeDecline;
+
+  /// No description provided for @noticeSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'System notifications'**
+  String get noticeSystem;
+
+  /// No description provided for @noticePermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow notifications in system settings'**
+  String get noticePermission;
+
+  /// No description provided for @noticeChannels.
+  ///
+  /// In en, this message translates to:
+  /// **'Notify me about'**
+  String get noticeChannels;
+
+  /// No description provided for @noticeDepartments.
+  ///
+  /// In en, this message translates to:
+  /// **'Publishing departments'**
+  String get noticeDepartments;
+
+  /// No description provided for @noticeKeywords.
+  ///
+  /// In en, this message translates to:
+  /// **'Keywords'**
+  String get noticeKeywords;
+
+  /// No description provided for @noticeFilterHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Separate entries with commas. Leave blank for all. Both Chinese scripts match.'**
+  String get noticeFilterHint;
+
+  /// No description provided for @noticeNew.
+  ///
+  /// In en, this message translates to:
+  /// **'New campus notices ({count})'**
+  String noticeNew(int count);
+
+  /// No description provided for @noticeUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Unread'**
+  String get noticeUnread;
+
+  /// No description provided for @noticeSaveError.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t save notice preferences'**
+  String get noticeSaveError;
+
+  /// No description provided for @noticeMarkRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark all as read'**
+  String get noticeMarkRead;
+
   /// No description provided for @importAuto.
   ///
   /// In en, this message translates to:

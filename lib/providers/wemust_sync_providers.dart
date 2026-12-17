@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orbit/models/deadline.dart';
+import 'package:orbit/models/moodle_history.dart';
 import 'package:orbit/models/wemust_sync.dart';
 import 'package:orbit/providers/database_providers.dart';
 import 'package:orbit/providers/reminder_providers.dart';
@@ -79,6 +80,12 @@ final moodleDeadlineSyncServiceProvider = Provider<MoodleDeadlineSyncService>(
   ),
 );
 
+// Keep per-assignment progress local to the settings panel. Avoid rebuilding
+// every widget watching the account while a large backfill is running.
+final moodleHistoryProgressProvider = StateProvider<MoodleHistoryProgress?>(
+  (_) => null,
+);
+
 final wemustSyncProvider =
     AsyncNotifierProvider<WemustSyncNotifier, WemustSyncState>(
       WemustSyncNotifier.new,
@@ -145,9 +152,10 @@ class WemustSyncState {
 }
 
 class _SyncRequest extends SchoolSyncRequest {
-  _SyncRequest(this.termCode);
+  _SyncRequest(this.termCode, {this.history = false});
 
   final String? termCode;
+  final bool history;
   WemustRemovalPrompt? confirmRemoval;
   bool manualSchedule = false;
   bool manualMoodle = false;
@@ -245,6 +253,9 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
   Future<void> syncMoodleOnly({bool manual = true}) =>
       _startSync(manual: manual, moodleOnly: true);
 
+  Future<void> syncMoodleHistory() =>
+      _startSync(manual: true, moodleOnly: true, history: true);
+
   Future<void> maybeAutoSync() => syncNow(manual: false);
 
   /// Acknowledge just the displayed items, even if a new batch arrives while
@@ -281,12 +292,14 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
   Future<void> _startSync({
     required bool manual,
     bool moodleOnly = false,
+    bool history = false,
     String? termCode,
     ({String username, String password})? credentials,
   }) async {
     if (_signOut != null || _disposed) return;
     final pending = _pending;
     if (pending != null &&
+        history == pending.history &&
         credentials == null &&
         (termCode == null || termCode == pending.termCode)) {
       // Await the actual refresh. A manual request can arrive while an
@@ -294,7 +307,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
       pending.join(manual: manual, moodleOnly: moodleOnly);
       return _waitForSync(pending, manual);
     }
-    final request = _SyncRequest(termCode)
+    final request = _SyncRequest(termCode, history: history)
       ..join(manual: manual, moodleOnly: moodleOnly);
     _pending = request;
     request.done = _operations
@@ -339,6 +352,9 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
           }
         })
         .whenComplete(() {
+          if (request.history && !_disposed && identical(_running, request)) {
+            ref.read(moodleHistoryProgressProvider.notifier).state = null;
+          }
           if (identical(_running, request)) _running = null;
           if (identical(_pending, request)) _pending = null;
         });
@@ -456,7 +472,9 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
                     moodleLastCheckedAt: null,
                     moodleLastUpdatedAt: null,
                     moodleLastSummary: null,
+                    moodleHistoryDiagnostics: null,
                     moodleKnownActionableIds: const [],
+                    moodleKnownCompletedIds: const [],
                     recentNewMoodleDeadlineIds: const [],
                   );
                   active = active._copyWith(
@@ -619,9 +637,11 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     final settingsService = ref.read(settingsServiceProvider);
     final initialized =
         current.settings.moodleLastCheckedAt != null ||
-        current.settings.moodleLastSummary != null;
+        current.settings.moodleLastSummary?.isHistory == false;
     MoodleDeadlineBatch? batch;
-    var settings = current.settings.copyWith(moodleLastCheckedAt: checkedAt);
+    var settings = request.history
+        ? current.settings
+        : current.settings.copyWith(moodleLastCheckedAt: checkedAt);
     final active = current._copyWith(
       settings: settings,
       isMoodleSyncing: true,
@@ -630,6 +650,19 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
     );
     state = AsyncData(active);
 
+    final report = request.history
+        ? MoodleHistoryRun(
+            onProgress: (progress) {
+              if (!_disposed &&
+                  !request.isCancelled &&
+                  identical(_running, request)) {
+                ref.read(moodleHistoryProgressProvider.notifier).state =
+                    progress;
+              }
+            },
+          )
+        : null;
+    report?.progress(MoodleHistoryStage.catalogue);
     var deadlinesChanged = false;
     WemustClientException? failure;
     var pauseSaveFailed = false;
@@ -640,7 +673,12 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         final result = await request.waitFor(
           ref
               .read(moodleDeadlineSyncServiceProvider)
-              .sync(settings: settings, request: request),
+              .sync(
+                settings: settings,
+                request: request,
+                history: request.history,
+                report: report,
+              ),
         );
         final summary = result.summary;
         deadlinesChanged = summary.hasChanges;
@@ -648,7 +686,9 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         if (_disposed || request.isCancelled) return;
         final pending = settings.recentNewMoodleDeadlineIds.toSet()
           ..removeAll(result.removedUnreadIds);
-        if (initialized && result.addedDeadlines.isNotEmpty) {
+        if (!request.history &&
+            initialized &&
+            result.addedDeadlines.isNotEmpty) {
           final added =
               result.addedDeadlines
                   .where(
@@ -667,10 +707,19 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         }
         settings = settings.copyWith(
           moodleLastSummary: summary,
+          moodleHistoryDiagnostics:
+              report?.snapshot(
+                summary.syncedAt,
+                summary.partial
+                    ? MoodleHistoryOutcome.partial
+                    : MoodleHistoryOutcome.complete,
+              ) ??
+              settings.moodleHistoryDiagnostics,
           moodleLastUpdatedAt: deadlinesChanged
               ? summary.syncedAt
               : settings.moodleLastUpdatedAt,
           moodleKnownActionableIds: result.nextKnownActionableIds,
+          moodleKnownCompletedIds: result.nextKnownCompletedIds,
           recentNewMoodleDeadlineIds: pending.toList(),
         );
         await settingsService.saveWemustSyncSettings(settings);
@@ -684,8 +733,18 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
               '无法完成 Moodle 截止事项同步。',
             );
       final reason = _pauseReason(failure.code);
+      if (report != null) {
+        settings = settings.copyWith(
+          moodleHistoryDiagnostics: report.snapshot(
+            checkedAt,
+            MoodleHistoryOutcome.failed,
+          ),
+        );
+      }
       if (reason != null) {
         settings = settings.copyWith(autoUpdatePausedReason: reason);
+      }
+      if (reason != null || report != null) {
         if (!_disposed) {
           state = AsyncData(
             active._copyWith(
@@ -698,7 +757,7 @@ class WemustSyncNotifier extends AsyncNotifier<WemustSyncState> {
         try {
           await settingsService.saveWemustSyncSettings(settings);
         } catch (_) {
-          pauseSaveFailed = true;
+          pauseSaveFailed = reason != null;
         }
       }
     }

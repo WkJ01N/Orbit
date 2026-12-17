@@ -9,6 +9,155 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get moodleFetchingAssignments => '正在获取作业…';
+
+  @override
+  String get moodleReadingCalendar => '正在读取日历…';
+
+  @override
+  String get moodleCheckingCompletion => '正在核对课程中的完成标记';
+
+  @override
+  String get moodleCheckingSubmissions => '正在核对提交状态';
+
+  @override
+  String get moodleSavingAssignments => '正在保存作业…';
+
+  @override
+  String get archiveDeadlineSearch => '搜索标题、课程名或编号';
+
+  @override
+  String get archiveCompletedDdls => '归档全部已完成 DDL';
+
+  @override
+  String archivedDdls(int count) {
+    return '已归档 $count 项 DDL';
+  }
+
+  @override
+  String get moodleHistory => '同步历史作业 DDL';
+
+  @override
+  String moodleHistorySummary(int added, int updated, int completed) {
+    return '历史作业新增 $added 项，更新 $updated 项，标为完成 $completed 项。';
+  }
+
+  @override
+  String get moodleHistoryPartial => 'Moodle 未返回全部作业或完成状态，未确认的作业保留原状态。';
+
+  @override
+  String get noticePullDistance => '下拉打开公告的距离';
+
+  @override
+  String get noticeNewHint => '新公告';
+
+  @override
+  String get campusNotices => '校园公告';
+
+  @override
+  String get noticeAll => '全部';
+
+  @override
+  String get noticeImportant => '重要公告';
+
+  @override
+  String get noticeLatest => '最新公告';
+
+  @override
+  String get noticeDefenses => '答辩通知';
+
+  @override
+  String get noticeNews => '大学新闻';
+
+  @override
+  String get noticeActivities => '活动资讯';
+
+  @override
+  String get noticeOffCampus => '校外资讯';
+
+  @override
+  String get noticePull => '继续下拉查看校园公告';
+
+  @override
+  String get noticeRelease => '松开查看校园公告';
+
+  @override
+  String get noticeSearch => '搜索已加载的公告';
+
+  @override
+  String get noticeEmpty => '暂无公告';
+
+  @override
+  String get noticeNoMatches => '没有匹配的公告';
+
+  @override
+  String get noticeMore => '加载更多';
+
+  @override
+  String get noticeFailed => '部分公告未能更新';
+
+  @override
+  String get noticeSignIn => '请先在「导入课表」登录 WeMUST';
+
+  @override
+  String get noticeOriginal => '查看原文与附件';
+
+  @override
+  String get noticeOpenFailed => '无法打开公告原文';
+
+  @override
+  String noticeExpires(String date) {
+    return '有效期至 $date';
+  }
+
+  @override
+  String get noticeAlerts => '校园公告通知';
+
+  @override
+  String get noticeAsk => '开启校园公告系统通知？';
+
+  @override
+  String get noticeTiming => '打开或返回 Orbit 时检查新公告，使用期间每 30 分钟检查一次。';
+
+  @override
+  String get noticeAllow => '开启';
+
+  @override
+  String get noticeDecline => '暂不开启';
+
+  @override
+  String get noticeSystem => '系统通知';
+
+  @override
+  String get noticePermission => '请在系统设置中允许通知';
+
+  @override
+  String get noticeChannels => '通知栏目';
+
+  @override
+  String get noticeDepartments => '发布部门';
+
+  @override
+  String get noticeKeywords => '关键词';
+
+  @override
+  String get noticeFilterHint => '多项用逗号分隔，留空不限。简繁通用。';
+
+  @override
+  String noticeNew(int count) {
+    return '有 $count 条新公告';
+  }
+
+  @override
+  String get noticeUnread => '未读';
+
+  @override
+  String get noticeSaveError => '未能保存公告设置';
+
+  @override
+  String get noticeMarkRead => '全部标为已读';
+
+  @override
   String get importAuto => '自动识别';
 
   @override
@@ -3268,6 +3417,155 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   AppLocalizationsZhHans() : super('zh_Hans');
 
   @override
+  String get moodleFetchingAssignments => '正在获取作业…';
+
+  @override
+  String get moodleReadingCalendar => '正在读取日历…';
+
+  @override
+  String get moodleCheckingCompletion => '正在核对课程中的完成标记';
+
+  @override
+  String get moodleCheckingSubmissions => '正在核对提交状态';
+
+  @override
+  String get moodleSavingAssignments => '正在保存作业…';
+
+  @override
+  String get archiveDeadlineSearch => '搜索标题、课程名或编号';
+
+  @override
+  String get archiveCompletedDdls => '归档全部已完成 DDL';
+
+  @override
+  String archivedDdls(int count) {
+    return '已归档 $count 项 DDL';
+  }
+
+  @override
+  String get moodleHistory => '同步历史作业 DDL';
+
+  @override
+  String moodleHistorySummary(int added, int updated, int completed) {
+    return '历史作业新增 $added 项，更新 $updated 项，标为完成 $completed 项。';
+  }
+
+  @override
+  String get moodleHistoryPartial => 'Moodle 未返回全部作业或完成状态，未确认的作业保留原状态。';
+
+  @override
+  String get noticePullDistance => '下拉打开公告的距离';
+
+  @override
+  String get noticeNewHint => '新公告';
+
+  @override
+  String get campusNotices => '校园公告';
+
+  @override
+  String get noticeAll => '全部';
+
+  @override
+  String get noticeImportant => '重要公告';
+
+  @override
+  String get noticeLatest => '最新公告';
+
+  @override
+  String get noticeDefenses => '答辩通知';
+
+  @override
+  String get noticeNews => '大学新闻';
+
+  @override
+  String get noticeActivities => '活动资讯';
+
+  @override
+  String get noticeOffCampus => '校外资讯';
+
+  @override
+  String get noticePull => '继续下拉查看校园公告';
+
+  @override
+  String get noticeRelease => '松开查看校园公告';
+
+  @override
+  String get noticeSearch => '搜索已加载的公告';
+
+  @override
+  String get noticeEmpty => '暂无公告';
+
+  @override
+  String get noticeNoMatches => '没有匹配的公告';
+
+  @override
+  String get noticeMore => '加载更多';
+
+  @override
+  String get noticeFailed => '部分公告未能更新';
+
+  @override
+  String get noticeSignIn => '请先在「导入课表」登录 WeMUST';
+
+  @override
+  String get noticeOriginal => '查看原文与附件';
+
+  @override
+  String get noticeOpenFailed => '无法打开公告原文';
+
+  @override
+  String noticeExpires(String date) {
+    return '有效期至 $date';
+  }
+
+  @override
+  String get noticeAlerts => '校园公告通知';
+
+  @override
+  String get noticeAsk => '开启校园公告系统通知？';
+
+  @override
+  String get noticeTiming => '打开或返回 Orbit 时检查新公告，使用期间每 30 分钟检查一次。';
+
+  @override
+  String get noticeAllow => '开启';
+
+  @override
+  String get noticeDecline => '暂不开启';
+
+  @override
+  String get noticeSystem => '系统通知';
+
+  @override
+  String get noticePermission => '请在系统设置中允许通知';
+
+  @override
+  String get noticeChannels => '通知栏目';
+
+  @override
+  String get noticeDepartments => '发布部门';
+
+  @override
+  String get noticeKeywords => '关键词';
+
+  @override
+  String get noticeFilterHint => '多项用逗号分隔，留空不限。简繁通用。';
+
+  @override
+  String noticeNew(int count) {
+    return '有 $count 条新公告';
+  }
+
+  @override
+  String get noticeUnread => '未读';
+
+  @override
+  String get noticeSaveError => '未能保存公告设置';
+
+  @override
+  String get noticeMarkRead => '全部标为已读';
+
+  @override
   String get importAuto => '自动识别';
 
   @override
@@ -6525,6 +6823,155 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 /// The translations for Chinese, using the Han script (`zh_Hant`).
 class AppLocalizationsZhHant extends AppLocalizationsZh {
   AppLocalizationsZhHant() : super('zh_Hant');
+
+  @override
+  String get moodleFetchingAssignments => '正在取得作業…';
+
+  @override
+  String get moodleReadingCalendar => '正在讀取行事曆…';
+
+  @override
+  String get moodleCheckingCompletion => '正在核對課程中的完成標記';
+
+  @override
+  String get moodleCheckingSubmissions => '正在核對提交狀態';
+
+  @override
+  String get moodleSavingAssignments => '正在儲存作業…';
+
+  @override
+  String get archiveDeadlineSearch => '搜尋標題、課程名稱或編號';
+
+  @override
+  String get archiveCompletedDdls => '歸檔全部已完成 DDL';
+
+  @override
+  String archivedDdls(int count) {
+    return '已歸檔 $count 項 DDL';
+  }
+
+  @override
+  String get moodleHistory => '同步歷史作業 DDL';
+
+  @override
+  String moodleHistorySummary(int added, int updated, int completed) {
+    return '歷史作業新增 $added 項，更新 $updated 項，標為完成 $completed 項。';
+  }
+
+  @override
+  String get moodleHistoryPartial => 'Moodle 未傳回全部作業或完成狀態，未確認的作業保留原狀態。';
+
+  @override
+  String get noticePullDistance => '下拉開啟公告的距離';
+
+  @override
+  String get noticeNewHint => '新公告';
+
+  @override
+  String get campusNotices => '校園公告';
+
+  @override
+  String get noticeAll => '全部';
+
+  @override
+  String get noticeImportant => '重要公告';
+
+  @override
+  String get noticeLatest => '最新公告';
+
+  @override
+  String get noticeDefenses => '答辯通知';
+
+  @override
+  String get noticeNews => '大學新聞';
+
+  @override
+  String get noticeActivities => '活動資訊';
+
+  @override
+  String get noticeOffCampus => '校外資訊';
+
+  @override
+  String get noticePull => '繼續下拉查看校園公告';
+
+  @override
+  String get noticeRelease => '鬆開查看校園公告';
+
+  @override
+  String get noticeSearch => '搜尋已載入的公告';
+
+  @override
+  String get noticeEmpty => '暫無公告';
+
+  @override
+  String get noticeNoMatches => '沒有符合的公告';
+
+  @override
+  String get noticeMore => '載入更多';
+
+  @override
+  String get noticeFailed => '部分公告未能更新';
+
+  @override
+  String get noticeSignIn => '請先在「匯入課表」登入 WeMUST';
+
+  @override
+  String get noticeOriginal => '查看原文與附件';
+
+  @override
+  String get noticeOpenFailed => '無法開啟公告原文';
+
+  @override
+  String noticeExpires(String date) {
+    return '有效期至 $date';
+  }
+
+  @override
+  String get noticeAlerts => '校園公告通知';
+
+  @override
+  String get noticeAsk => '開啟校園公告系統通知？';
+
+  @override
+  String get noticeTiming => '開啟或返回 Orbit 時檢查新公告，使用期間每 30 分鐘檢查一次。';
+
+  @override
+  String get noticeAllow => '開啟';
+
+  @override
+  String get noticeDecline => '暫不開啟';
+
+  @override
+  String get noticeSystem => '系統通知';
+
+  @override
+  String get noticePermission => '請在系統設定中允許通知';
+
+  @override
+  String get noticeChannels => '通知欄目';
+
+  @override
+  String get noticeDepartments => '發佈部門';
+
+  @override
+  String get noticeKeywords => '關鍵詞';
+
+  @override
+  String get noticeFilterHint => '多項用逗號分隔，留空不限。簡繁通用。';
+
+  @override
+  String noticeNew(int count) {
+    return '有 $count 條新公告';
+  }
+
+  @override
+  String get noticeUnread => '未讀';
+
+  @override
+  String get noticeSaveError => '未能儲存公告設定';
+
+  @override
+  String get noticeMarkRead => '全部標為已讀';
 
   @override
   String get importAuto => '自動識別';

@@ -54,6 +54,62 @@ CourseSession _course({
 }
 
 void main() {
+  const calculus = 'UNIVERSITY CALCULUS II(大學微積分II) - 2602-BE102EX2-5AD303';
+
+  test(
+    'Moodle class suffixes resolve the correct semester and course code',
+    () {
+      final event = _event(courseName: calculus);
+      final local = _course(
+        name: '大学微积分Ⅱ',
+        code: 'BE102',
+        semester: '2602',
+        startAt: DateTime(2026, 2, 18),
+      );
+      final later = _course(
+        name: 'Another term',
+        code: 'BE102',
+        semester: '2609',
+      );
+      expect(matchMoodleCourse(event, [later, local]), (
+        courseKey: '2602|BE102|大学微积分Ⅱ',
+        subject: '大学微积分Ⅱ',
+      ));
+      final standalone = mapMoodleEventToNewDeadline(
+        event,
+        sessions: [
+          later,
+          _course(name: '大學微積分I', code: 'BE101', semester: '2602'),
+        ],
+      );
+      expect(standalone.subject, '大學微積分II');
+      expect(standalone.courseKey, '2602|BE102|大學微積分II');
+      expect(standalone.title, event.title);
+      expect(
+        matchMoodleCourse(_event(courseName: '大學微積分 II'), [local]).courseKey,
+        '2602|BE102|大学微积分Ⅱ',
+      );
+    },
+  );
+
+  test('a regular hyphen or meaningful parentheses survive name cleanup', () {
+    for (final name in [
+      'Physics - Lab II',
+      'Physics (II)',
+      '物理（實驗）',
+      'Science - 2026',
+    ]) {
+      expect(matchMoodleCourse(_event(courseName: name), []).subject, name);
+    }
+    expect(
+      matchMoodleCourse(
+        _event(courseName: 'PHYSICS（大學物理） - 2602-PH101EX1-A'),
+        [],
+      ).subject,
+      '大學物理',
+    );
+  });
+
   test(
     'creates stable Moodle IDs and retains the title and deadline defaults',
     () {

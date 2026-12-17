@@ -10,17 +10,25 @@ import 'package:orbit/core/routing/app_tab.dart';
 import 'package:orbit/data/database/app_database.dart';
 import 'package:orbit/data/repositories/schedule_repository.dart';
 import 'package:orbit/features/reminder/strong_badge.dart';
+import 'package:orbit/features/notices/campus_notices_page.dart';
 import 'package:orbit/features/session/session_detail_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
 import 'package:orbit/models/course_session.dart';
 import 'package:orbit/models/reminder_settings.dart';
 import 'package:orbit/providers/app_providers.dart';
 import 'package:orbit/providers/notification_providers.dart';
+import 'package:orbit/providers/wemust_sync_providers.dart';
+import 'package:orbit/services/wemust_credential_store.dart';
 import 'package:orbit/services/reminder_scheduler.dart';
 import 'package:orbit/services/reminder_id_ranges.dart';
 import 'package:orbit/services/wemust_launcher.dart';
 import 'package:orbit/services/xlsx_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _SignedOut extends Fake implements WemustCredentialStore {
+  @override
+  Future<({String username, String password})?> readCredentials() async => null;
+}
 
 class _Launcher extends WemustLauncher {
   @override
@@ -111,6 +119,7 @@ void main() {
       ProviderScope(
         overrides: [
           scheduleRepositoryProvider.overrideWithValue(_Repository()),
+          wemustCredentialStoreProvider.overrideWithValue(_SignedOut()),
           reminderSchedulerProvider.overrideWithValue(_Scheduler()),
           reminderSettingsProvider.overrideWith(_Reminders.new),
           currentTimeClockProvider.overrideWithValue(
@@ -130,12 +139,33 @@ void main() {
     );
     await tester.pumpAndSettle();
     return ProviderScope.containerOf(
-      tester.element(find.byType(OrbitNotificationListener)),
+      tester.element(
+        find.byType(OrbitNotificationListener, skipOffstage: false),
+      ),
       listen: false,
     );
   }
 
   for (final cold in [true, false]) {
+    testWidgets('campus notification opens the inbox once (cold=$cold)', (
+      tester,
+    ) async {
+      final container = await showNotifications(
+        tester,
+        initial: cold ? campusNoticesPayload : null,
+        onOpen: (_) => throw StateError('Campus notices stay in Orbit'),
+      );
+      if (!cold) {
+        container.read(notificationTapHandlerProvider)(campusNoticesPayload);
+        await tester.pumpAndSettle();
+      }
+      expect(find.byType(CampusNoticesPage), findsOneWidget);
+      expect(container.read(pendingNotificationPayloadProvider), isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('ready'), findsOneWidget);
+    });
+
     testWidgets('Moodle notification opens Upcoming once (cold=$cold)', (
       tester,
     ) async {

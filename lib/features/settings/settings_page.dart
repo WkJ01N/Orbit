@@ -7,6 +7,7 @@ import 'package:orbit/features/settings/course_quick_action_settings_page.dart';
 import 'package:orbit/models/navigation_assist_text.dart';
 import 'package:orbit/models/deadline_strong_text.dart';
 import 'package:orbit/features/settings/update_page.dart';
+import 'package:orbit/features/notices/notice_settings_page.dart';
 import 'package:orbit/models/sync_update_text.dart';
 import 'package:orbit/core/widgets/settings_choice_tile.dart';
 import 'dart:io';
@@ -21,6 +22,7 @@ import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/core/widgets/error_state.dart';
 import 'package:orbit/core/widgets/reminder_resync_banner.dart';
 import 'package:orbit/core/widgets/settings_group.dart';
+import 'package:orbit/core/widgets/settings_slider.dart';
 import 'package:orbit/core/widgets/settings_subpanel.dart';
 import 'package:orbit/core/widgets/notification_permission_banner.dart';
 import 'package:orbit/features/settings/battery_disable_dialog.dart';
@@ -247,6 +249,7 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                             child: const _UpcomingDateDisplayTile(),
                           ),
                           const _UpcomingPullRefreshTile(),
+                          const _NoticePullDistanceTile(),
                           const _BackToTopPositionTile(),
                         ],
                       ),
@@ -480,6 +483,8 @@ class _SettingsBodyState extends ConsumerState<_SettingsBody> {
                         title: l10n.settingsMaintenanceGroup,
                         children: [
                           const NotificationPermissionSettingsTiles(),
+                          const Divider(indent: 16, endIndent: 16),
+                          const NoticeSettingsTile(),
                           const Divider(indent: 16, endIndent: 16),
                           PageModule(
                             child: ListTile(
@@ -898,15 +903,25 @@ class _GridDensityTile extends ConsumerWidget {
   }
 }
 
-class _ScheduleVerticalScaleTile extends ConsumerWidget {
+class _ScheduleVerticalScaleTile extends ConsumerStatefulWidget {
   const _ScheduleVerticalScaleTile();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ScheduleVerticalScaleTile> createState() =>
+      _ScheduleVerticalScaleTileState();
+}
+
+class _ScheduleVerticalScaleTileState
+    extends ConsumerState<_ScheduleVerticalScaleTile> {
+  int? _preview;
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final percent = ScheduleDisplaySettings.normalizeVerticalScalePercent(
+    final saved = ScheduleDisplaySettings.normalizeVerticalScalePercent(
       ref.watch(scheduleDisplaySettingsProvider).verticalScalePercent,
     );
+    final percent = _preview ?? saved;
     final fit = ref.watch(scheduleDisplaySettingsProvider).fitToPage;
     final notifier = ref.read(scheduleDisplaySettingsProvider.notifier);
     return Padding(
@@ -932,6 +947,7 @@ class _ScheduleVerticalScaleTile extends ConsumerWidget {
                   key: const Key('schedule-vertical-scale-value'),
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     color: Theme.of(context).colorScheme.primary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
@@ -962,23 +978,14 @@ class _ScheduleVerticalScaleTile extends ConsumerWidget {
             child: Semantics(
               label: l10n.scheduleVerticalScaleTitle,
               child: PageModule(
-                child: Slider(
-                  key: const Key('schedule-vertical-scale-slider'),
-                  min: ScheduleDisplaySettings.minVerticalScalePercent
-                      .toDouble(),
-                  max: ScheduleDisplaySettings.maxVerticalScalePercent
-                      .toDouble(),
-                  divisions:
-                      (ScheduleDisplaySettings.maxVerticalScalePercent -
-                          ScheduleDisplaySettings.minVerticalScalePercent) ~/
-                      ScheduleDisplaySettings.verticalScaleStep,
-                  value: percent.toDouble(),
-                  label: '$percent%',
-                  semanticFormatterCallback: (value) => '${value.round()}%',
-                  onChanged: fit
-                      ? null
-                      : (value) =>
-                            notifier.setVerticalScalePercent(value.round()),
+                child: SettingsSlider(
+                  sliderKey: const Key('schedule-vertical-scale-slider'),
+                  min: ScheduleDisplaySettings.minVerticalScalePercent,
+                  max: ScheduleDisplaySettings.maxVerticalScalePercent,
+                  step: ScheduleDisplaySettings.verticalScaleStep,
+                  value: saved,
+                  onPreview: (value) => setState(() => _preview = value),
+                  onCommit: fit ? null : notifier.setVerticalScalePercent,
                 ),
               ),
             ),
@@ -1582,6 +1589,96 @@ class _UpcomingPullRefreshTile extends ConsumerWidget {
             }
           }
         },
+      ),
+    );
+  }
+}
+
+class _NoticePullDistanceTile extends ConsumerStatefulWidget {
+  const _NoticePullDistanceTile();
+  @override
+  ConsumerState<_NoticePullDistanceTile> createState() =>
+      _NoticePullDistanceTileState();
+}
+
+class _NoticePullDistanceTileState
+    extends ConsumerState<_NoticePullDistanceTile> {
+  int? _drag;
+
+  Future<void> _save(int distance) async {
+    try {
+      await ref
+          .read(scheduleDisplaySettingsProvider.notifier)
+          .setNoticePullDistance(distance);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showAppSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.upcomingPullRefreshSaveFailed,
+            ),
+          ),
+          isError: true,
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context)!;
+    final saved = ref.watch(
+      scheduleDisplaySettingsProvider.select((s) => s.noticePullDistance),
+    );
+    final distance = _drag ?? saved;
+    const min = ScheduleDisplaySettings.minNoticePull;
+    const max = ScheduleDisplaySettings.maxNoticePull;
+    const initial = ScheduleDisplaySettings.defaultNoticePull;
+    return PageModule(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    l.noticePullDistance,
+                    style: Theme.of(context).textTheme.bodyLarge,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '$distance dp',
+                  key: const Key('notice-pull-value'),
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                IconButton(
+                  key: const Key('notice-pull-reset'),
+                  tooltip: l.scheduleVerticalScaleReset,
+                  icon: const Icon(Icons.restart_alt_rounded),
+                  onPressed: distance == initial ? null : () => _save(initial),
+                ),
+              ],
+            ),
+            Semantics(
+              label: l.noticePullDistance,
+              child: SettingsSlider(
+                sliderKey: const Key('notice-pull-distance'),
+                min: min,
+                max: max,
+                step: ScheduleDisplaySettings.noticePullStep,
+                value: saved,
+                suffix: ' dp',
+                onPreview: (value) => setState(() => _drag = value),
+                onCommit: _save,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -8,6 +9,7 @@ import 'package:orbit/core/theme/app_theme.dart';
 import 'package:orbit/core/widgets/accent_card.dart';
 import 'package:orbit/core/widgets/orbit_scroll_behavior.dart';
 import 'package:orbit/features/reminder/strong_badge.dart';
+import 'package:orbit/features/upcoming/notice_pull.dart';
 import 'package:orbit/features/upcoming/upcoming_page.dart';
 import 'package:orbit/features/session/session_edit_sheet.dart';
 import 'package:orbit/l10n/app_localizations.dart';
@@ -38,6 +40,21 @@ CourseSession _session(DateTime date, String code) {
 }
 
 void main() {
+  test('refresh arc keeps moving at its shortest point and across cycles', () {
+    for (final reduced in [false, true]) {
+      var previous = refreshArc(0, reduced: reduced);
+      for (var i = 1; i <= 272; i++) {
+        final arc = refreshArc((i % 136) / 136, reduced: reduced);
+        const tau = 2 * math.pi;
+        final tail = (arc.start - previous.start) % tau;
+        final head = (tail + arc.sweep - previous.sweep) % tau;
+        expect(arc.sweep, greaterThan(.12 * tau));
+        expect(tail, inInclusiveRange(.04, .15));
+        expect(head, inInclusiveRange(.04, .15));
+        previous = arc;
+      }
+    }
+  });
   for (final width in [320.0, 360.0, 1100.0]) {
     testWidgets('course cards fit at ${width.toInt()}dp', (tester) async {
       SharedPreferences.setMockInitialValues({});
@@ -232,70 +249,94 @@ void main() {
   }
 
   for (final hasCourses in [false, true]) {
-    testWidgets('Android bounce pulls to refresh with courses=$hasCourses', (
-      tester,
-    ) async {
-      SharedPreferences.setMockInitialValues({});
-      await SettingsService().saveScheduleDisplaySettings(
-        const ScheduleDisplaySettings(
-          upcomingPullRefreshAction: UpcomingPullRefreshAction.refreshOnly,
-        ),
-      );
-      await tester.binding.setSurfaceSize(const Size(400, 740));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      final tomorrow = DateTime.now().add(const Duration(days: 1));
-      final sessions = [if (hasCourses) _session(tomorrow, 'Bounce')];
-      final refreshed = Completer<List<CourseSession>>();
-      var reads = 0;
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            deadlinesProvider.overrideWith((_) async => []),
-            upcomingSessionsProvider.overrideWith(
-              (_) async => ++reads == 1 ? sessions : refreshed.future,
-            ),
-          ],
-          child: MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            theme: AppTheme.light().copyWith(platform: TargetPlatform.android),
-            scrollBehavior: const OrbitScrollBehavior(),
-            home: const UpcomingPage(),
+    testWidgets(
+      'Android drag moves the body once and refreshes with courses=$hasCourses',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        await SettingsService().saveScheduleDisplaySettings(
+          const ScheduleDisplaySettings(
+            upcomingPullRefreshAction: UpcomingPullRefreshAction.refreshOnly,
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.binding.setSurfaceSize(const Size(400, 740));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final tomorrow = DateTime.now().add(const Duration(days: 1));
+        final sessions = [if (hasCourses) _session(tomorrow, 'Bounce')];
+        final refreshed = Completer<List<CourseSession>>();
+        var reads = 0;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              deadlinesProvider.overrideWith((_) async => []),
+              upcomingSessionsProvider.overrideWith(
+                (_) async => ++reads == 1 ? sessions : refreshed.future,
+              ),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: AppTheme.light().copyWith(
+                platform: TargetPlatform.android,
+              ),
+              scrollBehavior: const OrbitScrollBehavior(),
+              home: const UpcomingPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      final scrollable = find.byType(Scrollable);
-      final position = tester.state<ScrollableState>(scrollable).position;
-      final viewport = tester.getRect(scrollable);
-      final l10n = lookupAppLocalizations(const Locale('en'));
-      final gesture = await tester.startGesture(
-        hasCourses
-            ? Offset(viewport.center.dx, viewport.top + 40)
-            : tester.getCenter(find.text(l10n.upcomingEmptyTitle)),
-      );
-      for (var step = 0; step < 5; step++) {
-        await gesture.moveBy(const Offset(0, 100));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      expect(position.pixels, lessThan(position.minScrollExtent));
-      expect(find.byType(StretchingOverscrollIndicator), findsNothing);
-      expect(find.byType(RefreshProgressIndicator), findsOneWidget);
-      expect(reads, 1);
-      await gesture.up();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(reads, 2);
-      expect(find.byType(RefreshProgressIndicator), findsOneWidget);
-      refreshed.complete(sessions);
-      await tester.pumpAndSettle();
-      expect(find.byType(RefreshProgressIndicator), findsNothing);
-      expect(position.pixels, closeTo(position.minScrollExtent, .01));
-      expect(tester.takeException(), isNull);
-    });
+        final scrollable = find.byType(Scrollable);
+        final position = tester.state<ScrollableState>(scrollable).position;
+        final viewport = tester.getRect(scrollable);
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        final gesture = await tester.startGesture(
+          hasCourses
+              ? Offset(viewport.center.dx, viewport.top + 40)
+              : tester.getCenter(find.text(l10n.upcomingEmptyTitle)),
+        );
+        // Small incremental moves exercise the same resistance as a real drag.
+        for (var step = 0; step < 12; step++) {
+          await gesture.moveBy(const Offset(0, 15));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        // Resistance is applied to the whole body, with no second scroll bounce.
+        expect(position.pixels, position.minScrollExtent);
+        expect(
+          tester.getTopLeft(scrollable).dy,
+          greaterThan(viewport.top + 50),
+        );
+        expect(find.byType(StretchingOverscrollIndicator), findsNothing);
+        expect(find.byKey(const Key('pull-refresh-icon')), findsOneWidget);
+        final indicator = find.byType(RefreshProgressIndicator);
+        final ring = find
+            .descendant(of: indicator, matching: find.byType(CustomPaint))
+            .last;
+        final arrow = tester.getSize(ring);
+        expect(arrow, const Size.square(22));
+        expect(tester.widget<RefreshProgressIndicator>(indicator).value, .75);
+        expect(reads, 1);
+        await gesture.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(reads, 2);
+        final spin = find.byKey(const Key('pull-refresh-spin'));
+        expect(tester.getSize(spin), arrow);
+        expect(indicator, findsNothing);
+        expect(
+          tester.getTopLeft(scrollable).dy,
+          closeTo(viewport.top + 60, .01),
+        );
+        refreshed.complete(sessions);
+        await tester.pumpAndSettle();
+        expect(spin, findsNothing);
+        expect(find.byType(RefreshProgressIndicator), findsNothing);
+        expect(position.pixels, closeTo(position.minScrollExtent, .01));
+        expect(tester.getTopLeft(scrollable).dy, closeTo(viewport.top, .01));
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
   testWidgets('长课程列表到底后按钮位于最后课程下方，点击平滑回顶', (tester) async {

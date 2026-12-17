@@ -826,40 +826,82 @@ class ReminderScheduler {
     required String title,
     required String body,
     required String channelName,
+  }) => _showUpdate(
+    id: newMoodleDeadlinesNotificationId,
+    payload: newMoodleDeadlinesPayload,
+    channel: 'orbit_moodle_updates',
+    channelName: channelName,
+    title: title,
+    body: body,
+  );
+
+  Future<bool> requestNoticePermission() async {
+    if (!Platform.isAndroid) {
+      return (await queryPermissionStatus()).notificationsEnabled;
+    }
+    await ensurePluginInitialized();
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    return android != null &&
+        await _permissionCall(android.requestNotificationsPermission);
+  }
+
+  Future<void> showCampusNotices({
+    required String title,
+    required String body,
+  }) => _showUpdate(
+    id: campusNoticesNotificationId,
+    payload: campusNoticesPayload,
+    channel: 'orbit_campus_notices',
+    channelName: title,
+    title: title,
+    body: body,
+  );
+
+  Future<void> _showUpdate({
+    required int id,
+    required String payload,
+    required String channel,
+    required String channelName,
+    required String title,
+    required String body,
   }) async {
     await ensurePluginInitialized();
     if (Platform.isWindows) {
-      await _windows.show(
-        newMoodleDeadlinesNotificationId,
-        title,
-        body,
-        newMoodleDeadlinesPayload,
-      );
+      await _windows.show(id, title, body, payload);
     } else if (Platform.isAndroid) {
       await _plugin.show(
-        newMoodleDeadlinesNotificationId,
+        id,
         title,
         body,
         NotificationDetails(
           android: AndroidNotificationDetails(
-            'orbit_moodle_updates',
+            channel,
             channelName,
             importance: Importance.defaultImportance,
             priority: Priority.defaultPriority,
             visibility: NotificationVisibility.private,
           ),
         ),
-        payload: newMoodleDeadlinesPayload,
+        payload: payload,
       );
     }
   }
 
-  Future<void> dismissNewMoodleDeadlines() async {
+  Future<void> dismissCampusNotices() =>
+      _dismissUpdate(campusNoticesNotificationId);
+
+  Future<void> dismissNewMoodleDeadlines() =>
+      _dismissUpdate(newMoodleDeadlinesNotificationId);
+
+  Future<void> _dismissUpdate(int id) async {
     await ensurePluginInitialized();
     if (Platform.isWindows) {
-      await _windows.cancel(newMoodleDeadlinesNotificationId);
+      await _windows.cancel(id);
     } else if (Platform.isAndroid) {
-      await _plugin.cancel(newMoodleDeadlinesNotificationId);
+      await _plugin.cancel(id);
     }
   }
 

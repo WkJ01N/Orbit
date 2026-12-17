@@ -3,8 +3,11 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:orbit/models/moodle_history.dart';
 
 import 'must_cas_client.dart';
+
+part 'moodle_assignments.dart';
 
 class MoodleDeadlineEvent {
   const MoodleDeadlineEvent({
@@ -18,6 +21,9 @@ class MoodleDeadlineEvent {
     required this.eventType,
     required this.actionable,
     this.hasActionStatus = true,
+    this.assignmentId,
+    this.courseModuleId,
+    this.completedAt,
     this.url,
   });
 
@@ -34,6 +40,30 @@ class MoodleDeadlineEvent {
   /// Missing or malformed action metadata cannot confirm submission.
   final bool hasActionStatus;
   final String? url;
+  final int? assignmentId;
+  final int? courseModuleId;
+  final DateTime? completedAt;
+  bool get isAssignment => moduleName.toLowerCase() == 'assign';
+  bool get isAssignmentDeadline =>
+      isAssignment && _assignmentDeadlineTypes.contains(eventType);
+
+  MoodleDeadlineEvent withAssignment(int? id, DateTime due) =>
+      MoodleDeadlineEvent(
+        eventId: eventId,
+        title: title,
+        courseName: courseName,
+        courseShortName: courseShortName,
+        courseId: courseId,
+        dueAt: due,
+        moduleName: moduleName,
+        eventType: eventType,
+        actionable: actionable,
+        hasActionStatus: hasActionStatus,
+        assignmentId: id,
+        courseModuleId: courseModuleId,
+        completedAt: completedAt,
+        url: url,
+      );
 }
 
 class MoodleDeadlineFetchResult {
@@ -43,6 +73,8 @@ class MoodleDeadlineFetchResult {
     required this.windowStart,
     required this.windowEnd,
     bool? hasCompleteActionEvents,
+    this.completions = const {},
+    this.partial = false,
   }) : hasCompleteActionEvents = hasCompleteActionEvents ?? usedActionEventsApi;
 
   final List<MoodleDeadlineEvent> events;
@@ -53,13 +85,20 @@ class MoodleDeadlineFetchResult {
   /// Pagination health only. Even a complete window omits rescheduled work.
   final bool hasCompleteActionEvents;
 
+  /// A submitted assignment may have disappeared from the action calendar.
+  final Map<String, DateTime> completions;
+  final bool partial;
+
   /// Only the action API can confirm a transition to non-actionable.
   bool? confirmedActionable(MoodleDeadlineEvent event) =>
       usedActionEventsApi && event.hasActionStatus ? event.actionable : null;
 }
 
 typedef _MoodleFunction =
-    Future<Map<String, dynamic>> Function(String name, Map<String, int> args);
+    Future<Map<String, dynamic>> Function(
+      String name,
+      Map<String, Object> args,
+    );
 
 class MoodleDeadlineClient {
   MoodleDeadlineClient({
@@ -148,34 +187,90 @@ class MoodleDeadlineClient {
   }
 
   Future<MoodleDeadlineFetchResult> fetchDeadlinesWithToken(
-    String wstoken,
-  ) async {
+    String wstoken, {
+    bool history = false,
+    MoodleHistoryRun? report,
+    Set<String>? pendingIds,
+    SchoolSyncRequest? request,
+  }) async {
     if (wstoken.trim().isEmpty) {
       throw const WemustClientException(
         WemustAuthErrorCode.tokenMissing,
         '缺少 Moodle 移动端访问令牌。',
       );
     }
-    return _fetch((name, args) => _callRest(wstoken, name, args));
+    Future<Map<String, dynamic>> call(String name, Map<String, Object> args) {
+      request?.checkActive();
+      return _callRest(wstoken, name, args);
+    }
+
+    final assignments = _MoodleAssignments(
+      call,
+      _now(),
+      history ? report : null,
+    );
+    if (history) {
+      report?.start(MoodleHistorySource.assignments);
+      try {
+        return await assignments.history();
+      } on WemustClientException catch (error) {
+        if (!_unavailableFunctionCodes.contains(
+          error.serverCode?.toLowerCase(),
+        )) {
+          rethrow;
+        }
+        report?.start(MoodleHistorySource.calendar);
+        final fallback = await _calendarHistory(call, report);
+        return assignments.checkCalendar(fallback, const {});
+      }
+    }
+    final calendar = await _fetch(call);
+    // The sync service supplies pendingIds (also when empty) for a full
+    // reconciliation. Calendar-only callers can skip the catalogue read.
+    if (pendingIds == null &&
+        !calendar.events.any(
+          (e) => e.assignmentId != null || e.courseModuleId != null,
+        )) {
+      return calendar;
+    }
+    return assignments.checkCalendar(
+      calendar,
+      pendingIds ?? const {},
+      includeCutoffs: pendingIds != null,
+    );
   }
 
   Future<MoodleDeadlineFetchResult> fetchDeadlinesViaWebSession({
     required String username,
     required String password,
+    bool history = false,
+    MoodleHistoryRun? report,
+    SchoolSyncRequest? request,
   }) async {
     try {
-      return await _fetchWebSession(username, password);
+      return await _fetchWebSession(
+        username,
+        password,
+        history,
+        request,
+        report,
+      );
     } on WemustClientException catch (error) {
       if (error.code != WemustAuthErrorCode.tokenExpired) rethrow;
       // Restart pagination once with a new cookie jar and matching sesskey.
-      return _fetchWebSession(username, password);
+      request?.checkActive();
+      return _fetchWebSession(username, password, history, request, report);
     }
   }
 
   Future<MoodleDeadlineFetchResult> _fetchWebSession(
     String username,
     String password,
+    bool history,
+    SchoolSyncRequest? request,
+    MoodleHistoryRun? report,
   ) async {
+    if (history) report?.start(MoodleHistorySource.webCalendar);
     final cookies = MustCasCookieJar();
     final page = await _login(
       _webLogin,
@@ -201,7 +296,81 @@ class MoodleDeadlineClient {
         '未取得 Moodle 网页会话。',
       );
     }
-    return _fetch((name, args) => _callAjax(sesskey, cookies, name, args));
+    Future<Map<String, dynamic>> call(String name, Map<String, Object> args) {
+      request?.checkActive();
+      return _callAjax(sesskey, cookies, name, args);
+    }
+
+    return history
+        ? _calendarHistory(call, report)
+        : _fetch(call, webOnly: true);
+  }
+
+  // The web session exposes calendar views but not the mobile assignment
+  // service. Read all enrolled months, including items absent from actions.
+  Future<MoodleDeadlineFetchResult> _calendarHistory(
+    _MoodleFunction call,
+    MoodleHistoryRun? report,
+  ) async {
+    final now = _now();
+    var firstMonth = DateTime(now.year, now.month);
+    final events = <String, MoodleDeadlineEvent>{};
+    try {
+      final catalogue = await call(
+        'core_course_get_enrolled_courses_by_timeline_classification',
+        {'classification': 'all', 'limit': 0},
+      );
+      final courses = catalogue['courses'];
+      if (courses is! List) throw _unexpectedResponse;
+      report?.count(MoodleCount.courses, courses.length);
+      for (final course in courses.whereType<Map>()) {
+        final start = _moodleDate(course['startdate']);
+        if (start != null && start.year >= 2002 && start.isBefore(firstMonth)) {
+          firstMonth = DateTime(start.year, start.month);
+        }
+      }
+      final months =
+          (now.year - firstMonth.year) * 12 + now.month - firstMonth.month + 1;
+      var finished = 0;
+      report?.progress(MoodleHistoryStage.calendar, 0, months);
+      for (
+        var month = DateTime(now.year, now.month);
+        !month.isBefore(firstMonth);
+        month = DateTime(month.year, month.month - 1)
+      ) {
+        final payload = await call('core_calendar_get_calendar_monthly_view', {
+          'year': month.year,
+          'month': month.month,
+          'includenavigation': 0,
+        });
+        final weeks = payload['weeks'];
+        if (weeks is! List) throw _unexpectedResponse;
+        for (final week in weeks.whereType<Map>()) {
+          if (week['days'] is! List) continue;
+          for (final day in (week['days'] as List).whereType<Map>()) {
+            if (day['events'] case final List items) {
+              _appendEvents(events, items, now: now);
+            }
+          }
+        }
+        report?.progress(MoodleHistoryStage.calendar, ++finished, months);
+      }
+    } on WemustClientException catch (error) {
+      if (error.code == WemustAuthErrorCode.tokenExpired) rethrow;
+      if (events.isEmpty) {
+        report?.progress(MoodleHistoryStage.calendar);
+        return _fetch(call, history: true);
+      }
+    }
+    return MoodleDeadlineFetchResult(
+      events: _calendarDeadlines(
+        events.values,
+      ).where((e) => e.isAssignmentDeadline && !e.dueAt.isAfter(now)).toList(),
+      usedActionEventsApi: false,
+      partial: true,
+      windowStart: firstMonth,
+      windowEnd: now,
+    );
   }
 
   Future<MustCasPage> _login(
@@ -260,10 +429,16 @@ class MoodleDeadlineClient {
     return token;
   }
 
-  Future<MoodleDeadlineFetchResult> _fetch(_MoodleFunction call) async {
+  Future<MoodleDeadlineFetchResult> _fetch(
+    _MoodleFunction call, {
+    bool history = false,
+    bool webOnly = false,
+  }) async {
     final now = _now();
-    final windowStart = now.subtract(const Duration(days: 7));
-    final windowEnd = now.add(const Duration(days: 180));
+    final windowStart = history
+        ? DateTime.fromMillisecondsSinceEpoch(1000)
+        : now.subtract(const Duration(days: 7));
+    final windowEnd = history ? now : now.add(const Duration(days: 180));
     final args = <String, int>{
       'timesortfrom': windowStart.millisecondsSinceEpoch ~/ 1000,
       'timesortto': windowEnd.millisecondsSinceEpoch ~/ 1000,
@@ -277,13 +452,13 @@ class MoodleDeadlineClient {
       final seenCursors = <int>{};
       var intact = true;
       var after = 0;
-      for (var page = 0; page < _maxPages; page++) {
+      for (var page = 0; page < (history ? 100 : _maxPages); page++) {
         final payload = await call(_actionEvents, {
           ...args,
           if (after > 0) 'aftereventid': after,
         });
         final items = _eventItems(payload);
-        final valid = _appendEvents(events, items);
+        final valid = _appendEvents(events, items, now: now);
         final warnings = payload['warnings'];
         if (!valid ||
             (warnings != null && (warnings is! List || warnings.isNotEmpty))) {
@@ -303,7 +478,8 @@ class MoodleDeadlineClient {
         after = lastId;
       }
     } on WemustClientException catch (error) {
-      if (error.code != WemustAuthErrorCode.apiError ||
+      if (history ||
+          error.code != WemustAuthErrorCode.apiError ||
           !_unavailableFunctionCodes.contains(
             error.serverCode?.toLowerCase(),
           )) {
@@ -314,12 +490,21 @@ class MoodleDeadlineClient {
       _appendEvents(
         events,
         _eventItems(payload),
+        now: now,
         defaultActionableWhenMissing: true,
       );
       usedActionEventsApi = false;
     }
     return MoodleDeadlineFetchResult(
-      events: List.unmodifiable(events.values),
+      events: List.unmodifiable(
+        _calendarDeadlines(events.values).where(
+          (e) => !history || (e.isAssignmentDeadline && !e.dueAt.isAfter(now)),
+        ),
+      ),
+      partial:
+          history ||
+          webOnly &&
+              events.values.any((e) => e.isAssignment && e.completedAt == null),
       usedActionEventsApi: usedActionEventsApi,
       windowStart: windowStart,
       windowEnd: windowEnd,
@@ -330,7 +515,7 @@ class MoodleDeadlineClient {
   Future<Map<String, dynamic>> _callRest(
     String token,
     String name,
-    Map<String, int> args,
+    Map<String, Object> args,
   ) async {
     final response = await _cas.send(
       WemustHttpRequest(
@@ -360,7 +545,7 @@ class MoodleDeadlineClient {
     String sesskey,
     MustCasCookieJar cookies,
     String name,
-    Map<String, int> args,
+    Map<String, Object> args,
   ) async {
     final uri = _ajaxEndpoint.replace(
       queryParameters: {'sesskey': sesskey, 'info': name},
@@ -517,6 +702,7 @@ List<dynamic> _eventItems(Map<String, dynamic> payload) {
 bool _appendEvents(
   Map<String, MoodleDeadlineEvent> events,
   List<dynamic> items, {
+  required DateTime now,
   bool defaultActionableWhenMissing = false,
 }) {
   var intact = true;
@@ -527,6 +713,7 @@ bool _appendEvents(
     }
     final event = _parseEvent(
       item,
+      now: now,
       defaultActionableWhenMissing: defaultActionableWhenMissing,
     );
     if (event == null) {
@@ -535,7 +722,8 @@ bool _appendEvents(
     }
     if (_nonDeadlineTypes.contains(event.eventType)) continue;
     if (!event.hasActionStatus) intact = false;
-    if (!_deadlineTypes.contains(event.eventType) &&
+    if (!event.isAssignmentDeadline &&
+        !_deadlineTypes.contains(event.eventType) &&
         (!event.actionable ||
             _nonDeadlineTypes.contains(event.moduleName.toLowerCase()) ||
             _openingTitle.hasMatch(event.title))) {
@@ -552,7 +740,25 @@ bool _appendEvents(
   return intact;
 }
 
+const _assignmentDeadlineTypes = {'due', 'close', 'cutoff'};
 const _deadlineTypes = {'due', 'close', 'expectcompletionon'};
+
+// A hard close can also be exported as a separate calendar event. Prefer
+// the ordinary due event only when the two definitely refer to the same job.
+Iterable<MoodleDeadlineEvent> _calendarDeadlines(
+  Iterable<MoodleDeadlineEvent> events,
+) {
+  final due = events.where((e) => e.isAssignment && e.eventType == 'due');
+  final ids = {for (final e in due) ?e.assignmentId};
+  final modules = {for (final e in due) ?e.courseModuleId};
+  return events.where(
+    (e) =>
+        !e.isAssignmentDeadline ||
+        e.eventType == 'due' ||
+        !(ids.contains(e.assignmentId) || modules.contains(e.courseModuleId)),
+  );
+}
+
 const _nonDeadlineTypes = {
   'gradingdue',
   'open',
@@ -572,16 +778,24 @@ final _openingTitle = RegExp(
 
 MoodleDeadlineEvent? _parseEvent(
   Map<String, dynamic> event, {
+  required DateTime now,
   bool defaultActionableWhenMissing = false,
 }) {
   final id = event['id'] ?? event['eventid'];
   final eventId = id is int && id > 0 ? id.toString() : _text(id);
   final title = _text(event['name']) ?? _text(event['title']);
-  final timestamp =
-      _unixSeconds(event['timesort']) ?? _unixSeconds(event['timestart']);
-  if (eventId == null || title == null || timestamp == null) return null;
-
   final eventType = _text(event['eventtype'])?.toLowerCase() ?? '';
+  final moduleName = _text(event['modulename']) ?? '';
+  final assignment =
+      moduleName.toLowerCase() == 'assign' &&
+      _assignmentDeadlineTypes.contains(eventType);
+  final timestamp =
+      _unixSeconds(event['timesort']) ??
+      _unixSeconds(event['timestart']) ??
+      (assignment
+          ? _unixSeconds(event['duedate']) ?? _unixSeconds(event['cutoffdate'])
+          : null);
+  if (eventId == null || title == null || timestamp == null) return null;
   final action = event['action'];
   final actionable = switch (action) {
     Map metadata => switch (metadata['actionable']) {
@@ -591,8 +805,6 @@ MoodleDeadlineEvent? _parseEvent(
     },
     _ => null,
   };
-  final moduleName = _text(event['modulename']) ?? '';
-
   final course = event['course'] is Map ? event['course'] as Map : const {};
   return MoodleDeadlineEvent(
     eventId: eventId,
@@ -605,14 +817,23 @@ MoodleDeadlineEvent? _parseEvent(
     courseShortName:
         _text(course['shortname']) ?? _text(event['courseshortname']) ?? '',
     courseId: _positiveInt(course['id']) ?? _positiveInt(event['courseid']),
+    courseModuleId:
+        _positiveInt(event['cmid']) ?? _positiveInt(event['instance']),
+    assignmentId: _positiveInt(event['assignmentid']),
+    completedAt:
+        _confirmedCompletion(event['completiondata'], now) ??
+        _submittedAt(event['submission'], now),
     dueAt: DateTime.fromMillisecondsSinceEpoch(timestamp * 1000),
     moduleName: moduleName,
     eventType: eventType,
     actionable:
         actionable ??
         (action == null &&
-            defaultActionableWhenMissing &&
-            _deadlineTypes.contains(eventType)),
+            ((defaultActionableWhenMissing &&
+                    _deadlineTypes.contains(eventType)) ||
+                (assignment &&
+                    eventType != 'due' &&
+                    timestamp * 1000 > now.millisecondsSinceEpoch))),
     hasActionStatus: actionable != null,
     url:
         _text(event['url']) ??

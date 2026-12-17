@@ -5,6 +5,7 @@ import 'package:orbit/models/background_settings.dart';
 import 'package:flutter/services.dart';
 import 'package:orbit/core/widgets/app_snack_bar.dart';
 import 'package:orbit/features/grid/grid_selection.dart';
+import 'package:orbit/features/notices/campus_notices_page.dart';
 import 'package:orbit/features/grid/grid_delete_confirmation.dart';
 import 'package:orbit/models/grid_action_text.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -204,7 +205,7 @@ class GridPage extends ConsumerWidget {
   }
 }
 
-enum _GridMenuAction { search, attendance, batchDelete }
+enum _GridMenuAction { search, notices, attendance, batchDelete }
 
 class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
   const _GridAppBar({
@@ -311,6 +312,8 @@ class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
               switch (value) {
                 case _GridMenuAction.search:
                   onSearch();
+                case _GridMenuAction.notices:
+                  CampusNoticesPage.show(context);
                 case _GridMenuAction.attendance:
                   showWemustAttendanceBatch(
                     context,
@@ -330,6 +333,17 @@ class _GridAppBar extends ConsumerWidget implements PreferredSizeWidget {
                     const Icon(Icons.search),
                     const SizedBox(width: 12),
                     Expanded(child: Text(l10n.searchSessions)),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                key: const Key('grid-campus-notices'),
+                value: _GridMenuAction.notices,
+                child: Row(
+                  children: [
+                    const NoticeIcon(),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(l10n.campusNotices)),
                   ],
                 ),
               ),

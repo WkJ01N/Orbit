@@ -138,7 +138,7 @@ class DeadlineMetadata extends ConsumerWidget {
           if (deadline.subject.trim().isNotEmpty)
             _attribute(
               courseIcon ?? watchDeadlineCourseIcon(ref, deadline.courseKey),
-              deadline.subject,
+              deadlineCourseLabel(deadline),
               foreground,
             ),
           _attribute(
@@ -202,7 +202,7 @@ class DeadlineSubject extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final label = Text(deadline.subject.trim(), style: style);
+    final label = Text(deadlineCourseLabel(deadline).trim(), style: style);
     // Standalone subjects in the reminder manager and archive are plain text.
     final key = deadline.courseKey;
     if (key == null || key.isEmpty) return label;
@@ -591,7 +591,9 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
   void initState() {
     super.initState();
     final value = widget.deadline;
-    _subject = TextEditingController(text: value?.subject ?? '');
+    _subject = TextEditingController(
+      text: value == null ? '' : deadlineCourseLabel(value),
+    );
     _title = TextEditingController(text: value?.title ?? '');
     _dueAt =
         value?.dueAt.toLocal() ??
@@ -773,7 +775,7 @@ class _DeadlineEditorState extends ConsumerState<_DeadlineEditor> {
     );
     if (selected == null || !mounted) return;
     setState(() {
-      _subject.text = selected.subject;
+      _subject.text = deadlineCourseLabel(selected);
       _title.text = selected.title;
       _courseKey = selected.courseKey ?? '';
       _leads = selected.leadMinutes.toSet();
@@ -1542,6 +1544,7 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
   Widget build(BuildContext context) {
     final deadline = widget.deadline;
     final courseIcon = watchDeadlineCourseIcon(ref, deadline.courseKey);
+    final subject = deadlineCourseLabel(deadline);
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final text = DeadlineText.of(context);
@@ -1601,7 +1604,7 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
               children: [
                 badge(status, statusColors.fill, statusColors.ink),
                 badge(
-                  deadline.subject,
+                  subject,
                   colors.surfaceContainerHighest,
                   colors.onSurfaceVariant,
                 ),
@@ -1613,7 +1616,7 @@ class _DeadlineDetailsState extends ConsumerState<_DeadlineDetails> {
                 OrbitDetailRow(
                   icon: courseIcon,
                   label: text.subject,
-                  child: Text(deadline.subject),
+                  child: Text(subject),
                 ),
                 OrbitDetailRow(
                   icon: Icons.event_outlined,

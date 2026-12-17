@@ -490,6 +490,27 @@ void main() {
         7,
       );
 
+      final opacity = find.byKey(const Key('widget-opacity-slider'));
+      await _reveal(tester, opacity);
+      final updates = <int>[];
+      final subscription = container.listen(
+        androidWidgetSettingsProvider.select((s) => s.backgroundOpacity),
+        (_, value) => updates.add(value),
+      );
+      addTearDown(subscription.close);
+      final drag = await tester.startGesture(tester.getCenter(opacity));
+      for (var i = 0; i < 3; i++) {
+        await drag.moveBy(const Offset(-24, 0));
+        await tester.pump();
+      }
+      final preview = tester.widget<Slider>(opacity).value.round();
+      expect(preview, lessThan(92));
+      expect(find.text(text.opacitySubtitle(preview)), findsOneWidget);
+      expect(updates, isEmpty);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(updates, [preview]);
+
       final refresh = find.byKey(const Key('widget-refresh-now'));
       await _reveal(tester, refresh);
       await tester.tap(refresh);
@@ -498,6 +519,7 @@ void main() {
 
       final persisted = await settingsService.loadAndroidWidgetSettings();
       expect(persisted.deadlineLookaheadDays, 7);
+      expect(persisted.backgroundOpacity, preview);
     },
   );
 }

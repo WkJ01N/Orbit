@@ -538,6 +538,7 @@ void main() {
     expect(find.text(_l10n.wemustOnlineSyncSettings), findsOneWidget);
     expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     expect(tester.widget<SwitchListTile>(shift).value, isTrue);
+    expect(_control('moodle-history').hitTestable(), findsOneWidget);
     expect(find.text(_l10n.wemustMoodleShiftMidnight), findsOneWidget);
     expect(sync, findsNothing);
 
@@ -555,6 +556,7 @@ void main() {
       isFalse,
     );
     expect(shift.hitTestable(), findsNothing);
+    expect(_control('moodle-history').hitTestable(), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(sync).enabled, isFalse);
@@ -833,7 +835,8 @@ void main() {
       }
 
       await _tap(tester, entry);
-      expect(find.byType(SettingsGroup), findsNWidgets(3));
+      expect(find.byType(SettingsGroup), findsNWidgets(4));
+      expect(find.byKey(const Key('notice-settings')), findsOneWidget);
       for (final name in [
         'moodle-toggle',
         'auto-update-toggle',
