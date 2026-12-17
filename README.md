@@ -2,7 +2,7 @@
 
 跨平台大学课表与提醒应用，支持 **Windows** 与 **Android**，本地优先并支持可选云端多端同步。
 
-**当前版本：`v1.8.1 (build 64)`**  [GitHub Releases](https://github.com/WkJ01N/Orbit/releases/latest)  [发布说明](docs/releases/v1.8.1.md)  [更新日志](CHANGELOG.md)  [GPL-3.0 协议](LICENSE.md)
+**当前版本 `v1.8.2 (build 70)`**  [GitHub Releases](https://github.com/WkJ01N/Orbit/releases/latest)  [发布说明](docs/releases/v1.8.2.md)  [更新日志](CHANGELOG.md)  [GPL-3.0 协议](LICENSE.md)
 
 ---
 
@@ -10,6 +10,8 @@
 
 | 模块 | 说明 |
 |---|---|
+| 校园公告 | 在「接下来」页下拉或从课表菜单打开 WeMUST 公告，支持简繁搜索、未读标记和按栏目、部门及关键词筛选系统通知 |
+| Moodle 作业 | 同步近期 DDL 和历史作业，核对完成标记与提交状态，支持一键归档已完成的 DDL |
 | 课表与视图 | 整周真实时间轴、窄屏紧凑七天、经典单日/多日布局与「接下来」日程列表；冲突自动分栏、键盘导航、归档与 7 天回收站 |
 | 提醒与强提醒 | 课前、打卡（含 WeMust 课表入口）、次日摘要与独立自定义规则；支持算术/数字强提醒；Android 原生批量后台调度与滚动窗口，Windows 系统托盘与独立音频 |
 | 桌面微件（Android） | 原生「下一节课」紧凑卡与「今日课表」可滚动列表；支持展示近期未完成 DDL、主题与课程多彩配色同步、背景不透明度调节及节点自动刷新 |
@@ -22,8 +24,8 @@
 
 从 [GitHub Releases](https://github.com/WkJ01N/Orbit/releases/latest) 下载对应安装包：
 
-- **Android**：`orbit-v1.8.1-android.apk`（通用版）或 `arm64-v8a` / `armeabi-v7a` / `x86_64` 分架构包，可直接覆盖安装并保留本地数据。
-- **Windows**：`orbit-v1.8.1-windows-x64.zip`，解压后直接运行 `orbit.exe`（需保留同目录 `data/` 与 DLL）。
+- **Android** 可下载通用版 `orbit-v1.8.2-android.apk` 或 `arm64-v8a` / `armeabi-v7a` / `x86_64` 分架构包。签名相同时可直接覆盖安装并保留本地数据。
+- **Windows** 请解压 `orbit-v1.8.2-windows-x64.zip` 后运行 `orbit.exe`，保留同目录的 `data/` 与 DLL。
 
 ## 从源码运行与构建
 
@@ -48,7 +50,7 @@ flutter build windows --release
 
 ## 相关文档
 
-- 版本更新：[CHANGELOG.md](CHANGELOG.md) · [v1.8.1 发布说明](docs/releases/v1.8.1.md)
+- 版本更新见 [CHANGELOG.md](CHANGELOG.md) 和 [v1.8.2 发布说明](docs/releases/v1.8.2.md)。
 - 使用与功能：[课表导入指南](docs/importing-schedules.md) · [导航与 WeMust 打卡辅助](docs/navigation-assistance.md) · [DDL 强提醒说明](docs/ddl-strong-reminders.md)
 - 外观与动效：[字体设置](docs/typography.md) · [页面背景](docs/page-backgrounds.md) · [启动与入场动画](docs/launch-animation.md)
 
